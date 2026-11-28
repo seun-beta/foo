@@ -26,7 +26,9 @@ class Mattermost:
     @classmethod
     def login(cls, username: str, password: str) -> Mattermost:
         url = get_settings().mm_url
-        r = httpx.post(f"{url}/api/v4/users/login", json={"login_id": username, "password": password}, timeout=30)
+        r = httpx.post(
+            f"{url}/api/v4/users/login", json={"login_id": username, "password": password}, timeout=30
+        )
         r.raise_for_status()
         return cls(url, r.headers["Token"])
 

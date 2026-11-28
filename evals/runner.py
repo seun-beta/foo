@@ -82,7 +82,11 @@ def check_knowledge(case: Case, b: Backends) -> tuple[bool, str]:
     if kind == "stale":
         stale = {h.url for h in hits if h.stale}
         missing = [w for w in case["expect_stale"] if not any(w in u for u in stale)]
-        wrongly = [w for w in case.get("expect_fresh", []) if not any(w in u for u in urls) or any(w in u for u in stale)]
+        wrongly = [
+            w
+            for w in case.get("expect_fresh", [])
+            if not any(w in u for u in urls) or any(w in u for u in stale)
+        ]
         return not missing and not wrongly, f"not flagged: {missing}; fresh missing or flagged: {wrongly}"
     if kind == "permission":
         leaked = [u for u in urls if any(f in u for f in case["forbid_url"])]
@@ -111,7 +115,10 @@ def check_agent(case: Case, ask: Ask) -> tuple[bool | None, str]:
     none_of_any = bool(any_of) and not any(s.lower() in text for s in any_of)
     forbidden = [s for s in case.get("must_not_include", []) if s.lower() in text]
     ok = not missing and not none_of_any and not forbidden
-    return ok, f"missing {missing}, none of {any_of if none_of_any else []}, forbidden {forbidden}: {reply[:200]!r}"
+    return (
+        ok,
+        f"missing {missing}, none of {any_of if none_of_any else []}, forbidden {forbidden}: {reply[:200]!r}",
+    )
 
 
 def run_case(dataset: str, case: Case, check: Callable[[Case], tuple[bool | None, str]]) -> Result:

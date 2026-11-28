@@ -120,7 +120,10 @@ def run_scheduled(
         visible = [h for h in hits if access.all_can_read(readers, h.visibility)]
         message = stale_report(visible, display_name=template.display_name)
         post_id = post(
-            bot_user_id=config.bot_user_id, team_id=channel["team_id"], channel_id=channel["id"], message=message
+            bot_user_id=config.bot_user_id,
+            team_id=channel["team_id"],
+            channel_id=channel["id"],
+            message=message,
         )
         span.update(
             output={"post_id": post_id, "message": message},

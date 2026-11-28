@@ -62,7 +62,9 @@ def load_docs(snapshot: Path = SNAPSHOT) -> list[SearchHit]:
         p = json.loads(line)
         book = slugify(p["book"])
         reason = stale_reason(p["text"])
-        visibility: Visibility = frozenset({CONFIDENTIAL_ROLE if book == "people-ops-confidential" else PUBLIC})
+        visibility: Visibility = frozenset(
+            {CONFIDENTIAL_ROLE if book == "people-ops-confidential" else PUBLIC}
+        )
         docs.append(
             SearchHit(
                 doc_id=f"bookstack:{p['slug']}",
