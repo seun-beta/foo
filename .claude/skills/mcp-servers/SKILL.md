@@ -29,7 +29,7 @@ Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel aud
 
 ## Channel context: read it from `_meta` (D-27)
 - Our **patched** Agents plugin (`plugin-patch/`) sends every remote tool call `_meta` keys `com.mattermost/channel_id`, `channel_type` (`D`/`G`/`P`/`O`), `team_id`, `bot_user_id`, `requesting_user_id`. In 2.x: `ctx.request_context.meta` (a dict).
-- **DMs and group DMs carry no `team_id`** (the patch only sends it when the channel has a team; verified in a live DM). `CallContext.from_request` currently requires it, so every DM call is refused until the contract treats `team_id` as optional for `D`/`G` (reported to the lead by WS-2).
+- **DMs and group DMs carry no `team_id`** (the patch only sends it when the channel has a team; verified in a live DM). `CallContext.from_request` accepts that for `D`/`G` and sets `team_id=""`; it is still required for `O`/`P`.
 - **Rules:**
   - Require `requesting_user_id == X-Mattermost-UserID`.
   - Take the coworker's scope from `bot_user_id` (D-04).
