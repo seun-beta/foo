@@ -10,7 +10,8 @@ description: How to set up, lint, type-check, test and run our Python code (src/
 |---|---|---|
 | `src/foo_coworkers/contracts.py` | shared types and Protocols | **lead only** |
 | `src/foo_coworkers/settings.py`, `settings.yaml` | every setting: types and sections in `settings.py`, values in `settings.yaml` (D-54) | lead + each WS's own section |
-| `src/foo_coworkers/db.py` | foo-db connection + migrations runner | lead |
+| `src/foo_coworkers/db.py` | foo-db connection, named-row queries (`fetch_rows`, `fetch_values`, `fetch_value`), migrations runner | lead |
+| `src/foo_coworkers/prompts.py`, `prompts/` | every text a model reads (D-54): `mcp/<server>.yaml`, `messages.yaml`, `coworkers/<name>.md`, `evals/judge*.md` | the owner of the code that uses it |
 | `src/foo_coworkers/knowledge/`, `migrations/1xx_*`, `tests/knowledge/` | knowledge layer | WS-1 |
 | `src/foo_coworkers/mcp/`, `migrations/2xx_*`, `tests/mcp/`, `scripts/register_mcp.py` | MCP servers | WS-2 |
 | `src/foo_coworkers/coworkers/`, `src/foo_coworkers/observability/`, `templates/`, `evals/`, `migrations/3xx_*`, `tests/coworkers/`, `docker-compose.langfuse.yml` | coworkers, scheduler, Langfuse, evals | WS-3 |
@@ -68,12 +69,12 @@ docker compose -f docker-compose.langfuse.yml up -d --wait     # optional: trace
 uv run python -m evals.demo
 ```
 - Re-posting this week's scheduler report: delete its row in `coworkers.scheduled_runs` first (the run key stops repeats by design).
-- Templates: `templates/<name>.yaml`, file name = agent username. Tool grants are keyed by the MCP server's **base URL** as registered in the plugin (`http://host.docker.internal:8790/mcp`). Channel names (globs allowed) must match a real channel or `provision` fails.
+- Templates: `templates/<name>.yaml`, file name = agent username; the agent's instructions are in `prompts/coworkers/<name>.md` (`instructions_file:` in the template). Tool grants are keyed by the MCP server's **base URL** as registered in the plugin (`http://host.docker.internal:8790/mcp`). Channel names (globs allowed) must match a real channel or `provision` fails.
 - `provision` needs foo-db migrated (`coworkers` schema) and the scheduler's target channel to exist (`ws3-scheduler-test`, team `foo`).
 - Evals run against the real knowledge layer (`foo_coworkers.knowledge.build`), so they need a crawled index; live evals log in as seeded employees with `FOO_MM_USER_PASSWORD`.
 - Tests that touch tracing use the `spans` fixture in `tests/coworkers/conftest.py`, so they never call Langfuse.
 - `--live` also runs the LLM judge (`evals/judge.py`, `gpt-5.4-mini`, `OPENAI_API_KEY`, D-53): every agent case needs a `rubric`, and passes only if the substring checks and the judge both pass. Write rubrics that name the expected link and facts; a vague rubric lets the judge pass weak answers. Substring checks treat `’` as `'` (the models write "can’t").
-- After editing a template's instructions, re-run `provision` before a live eval; the plugin uses what was last provisioned.
+- After editing a coworker's instructions (`prompts/coworkers/<name>.md`), re-run `provision` before a live eval; the plugin uses what was last provisioned.
 - Scratch scripts outside the repo that `import evals` need `PYTHONPATH=.` (only `src/` is installed).
 - `evals run` prints each case's detail cut to 150 characters, so a live failure doesn't show the whole reply. Read it in Langfuse, or ask again: `from evals.chat import ask; ask(user, coworker, question)` (and `evals.judge.judge(question, reply, rubric)`).
 - **After merging a knowledge-layer change (lead):** run `crawl --incremental` (rebuilds derived signals and ownership evidence), kill and restart both MCP servers from the main checkout (`nohup uv run python -m foo_coworkers.mcp.knowledge_server > .local/mcp_knowledge.log 2>&1 &`, the same for `redmine_server` → `.local/mcp_redmine.log`), then `register_mcp.py` and `provision`. The servers load the knowledge code once at start.
@@ -96,6 +97,7 @@ MCP servers 8790–8799 (spike stub 8787) · Langfuse UI 3001 · OTel collector 
 
 ## Rules
 - Simple, verified code (CLAUDE.md, D-26): no fallbacks, no backward compatibility, missing trusted context → refuse.
-- `ruff` + `mypy` + `pytest` clean before committing.
+- `ruff` + `mypy` + `pytest` clean before committing. Ruff selects `E F I B UP SIM PLC0415 N C90 RET PIE` with `max-complexity = 8`: imports at the top only (no `# noqa` for imports), PEP 8 names (exceptions end in `Error`), short functions.
+- The user's code style rules (round 3a): clear names (no single letters, no `row[4]`: query with `db.fetch_rows(conn, <dataclass>, ...)` or `fetch_values`), every setting in `settings.py`/`settings.yaml`, no prompt text in Python (put it in `prompts/`), lookup tables or one function per case instead of `if/elif` chains on a type.
 - Commits: plain messages. **No Claude attribution of any kind** (no `Co-Authored-By`, no "Generated with").
 - Never commit `.local/` or `.env`.

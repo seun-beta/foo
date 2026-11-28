@@ -346,6 +346,12 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** costs tokens per run, not fully repeatable, and only as good as the rubric (a vague rubric passed a weak answer). Not calibrated against human labels yet.
 - **Revisit when:** a labelled set exists: measure judge agreement, pin the judge model, and run the judge on sampled production traces.
 
+### T-54 One settings file and one prompts folder 🟡 (D-54)
+- **Chose / over:** a typed `Settings` with sections, values in `settings.yaml` and prompts in `prompts/` **over** tuning constants and prompt strings next to the code that uses them.
+- **Gained:** one place to see and change every number, model name, port and the denylist, overridable per environment without a code change; reviewers can read and diff every prompt the models see without reading Python; a typo in a section or a missing prompt key fails at start-up, not mid-call.
+- **Gave up:** a reader jumps between the code and `settings.yaml`/`prompts/` to see a value or text; settings must be passed down through constructors and function arguments (more parameters); placeholders in `prompts/messages.yaml` are only checked when the text is formatted.
+- **Revisit when:** teams create coworkers themselves (D-15): instructions and tool descriptions then want versioning and review per coworker (a prompt registry, or Langfuse prompt management), and per-environment settings want a real config service.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).

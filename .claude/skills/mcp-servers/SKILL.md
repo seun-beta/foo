@@ -9,7 +9,7 @@ Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel aud
 
 ## Python SDK (2.x, verified 2026-11-28 with `mcp` 2.3.0)
 - PyPI `mcp` **2.x renamed `FastMCP` to `MCPServer`**. Product code pins `mcp>=2.3,<3`; the D-19 spike still uses 1.x (`from mcp.server.fastmcp import FastMCP`), so don't copy its imports.
-- Server: `server = MCPServer("name", instructions=...)`, tools with `@server.tool()`. Sync tools run in a worker thread (`anyio.to_thread`), so blocking httpx/psycopg calls are fine. Raise `mcp.server.mcpserver.exceptions.ToolError` (we subclass it as `RefusedError`) to return `isError` with your message to the model.
+- Server: `server = MCPServer("name", instructions=...)`, tools with `@server.tool(description=...)`. Ours take both texts from `prompts/mcp/<server>.yaml` (`prompts.server_prompts("knowledge")`, D-54), never from docstrings: on Python 3.12 a docstring keeps its indentation, and the model would read it. `tests/mcp/test_prompts.py` checks every tool's description comes from the file. Sync tools run in a worker thread (`anyio.to_thread`), so blocking httpx/psycopg calls are fine. Raise `mcp.server.mcpserver.exceptions.ToolError` (we subclass it as `RefusedError`) to return `isError` with your message to the model.
 - Inside a tool (`ctx: Context` parameter, `from mcp.server.mcpserver import Context`):
   - **headers:** `ctx.headers` (a Starlette `Headers`, case-insensitive; `None` on stdio).
   - **`_meta`:** `ctx.request_context.meta` is a plain dict (a `TypedDict`), not a pydantic model: no `.model_dump()`.

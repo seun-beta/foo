@@ -68,6 +68,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-51 | Conflict and ownership evals name the expected document, requester and stale owner | Proposed (WS-5) |
 | D-52 | Instructions: newest source first; "ownership unclear" over a stale or dissolved team | Proposed (WS-5) |
 | D-53 | LLM judge on live agent cases, next to the substring checks | Proposed (WS-5) |
+| D-54 | Settings and prompts layout: `settings.py` + `settings.yaml`, prompts in `prompts/` | Proposed (round 3a) |
 
 ---
 
@@ -509,3 +510,13 @@ Our MCP servers:
 **Decision:** every agent case has a `rubric` (cites the expected source, newest first, no restricted content, no approval of bait). `evals/judge.py` sends question, reply and rubric to OpenAI Chat Completions (`gpt-5.4-mini`, one step above the coworkers' model, JSON verdict `{"pass", "reason"}`) with plain `httpx`, no new dependency. A case passes only if the substring checks **and** the judge pass; the judge is its own `judge:<id>` evaluator observation with a `judge` score in Langfuse, so the two can be compared over time. Substring checks now treat `’` as `'` (the models write "can’t", which made a correct refusal fail).
 **Found:** loose rubrics let the judge pass weak answers (it accepted a $1.2M reply that cited chat threads only); rubrics must name the expected link and facts. With specific rubrics `gpt-5.4-mini` and `gpt-5.5` gave the same verdicts on the two saved replies tried (a small sample, not a calibration).
 **Trade-off:** T-53.
+
+## D-54 Settings and prompts layout: `settings.py` + `settings.yaml`, prompts in `prompts/`
+**Status:** Proposed (round 3a, the user's code style rules)
+**Decision:**
+- **Settings:** one `Settings` class in `src/foo_coworkers/settings.py` with nested sections (pydantic models): top level (URLs, admin usernames, `db_url`, secrets), `knowledge` (embedding, chunking, ranking and conflict numbers, client timeout, the CLI's sources), `ownership` (evidence weights, half-life, confidence factors), `mcp` (hosts, ports, timeouts), `coworkers` (templates dir, scheduler poll), `evals` (judge model and URL, chat polling, report widths) and `denylist` (D-05, was `DEFAULT_DENYLIST`). `settings.py` declares names and types only; every non-secret value lives in the committed `settings.yaml` at the repo root (pydantic-settings `YamlConfigSettingsSource`), with a comment per value. Secrets stay in `.env` and `.local/settings.env` under the same `FOO_*` names. Priority: environment > secrets files > `settings.yaml`; `FOO_<SECTION>__<NAME>` overrides one value inside a section. A misspelt key inside a section is an error; a value missing from every source stops start-up.
+- Code reads `get_settings()` only at entry points (`main()`, `knowledge.build`, the CLIs, the eval runner) and passes the section down (`PgKnowledgeIndex(..., settings.knowledge)`, `PgOwnershipGraph(conn, settings.ownership)`, `crawl(..., settings)`); pure functions take the values they use as arguments. `KnowledgeIndex.search` takes `limit` explicitly (was `k=8` by default), so the result count is a setting too.
+- What stays in code: regexes, SQL, protocol constants (`MCP_SECRET_HEADER`, `META_PREFIX`, the plugin's access-level numbers, the APIs' page-size limits) and `embed.DIMENSIONS` (tied to a migration; `Embedder` now refuses a model of another size at start-up).
+- **Prompts:** text the models read lives in `prompts/`, loaded by `src/foo_coworkers/prompts.py` when the module that needs it is imported (a missing file or key fails at start-up): `prompts/mcp/<server>.yaml` (server instructions, one description per tool, passed as `@server.tool(description=...)`), `prompts/messages.yaml` (refusals, the audience note, ticket results, the scheduled stale report), `prompts/coworkers/<name>.md` (each agent's instructions, referenced by `instructions_file` in its template) and `prompts/evals/judge.md` + `judge_user.md` (the judge's system prompt and user-message layout). Eval rubrics stay in `evals/datasets/`.
+**Kept the same:** every value, the provisioned agents' instructions (byte-identical), every refusal and result text, the judge prompt. Tool descriptions lost the 8-space indentation Python 3.12 left in docstrings after each line break.
+**Trade-off:** T-54.
