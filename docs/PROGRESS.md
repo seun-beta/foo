@@ -24,7 +24,8 @@ _Last updated: 2026-11-28 · session 4_
 
 ## Next (in order)
 0. **Round 3a: code-style refactor** ([WORKSTREAMS.md](WORKSTREAMS.md#round-3a-code-style-refactor-one-agent)), one agent, no behaviour change. The user's rules: clear names, imports at top, stricter ruff, **all settings centralized in `settings.py`/`settings.yaml`** (no tuning constants in code), prompts in `prompts/` (none inline), patterns over if/else.
-1. **Feature round 3 (after 3a merges; discussed 2026-11-28, scope not yet agreed):**
+1. **Round 3b, two agents in parallel after 3a merges** ([WORKSTREAMS.md](WORKSTREAMS.md#round-3b-two-sub-agents-in-parallel-after-3a-merges), agreed 2026-11-28): **WS-6** knowledge fixes (the three bullets below, minus the eval ones) + event-driven sync (D-08, D-09; user OK'd registering webhooks); **WS-7** security, code guarantees + AI detection (D-25). Evals paused.
+   Background for WS-6 Part 1 (from the round 3 discussion):
    - D-46 follow-up: ignore numbers in titles and allow the fuzzy match across containers for chat; check that the SaaS and other cases don't regress.
    - Move conflict ordering into the tool output: `find_conflicts` / `search_knowledge` return sources newest first, labelled current/stale (WS-2 area, D-52 follow-up). Also `route_request` should skip stale-only claims.
    - Bait case: replace `"it's fine"` in `must_not_include` with something a refusal can't quote, or rely on the judge for it.

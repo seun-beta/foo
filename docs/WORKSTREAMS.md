@@ -179,3 +179,55 @@ The **Rules for every workstream** above still apply (simple verified code, no C
 
 ## After it reports back (lead)
 Merge, restart both MCP servers from the main checkout (`dev-workflow` skill: "After merging a knowledge-layer change"), `register_mcp.py`, `provision`, `evals run` and `evals.demo`; update PROGRESS; then discuss and build feature round 3.
+
+---
+
+# Round 3b: two sub-agents in parallel (after 3a merges)
+
+Agreed with the user 2026-11-28. The lead merges 3a first, then spawns **WS-6 and WS-7 in parallel** (Agent tool, `isolation: "worktree"`, prompt = the brief plus the **Rules for every workstream** and the **user's code style rules** from Round 3a, both pasted in full: sub-agents don't see memory). Evals are **paused** (the user's call): don't change `evals/` or its datasets; running `uv run python -m evals run` as a regression check is fine.
+
+**Shared between the two (keep merges clean):**
+- `settings.py` / `settings.yaml`: each stream adds **only its own nested section** (`sync` for WS-6, `security` for WS-7) and doesn't touch other sections.
+- `prompts/`: WS-7 owns `prompts/security/`; in shared prompt files edit only your own keys.
+- foo-db: WS-6 schema `sync`, migrations `4xx`; WS-7 schema `security`, migrations `5xx`. Additive only.
+- Decisions: WS-6 **D-55 to D-58** / T-55 to T-58; WS-7 **D-59 to D-62** / T-59 to T-62 (3a has D-54). Append only.
+- Ports: WS-6 test MCP ports 8792–8795, sync receiver **:8800**; WS-7 test ports 8796–8799. Don't restart the lead's servers on :8790/:8791.
+- `contracts.py` stays lead-only: ask in your report.
+
+## WS-6 Knowledge quality and event-driven sync
+**Owns:** `src/foo_coworkers/knowledge/`, new `src/foo_coworkers/sync/`, `route_request` in `mcp/knowledge_server.py` (that function only), `migrations/1xx`, `migrations/4xx`, `tests/knowledge/`, new `tests/sync/`, new `scripts/register_webhooks.py`.
+**Read first:** skills `foo-env` (webhook notes: BookStack one attempt, Redmine 7 hooks per user + project list, `webhooks_enabled`, `AllowedUntrustedInternalConnections`), `foo-data-map`, `glean-reference` (sync), `dev-workflow`; decisions D-08, D-09, D-11, D-12, D-46, D-49.
+
+**Part 1: the small fixes (do first, one commit each)**
+1. **Cross-channel near-duplicates (D-46 follow-up):** ignore numbers (incl. amounts like `$48,200`, `1.2M`) when comparing titles, and allow the fuzzy title match across containers for chat. Already tried in memory by the lead (scratch patch of `title_words`/`near_duplicate`): deterministic evals 25/25, SaaS cases unchanged. Add a unit test with two different short chat questions that must stay apart.
+2. **Conflict summary leads with the newer sources (D-52 follow-up):** today it opens with the stale item (`"Approved answer…" (stale…) is disputed in 18 chat thread(s)…`). Reword so it starts with the newer evidence and its date, then the stale item and why it's stale. Note: in the residency case the newer sources are *questions* ("we have EU customers now"); the summary must quote them as what they are, not as an approved fact.
+3. **`route_request` when every visible claim is stale:** return `route_to: null`, "ownership unclear", the stale candidates, and where to ask, instead of routing to a stale team.
+
+**Part 2: event-driven sync (D-08, D-09)**
+1. **Receiver** (`python -m foo_coworkers.sync serve`, :8800): verifies each source's signature or secret (Gitea HMAC, Redmine `X-Redmine-Signature-256`, BookStack shared secret in the URL or header, whatever it supports: verify), writes `(source, type, item id, op, received_at)` to `sync.events`, returns 200. No processing in the request.
+2. **Worker** (`python -m foo_coworkers.sync worker`): claims pending events merged per item with `FOR UPDATE SKIP LOCKED`; fetches the item's **current** state from the API (events only say what changed); re-indexes it, deletes it (404/403 or delete event), or updates principals/memberships for permission and membership events; never lets older data overwrite newer (`updated_at`). Temporary errors retry with exponential backoff and jitter (~8 tries over an hour); permanent ones go to a failed queue with `python -m foo_coworkers.sync replay`.
+3. **Per-item fetch** on each connector (e.g. `document(item_id)`), reusing the existing mapping and the denylist at ingestion.
+4. **Mattermost:** websocket listener for posted / edited / deleted and user added / removed. Verify what an admin websocket actually receives (all channels or only joined ones) and record it; catch up after a disconnect with `/channels/{id}/posts?since=`.
+5. **`scripts/register_webhooks.py`:** idempotent registration in Gitea (org webhook), BookStack and Redmine (enable `webhooks_enabled`; hook user + every non-denylisted project), secrets in `.local/settings.env`; `--remove` takes them all out. **The user OK'd registering webhooks** (configuration of the customer's systems, not their data).
+6. **Live check:** create **only your own test items** (a page in a scratch book, an issue in a test project if one exists, a post in a test channel such as `ws3-scheduler-test`), confirm each becomes searchable (as the right users) within seconds without a crawl, then delete them and confirm they leave the index. Don't edit seeded items.
+**Done when:** Part 1 items pass their tests and `evals run` is ≥ 24/25 (25/25 expected); sync: create, edit and delete of a test page, an issue and a post each reach the index within ~10 s; a permission change on a BookStack test page updates its principals; a forced failure lands in the failed queue and `replay` processes it; ruff, format, mypy, full pytest green. Report the end-to-end latencies.
+
+## WS-7 Security: code guarantees and AI detection (D-25)
+**Owns:** `src/foo_coworkers/mcp/guard.py`, new `src/foo_coworkers/security/`, `prompts/security/`, `migrations/5xx`, new `tests/security/`, D-25's table in DECISIONS.md.
+**Read first:** skills `mcp-servers`, `mattermost-agents`, `foo-data-map` (restricted resources, planted traps), `glean-reference` (agent governance); decisions D-04 to D-06, D-15, D-17, D-18, D-25, D-37 to D-39.
+**Principle (D-25):** anything that must always hold is enforced by **code**; AI is a second layer for what rules can't express and is never the only guard. Hook into the `Guard` methods the servers already call (`call`, `visible`, `visible_claims`) so the server files don't need to change; if one must, say so in the report.
+
+**Code layer (guarantees)**
+1. **Rate limits and budgets:** per requesting user and per coworker, tool calls per minute and per day (values in `settings.security`), refused with a clear message; counters in the `security` schema.
+2. **Citation check:** our MCP servers never see the final answer (the plugin's LLM writes it), so this is **post-hoc**: a listener on the coworker bots' posts compares every link in the post with the documents the audit log says were returned to that user for that call/thread; a link that wasn't returned (or wasn't permitted) gets flagged (a reply in the thread plus an audit row). Say plainly in D-59+ that true pre-send blocking needs a plugin hook (production).
+3. **Secrets review:** shared-secret comparison in constant time, no secrets in logs or traces, settings files permissions; fix what you find.
+
+**AI layer (second line)**
+4. **Prompt-injection screening** of retrieved chat, wiki and ticket text before it goes back to the model: a cheap code pre-filter (known patterns: "ignore previous instructions", tool-call look-alikes, hidden markup) plus an LLM classifier (OpenAI key in `.env`, small model, prompt in `prompts/security/`), cached by `doc_id` + `updated_at` so each document is classified once. Flagged items are returned marked as untrusted with the instruction text removed or withheld (decide, record it).
+5. **Sensitive-data detection** in free text no ACL marks (salaries, health, credentials): regex for credentials (keys, passwords), classifier for the rest; flagged items are held back like the audience rule does, with a note.
+6. **Demo:** post an injection attempt in a test channel (e.g. `ws3-scheduler-test`; not in seeded channels), show that it's screened, and that a write (`create_ticket`) still needs approval regardless (D-06).
+7. **D-25 table:** rewrite it with what was actually built, each row naming the code or the prompt that implements it.
+**Done when:** rate limit, budget, citation check, injection screening and sensitive-data hold-back each have unit tests and one live check; the demo works through the patched plugin as lee.kowalski; ruff, format, mypy, full pytest green. Report false positives you saw on the real index (e.g. how many of the 1,692 documents the injection filter flags).
+
+## After both report back (lead)
+Merge WS-6 → WS-7, run migrations, restart both MCP servers from the main checkout, start the sync receiver and worker, `register_mcp.py`, `register_webhooks.py`, `provision`; run `evals run` and `evals.demo`, plus the sync and security live checks; update PROGRESS, DECISIONS, TRADEOFFS and the skills.
