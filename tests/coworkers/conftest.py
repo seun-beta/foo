@@ -2,20 +2,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-import psycopg
 import pytest
 
-from foo_coworkers.db import migrate
 from foo_coworkers.observability import tracing
-
-Conn = psycopg.Connection[tuple[object, ...]]
-
-
-@pytest.fixture
-def db(scratch_db: Conn) -> Conn:
-    """A throwaway foo-db database with all migrations applied."""
-    migrate(scratch_db)
-    return scratch_db
 
 
 class FakeSpan:

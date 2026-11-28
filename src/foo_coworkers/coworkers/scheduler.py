@@ -13,8 +13,6 @@ be able to read an item) decide what the report shows.
 
 from __future__ import annotations
 
-import time
-from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -58,27 +56,31 @@ class BotPoster:
     def __init__(self, admin: Mattermost) -> None:
         self.admin = admin
 
-    def post(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str:
+    async def post(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str:
         # Agent bots start with no team; a channel member must be a team member first.
-        self.admin.api("POST", f"/teams/{team_id}/members", {"team_id": team_id, "user_id": bot_user_id})
-        self.admin.api("POST", f"/channels/{channel_id}/members", {"user_id": bot_user_id})
-        token = self.admin.api("POST", f"/users/{bot_user_id}/tokens", {"description": "scheduled post"})
+        await self.admin.api(
+            "POST", f"/teams/{team_id}/members", {"team_id": team_id, "user_id": bot_user_id}
+        )
+        await self.admin.api("POST", f"/channels/{channel_id}/members", {"user_id": bot_user_id})
+        token = await self.admin.api(
+            "POST", f"/users/{bot_user_id}/tokens", {"description": "scheduled post"}
+        )
         bot = self.admin.with_token(token["token"])
         try:
-            post = bot.api("POST", "/posts", {"channel_id": channel_id, "message": message})
+            post = await bot.api("POST", "/posts", {"channel_id": channel_id, "message": message})
         finally:
-            bot.close()
-            self.admin.api("POST", "/users/tokens/revoke", {"token_id": token["id"]})
+            await bot.aclose()
+            await self.admin.api("POST", "/users/tokens/revoke", {"token_id": token["id"]})
         return str(post["id"])
 
 
 class Post(Protocol):
     """``BotPoster.post``, or a fake in tests."""
 
-    def __call__(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str: ...
+    async def __call__(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str: ...
 
 
-def run_scheduled(
+async def run_scheduled(
     template: Template,
     *,
     index: KnowledgeIndex,
@@ -93,9 +95,9 @@ def run_scheduled(
     schedule = template.schedule
     if schedule is None:
         raise ValueError(f"{template.name} has no schedule")
-    config = registry.by_name(template.name)
+    config = await registry.by_name(template.name)
     key = run_key(schedule, now)
-    if not registry.claim_run(config.name, key, channel["id"]):
+    if not await registry.claim_run(config.name, key, channel["id"]):
         return None
     ctx = CallContext.scheduled(
         bot_user_id=config.bot_user_id,
@@ -111,11 +113,11 @@ def run_scheduled(
         metadata={"coworker": config.name, "owner": config.owner, "trigger": "schedule"},
     ) as span:
         wanted = schedule.title_contains.lower()
-        hits = [hit for hit in index.stale(ctx=ctx, scope=config.scope) if wanted in hit.title.lower()]
-        readers = access.readers(ctx)
-        visible = [hit for hit in hits if access.all_can_read(readers, hit.visibility)]
+        hits = [hit for hit in await index.stale(ctx=ctx, scope=config.scope) if wanted in hit.title.lower()]
+        readers = await access.readers(ctx)
+        visible = [hit for hit in hits if await access.all_can_read(readers, hit.visibility)]
         message = stale_report(visible, display_name=template.display_name)
-        post_id = post(
+        post_id = await post(
             bot_user_id=config.bot_user_id,
             team_id=channel["team_id"],
             channel_id=channel["id"],
@@ -125,11 +127,11 @@ def run_scheduled(
             output={"post_id": post_id, "message": message},
             metadata={"hits": len(hits), "visible": len(visible), "stale": sum(hit.stale for hit in visible)},
         )
-    registry.finish_run(config.name, key, post_id)
+    await registry.finish_run(config.name, key, post_id)
     return post_id
 
 
-def run_due(
+async def run_due(
     templates: list[Template],
     *,
     index: KnowledgeIndex,
@@ -143,8 +145,8 @@ def run_due(
     for template in templates:
         if template.schedule is None:
             continue
-        channel = admin.channel(admin.team_id(template.schedule.team), template.schedule.channel)
-        post_id = run_scheduled(
+        channel = await admin.channel(await admin.team_id(template.schedule.team), template.schedule.channel)
+        post_id = await run_scheduled(
             template,
             index=index,
             access=access,
@@ -156,12 +158,3 @@ def run_due(
         if post_id:
             posted.append(post_id)
     return posted
-
-
-def loop(run: Callable[[], list[str]], poll_seconds: int) -> None:
-    """Call ``run`` every ``poll_seconds``, forever. One scheduler process at a time: the
-    run key stops repeats after a restart, not two schedulers racing."""
-    while True:
-        for post_id in run():
-            print("posted", post_id, flush=True)
-        time.sleep(poll_seconds)

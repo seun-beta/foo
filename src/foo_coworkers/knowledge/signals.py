@@ -16,9 +16,12 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from foo_coworkers.db import fetch_rows
-from foo_coworkers.knowledge.store import Conn
+from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from foo_coworkers.knowledge.texts import TEXTS
+from foo_coworkers.models import Document
+from foo_coworkers.models import Link as LinkRow
 from foo_coworkers.settings import KnowledgeSettings
 
 URL = re.compile(r"https?://[^\s)\]>|]+")
@@ -79,10 +82,11 @@ def staleness(
     return None
 
 
-def refresh(conn: Conn, now: datetime, settings: KnowledgeSettings) -> dict[str, int]:
-    docs = fetch_rows(
-        conn, SignalDoc, "select doc_id, source, url, body, updated_at from knowledge.documents"
+async def refresh(session: AsyncSession, now: datetime, settings: KnowledgeSettings) -> dict[str, int]:
+    found = await session.execute(
+        select(Document.doc_id, Document.source, Document.url, Document.body, Document.updated_at)
     )
+    docs = [SignalDoc(**row._asdict()) for row in found]
     links = _links(docs)
     max_age = timedelta(days=settings.stale_after_days)
     stale = {
@@ -95,21 +99,18 @@ def refresh(conn: Conn, now: datetime, settings: KnowledgeSettings) -> dict[str,
             )
         )
     }
-    with conn.transaction():
-        conn.execute("delete from knowledge.links")
-        with conn.cursor().copy("copy knowledge.links (from_doc, to_doc, disputes) from stdin") as copy:
-            for link in links:
-                copy.write_row((link.from_doc, link.to_doc, link.disputes))
-        conn.execute(
-            "update knowledge.documents d set inbound_links ="
-            " (select count(*) from knowledge.links l where l.to_doc = d.doc_id)"
-        )
-        conn.execute("update knowledge.documents set stale = false, stale_reason = null")
-        for doc_id, reason in stale.items():
-            conn.execute(
-                "update knowledge.documents set stale = true, stale_reason = %s where doc_id = %s",
-                (reason, doc_id),
-            )
+    await session.execute(delete(LinkRow))
+    if links:
+        rows = [
+            {"from_doc": link.from_doc, "to_doc": link.to_doc, "disputes": link.disputes} for link in links
+        ]
+        await session.execute(insert(LinkRow), rows)
+    inbound = select(func.count()).where(LinkRow.to_doc == Document.doc_id).scalar_subquery()
+    await session.execute(update(Document).values(inbound_links=inbound))
+    await session.execute(update(Document).values(stale=False, stale_reason=None))
+    if stale:
+        rows = [{"doc_id": doc_id, "stale": True, "stale_reason": reason} for doc_id, reason in stale.items()]
+        await session.execute(update(Document), rows)
     disputes = sum(1 for link in links if link.disputes)
     return {"links": len(links), "disputes": disputes, "stale": len(stale)}
 

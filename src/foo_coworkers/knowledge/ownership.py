@@ -25,16 +25,17 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import astuple, dataclass, fields, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime
 from math import prod
-from typing import Any
+
+from sqlalchemy import delete, insert, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from foo_coworkers.contracts import CallContext, Evidence, EvidenceKind, OwnerClaim
-from foo_coworkers.db import fetch_rows, fetch_values
 from foo_coworkers.knowledge.access import principals_of
-from foo_coworkers.knowledge.store import Conn
 from foo_coworkers.knowledge.texts import TEXTS
+from foo_coworkers.models import Document, Group, OwnershipEvidence
 from foo_coworkers.settings import OwnershipSettings
 
 OWNED_BY = re.compile(r"owned by\s+\**@?([\w./-]+?)\**[\s.]", re.IGNORECASE)
@@ -63,7 +64,7 @@ class EvidenceRow:
     doc_id: str
 
 
-EVIDENCE_COLUMNS = ", ".join(field.name for field in fields(EvidenceRow))
+EVIDENCE_COLUMNS = tuple(getattr(OwnershipEvidence, field.name) for field in fields(EvidenceRow))
 
 
 @dataclass(frozen=True)
@@ -82,7 +83,7 @@ class DocRow:
     stale_reason: str | None
 
 
-DOC_COLUMNS = "doc_id, source, container, url, title, body, updated_at, owner, visibility, stale_reason"
+DOC_COLUMNS = tuple(getattr(Document, field.name) for field in fields(DocRow))
 
 
 def mentions(name: str, text: str) -> bool:
@@ -313,50 +314,58 @@ def _mark_stale(row: EvidenceRow, current: set[str], groups: set[str], dissolved
     return replace(row, detail=detail, stale=True)
 
 
-def rebuild(conn: Conn, now: datetime, settings: OwnershipSettings) -> int:
-    docs = fetch_rows(conn, DocRow, f"select {DOC_COLUMNS} from knowledge.documents")
-    groups = set(fetch_values(conn, "select name from knowledge.groups"))
+async def rebuild(session: AsyncSession, now: datetime, settings: OwnershipSettings) -> int:
+    docs = [DocRow(**row._asdict()) for row in await session.execute(select(*DOC_COLUMNS))]
+    groups = set(await session.scalars(select(Group.name)))
     rows = build_evidence(docs, groups, now, settings)
-    with conn.transaction():
-        conn.execute("delete from knowledge.ownership_evidence")
-        with conn.cursor().copy(f"copy knowledge.ownership_evidence ({EVIDENCE_COLUMNS}) from stdin") as copy:
-            for row in rows:
-                copy.write_row(astuple(row))
+    await session.execute(delete(OwnershipEvidence))
+    if rows:
+        await session.execute(insert(OwnershipEvidence), [asdict(row) for row in rows])
     return len(rows)
 
 
 class PgOwnershipGraph:
-    def __init__(self, conn: Conn, settings: OwnershipSettings) -> None:
-        self.conn = conn
+    def __init__(self, session: AsyncSession, settings: OwnershipSettings) -> None:
+        self.session = session
         self.settings = settings
 
-    def resolve(self, text: str) -> str | None:
+    async def resolve(self, text: str) -> str | None:
         """The known entity that ``text`` names: an exact name ("billing",
         "foo/billing"), else the longest entity mentioned in it."""
-        known = fetch_values(self.conn, "select distinct entity from knowledge.ownership_evidence")
+        known = list(await self.session.scalars(select(OwnershipEvidence.entity).distinct()))
         name = text.strip().lower().split("/")[-1]
         if name in known:
             return name
         found = [entity for entity in known if mentions(entity, text)]
         return max(found, key=len) if found else None
 
-    def who_owns(self, entity: str, *, ctx: CallContext) -> list[OwnerClaim]:
+    async def evidence_doc_ids(self, entity: str) -> list[str]:
+        """Documents with code, README or catalog evidence about ``entity``."""
+        found = await self.session.scalars(
+            select(OwnershipEvidence.doc_id)
+            .distinct()
+            .where(
+                OwnershipEvidence.entity == entity,
+                OwnershipEvidence.kind.in_(("codeowners", "readme", "catalog")),
+            )
+        )
+        return list(found)
+
+    async def who_owns(self, entity: str, *, ctx: CallContext) -> list[OwnerClaim]:
         """Claims, best first: every team claim, then at most ``max_person_claims`` people
         who work on the entity (from ticket assignment)."""
-        resolved = self.resolve(entity)
+        resolved = await self.resolve(entity)
         if resolved is None:
             return []
-        sql = f"select {EVIDENCE_COLUMNS} from knowledge.ownership_evidence where entity = %s"
-        params: list[Any] = [resolved]
+        query = select(*EVIDENCE_COLUMNS).where(OwnershipEvidence.entity == resolved)
         if not ctx.is_scheduled:
-            sql += " and visibility && %s::text[]"
-            params.append(sorted(principals_of(self.conn, ctx.username)))
+            principals = sorted(await principals_of(self.session, ctx.username))
+            query = query.where(OwnershipEvidence.visibility.overlap(principals))
         by_who: dict[str, list[EvidenceRow]] = {}
-        for row in fetch_rows(self.conn, EvidenceRow, sql + " order by weight desc", params):
+        for found in await self.session.execute(query.order_by(OwnershipEvidence.weight.desc())):
+            row = EvidenceRow(**found._asdict())
             by_who.setdefault(row.who, []).append(row)
-        channels = set(
-            fetch_values(self.conn, "select name from knowledge.groups where source = 'mattermost'")
-        )
+        channels = set(await self.session.scalars(select(Group.name).where(Group.source == "mattermost")))
         # A claim resting only on stale evidence never ranks above a current one (D-49).
         claims = sorted(
             (_claim(resolved, who, rows, channels, self.settings) for who, rows in by_who.items()),

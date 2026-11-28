@@ -1,57 +1,60 @@
 """The knowledge layer (WS-1, "the Glean part"): connectors, the hybrid index, ACL
 principals, the ownership graph and live access checks.
 
-    from foo_coworkers.knowledge import build
-    knowledge = build(get_settings())
-    knowledge.index.search("who owns billing?", ctx=ctx, scope=scope, limit=8)
-    knowledge.graph.who_owns("billing", ctx=ctx)
-    knowledge.access.all_can_read(knowledge.access.readers(ctx), hit.visibility)
+Long-lived parts (``KnowledgeServices``: settings, admin clients, connectors, the
+embedding model) are made once per process; the parts that query foo-db
+(``Knowledge``: index, graph, access) are made per database session:
+
+    services = await KnowledgeServices.open(settings)
+    async with sessions() as session:
+        knowledge = services.knowledge(session)
+        await knowledge.index.search("who owns billing?", ctx=ctx, scope=scope, limit=8)
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-import psycopg
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from foo_coworkers.knowledge.access import PgAccessChecker
 from foo_coworkers.knowledge.clients import Clients
-from foo_coworkers.knowledge.connectors import all_connectors
+from foo_coworkers.knowledge.connectors import Connectors
 from foo_coworkers.knowledge.embed import Embedder
 from foo_coworkers.knowledge.index import PgKnowledgeIndex
 from foo_coworkers.knowledge.ownership import PgOwnershipGraph
-from foo_coworkers.knowledge.store import Conn
 from foo_coworkers.settings import Settings
 
 
 @dataclass(frozen=True)
 class Knowledge:
-    """The real implementations of the contract's KnowledgeIndex, OwnershipGraph and
-    AccessChecker, sharing one database connection and one set of admin clients."""
+    """The real KnowledgeIndex, OwnershipGraph and AccessChecker over one session."""
 
     index: PgKnowledgeIndex
     graph: PgOwnershipGraph
     access: PgAccessChecker
-    conn: Conn
+
+
+@dataclass(frozen=True)
+class KnowledgeServices:
+    settings: Settings
     clients: Clients
+    connectors: Connectors
+    embedder: Embedder
 
-    def close(self) -> None:
-        self.clients.close()
-        self.conn.close()
+    @classmethod
+    async def open(cls, settings: Settings, embedder: Embedder | None = None) -> KnowledgeServices:
+        """Log in to the four systems and load the embedding model (a few seconds;
+        downloads it on first use) unless one is given."""
+        clients = await Clients.open(settings)
+        return cls(settings, clients, Connectors(clients), embedder or Embedder(settings.knowledge))
 
+    def knowledge(self, session: AsyncSession) -> Knowledge:
+        graph = PgOwnershipGraph(session, self.settings.ownership)
+        index = PgKnowledgeIndex(
+            session, self.embedder, self.connectors.by_source(), graph, self.settings.knowledge
+        )
+        return Knowledge(index=index, graph=graph, access=PgAccessChecker(session, self.clients))
 
-def connect(settings: Settings) -> Conn:
-    return psycopg.connect(settings.db_url, autocommit=True)
-
-
-def build(settings: Settings) -> Knowledge:
-    """Connect to foo-db and the four systems and load the embedding model (a few
-    seconds; downloads it on first use)."""
-    conn = connect(settings)
-    clients = Clients(settings)
-    graph = PgOwnershipGraph(conn, settings.ownership)
-    embedder = Embedder(settings.knowledge)
-    index = PgKnowledgeIndex(conn, embedder, all_connectors(clients), graph, settings.knowledge)
-    return Knowledge(
-        index=index, graph=graph, access=PgAccessChecker(conn, clients), conn=conn, clients=clients
-    )
+    async def aclose(self) -> None:
+        await self.clients.aclose()

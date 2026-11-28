@@ -9,9 +9,8 @@ bots (our coworkers among them) are skipped so AI output never becomes a source.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from functools import cached_property
 from typing import Any
 
 from foo_coworkers.contracts import Source
@@ -37,113 +36,114 @@ class Mattermost:
         self.http = clients.mm
         self.settings = clients.settings
         self.denylist = clients.settings.denylist
+        self._teams: dict[str, str] | None = None
+        self._channels: list[Any] | None = None
+        self._usernames: dict[str, str] | None = None
 
-    @cached_property
-    def _teams(self) -> dict[str, str]:
-        return {team["id"]: team["name"] for team in mm_pages(self.http, "/teams")}
+    async def teams(self) -> dict[str, str]:
+        if self._teams is None:
+            self._teams = {team["id"]: team["name"] for team in await mm_pages(self.http, "/teams")}
+        return self._teams
 
-    @cached_property
-    def _channels(self) -> list[Any]:
+    async def channels(self) -> list[Any]:
         """Public and private channels that may be indexed (restricted ones left out)."""
-        return [
-            channel
-            for channel in mm_pages(self.http, "/channels")
-            if channel["type"] in ("O", "P") and not self.denylist.blocks("mattermost", channel["name"])
-        ]
+        if self._channels is None:
+            self._channels = [
+                channel
+                for channel in await mm_pages(self.http, "/channels")
+                if channel["type"] in ("O", "P") and not self.denylist.blocks("mattermost", channel["name"])
+            ]
+        return self._channels
 
-    @cached_property
-    def _usernames(self) -> dict[str, str]:
-        return {user["id"]: user["username"] for user in mm_pages(self.http, "/users")}
+    async def usernames(self) -> dict[str, str]:
+        if self._usernames is None:
+            self._usernames = {user["id"]: user["username"] for user in await mm_pages(self.http, "/users")}
+        return self._usernames
 
-    def identity(self) -> Identity:
+    async def identity(self) -> Identity:
         identity = Identity()
-        for team_id in self._teams:
-            for user in mm_pages(self.http, "/users", in_team=team_id, active="true"):
+        for team_id in await self.teams():
+            for user in await mm_pages(self.http, "/users", in_team=team_id, active="true"):
                 identity.memberships.add((user["username"], f"mm:team:{team_id}"))
-        for channel in self._channels:
+        for channel in await self.channels():
             identity.groups.add(channel["name"])
             if channel["type"] == "P":
-                for user in mm_pages(self.http, "/users", in_channel=channel["id"], active="true"):
+                for user in await mm_pages(self.http, "/users", in_channel=channel["id"], active="true"):
                     identity.memberships.add((user["username"], channel_principal(channel)))
         return identity
 
-    def documents(self, since: datetime | None) -> Iterator[Doc]:
-        for channel in self._channels:
+    async def documents(self, since: datetime | None) -> AsyncIterator[Doc]:
+        for channel in await self.channels():
             if since is None:
-                threads = _group_threads(self._all_posts(channel["id"]))
+                threads = _group_threads(await self._all_posts(channel["id"]))
             else:
-                threads = self._changed_threads(channel["id"], since)
+                threads = await self._changed_threads(channel["id"], since)
             for root_id, posts in threads.items():
-                doc = self._doc(channel, root_id, posts)
+                doc = await self._doc(channel, root_id, posts)
                 if doc:
                     yield doc
 
-    def _all_posts(self, channel_id: str) -> list[Any]:
+    async def _all_posts(self, channel_id: str) -> list[Any]:
         posts: list[Any] = []
         page = 0
         while True:
-            body = get(self.http, f"/channels/{channel_id}/posts", page=page, per_page=MM_PAGE_SIZE)
+            body = await get(self.http, f"/channels/{channel_id}/posts", page=page, per_page=MM_PAGE_SIZE)
             if not body["order"]:
                 return posts
             posts.extend(body["posts"][post_id] for post_id in body["order"])
             page += 1
 
-    def _changed_threads(self, channel_id: str, since: datetime) -> dict[str, list[Any]]:
+    async def _changed_threads(self, channel_id: str, since: datetime) -> dict[str, list[Any]]:
         since_ms = int(since.timestamp() * 1000)
-        changed = get(self.http, f"/channels/{channel_id}/posts", since=since_ms)["posts"].values()
+        changed = (await get(self.http, f"/channels/{channel_id}/posts", since=since_ms))["posts"].values()
         threads = {}
         for root_id in {post["root_id"] or post["id"] for post in changed}:
-            response = self.http.get(f"/posts/{root_id}/thread")
+            response = await self.http.get(f"/posts/{root_id}/thread")
             if response.status_code == 404:
                 continue  # deleted: the full crawl removes it
             response.raise_for_status()
             threads[root_id] = list(response.json()["posts"].values())
         return threads
 
-    def channels(self) -> list[Any]:
-        """Public and private channels that may be indexed."""
-        return self._channels
-
-    def thread(self, root_id: str) -> Doc | None:
+    async def thread(self, root_id: str) -> Doc | None:
         """One thread as it is now; None if its root is gone or its channel is a DM, a group
         message or restricted."""
-        response = self.http.get(f"/posts/{root_id}/thread")
+        response = await self.http.get(f"/posts/{root_id}/thread")
         if response.status_code in GONE:
             return None
         response.raise_for_status()
         posts = list(response.json()["posts"].values())
-        channel = get(self.http, f"/channels/{posts[0]['channel_id']}")
+        channel = await get(self.http, f"/channels/{posts[0]['channel_id']}")
         if channel["type"] not in ("O", "P") or self.denylist.blocks("mattermost", channel["name"]):
             return None
-        return self._doc(channel, root_id, posts)
+        return await self._doc(channel, root_id, posts)
 
-    def channel_members(self, channel_id: str) -> tuple[str, set[str]] | None:
+    async def channel_members(self, channel_id: str) -> tuple[str, set[str]] | None:
         """A private channel's principal and its members now; None for other channels
         (a public channel's readers are its team)."""
-        channel = get(self.http, f"/channels/{channel_id}")
+        channel = await get(self.http, f"/channels/{channel_id}")
         if channel["type"] != "P" or self.denylist.blocks("mattermost", channel["name"]):
             return None
-        users = mm_pages(self.http, "/users", in_channel=channel_id, active="true")
+        users = await mm_pages(self.http, "/users", in_channel=channel_id, active="true")
         return channel_principal(channel), {user["username"] for user in users}
 
-    def team_members(self, team_id: str) -> tuple[str, set[str]]:
-        users = mm_pages(self.http, "/users", in_team=team_id, active="true")
+    async def team_members(self, team_id: str) -> tuple[str, set[str]]:
+        users = await mm_pages(self.http, "/users", in_team=team_id, active="true")
         return f"mm:team:{team_id}", {user["username"] for user in users}
 
-    def _doc(self, channel: Any, root_id: str, posts: list[Any]) -> Doc | None:
+    async def _doc(self, channel: Any, root_id: str, posts: list[Any]) -> Doc | None:
         posts = sorted(
             (post for post in posts if not _skipped(post)),
             key=lambda post: post["create_at"],
         )
         if not posts or posts[0]["id"] != root_id:
             return None  # root is a system message, a bot post or deleted
-        lines = [
-            f"{self._usernames.get(post['user_id'], post['user_id'])}: {post['message']}" for post in posts
-        ]
+        usernames = await self.usernames()
+        lines = [f"{usernames.get(post['user_id'], post['user_id'])}: {post['message']}" for post in posts]
         # update_at: a reply added, edited or deleted bumps the root's, so this only grows
         # (sync never lets older data overwrite newer, D-09).
         updated = max(post["update_at"] for post in posts)
-        team = self._teams[channel["team_id"]]
+        team = (await self.teams())[channel["team_id"]]
         first_line = posts[0]["message"].splitlines()[0]
         return Doc(
             doc_id=f"mattermost:thread:{root_id}",
@@ -153,29 +153,29 @@ class Mattermost:
             title=f"~{channel['name']}: {first_line[: self.settings.knowledge.chat_title_chars]}",
             body="\n".join(lines),
             updated_at=_time(updated),
-            owner=self._usernames.get(posts[0]["user_id"]),
+            owner=usernames.get(posts[0]["user_id"]),
             visibility=frozenset({channel_principal(channel)}),
         )
 
-    def check(self, doc_id: str, username: str | None) -> Check:
-        response = self.http.get(f"/posts/{doc_id.rsplit(':', 1)[1]}")
+    async def check(self, doc_id: str, username: str | None) -> Check:
+        response = await self.http.get(f"/posts/{doc_id.rsplit(':', 1)[1]}")
         if response.status_code == 404:
             return "gone"
         response.raise_for_status()
-        channel = get(self.http, f"/channels/{response.json()['channel_id']}")
+        channel = await get(self.http, f"/channels/{response.json()['channel_id']}")
         if self.denylist.blocks("mattermost", channel["name"]):
             return "gone"
         if username is None:
             return "ok"
-        user = self.http.get(f"/users/username/{username}")
+        user = await self.http.get(f"/users/username/{username}")
         if user.status_code == 404:
             return "denied"
         user.raise_for_status()
         user_id = user.json()["id"]
         if channel["type"] == "O":
-            member = self.http.get(f"/teams/{channel['team_id']}/members/{user_id}")
+            member = await self.http.get(f"/teams/{channel['team_id']}/members/{user_id}")
         else:
-            member = self.http.get(f"/channels/{channel['id']}/members/{user_id}")
+            member = await self.http.get(f"/channels/{channel['id']}/members/{user_id}")
         if member.status_code != 200 or member.json().get("delete_at", 0):
             return "denied"
         return "ok"

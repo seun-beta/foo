@@ -14,10 +14,20 @@ dependencies = [
     "pyyaml>=6",
     "langfuse>=3",
     "websockets>=17.4",
+    "fastapi>=0.165.0",
+    "fastmcp>=4.2.6",
+    "sqlalchemy[asyncio]>=2.0",
+    "celery[redis]>=5.4",
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13", "types-PyYAML"]
+dev = [
+    "pytest>=8",
+ "ruff>=0.8",
+ "mypy>=1.13",
+ "types-PyYAML",
+ "pytest-asyncio>=1.5.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -34,6 +44,15 @@ extend-exclude = ["plugin-patch", ".claude"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "PLC0415", "N", "C90", "RET", "PIE"]
 
+[tool.ruff.lint.flake8-bugbear]
+# Dependency-injection markers in argument defaults (FastAPI, fastmcp), resolved per call.
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastmcp.dependencies.Depends",
+    "fastmcp.dependencies.CurrentHeaders",
+    "fastmcp.dependencies.CurrentRequest",
+]
+
 [tool.ruff.lint.mccabe]
 max-complexity = 8
 
@@ -43,9 +62,16 @@ strict = true
 files = ["src", "tests", "evals"]
 
 [[tool.mypy.overrides]]
-module = ["fastembed.*", "pgvector.*", "langfuse.*"]
+module = ["fastembed.*", "pgvector.*", "langfuse.*", "celery.*", "kombu.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["foo_coworkers.tasks"]
+disallow_untyped_decorators = false  # Celery's task decorator has no type hints
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"

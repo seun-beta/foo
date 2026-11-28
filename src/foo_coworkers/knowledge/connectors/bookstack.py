@@ -8,9 +8,8 @@ are ``bookstack:role:<id>`` principals; users map by the local part of their ema
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from datetime import datetime
-from functools import cached_property
 from typing import Any
 
 import httpx
@@ -30,58 +29,65 @@ class BookStack:
         self.denylist = clients.settings.denylist
         self.email_domain = clients.settings.knowledge.bookstack_email_domain
         self._permission_cache: dict[tuple[str, int], Any] = {}
+        self._usernames: dict[int, str] | None = None
+        self._roles: list[Any] | None = None
 
-    @cached_property
-    def _usernames(self) -> dict[int, str]:
-        return {
-            user["id"]: user["email"].removesuffix(self.email_domain)
-            for user in bookstack_pages(self.http, "/users")
-            if user["email"].endswith(self.email_domain)
-        }
+    async def usernames(self) -> dict[int, str]:
+        if self._usernames is None:
+            users = await bookstack_pages(self.http, "/users")
+            self._usernames = {
+                user["id"]: user["email"].removesuffix(self.email_domain)
+                for user in users
+                if user["email"].endswith(self.email_domain)
+            }
+        return self._usernames
 
-    @cached_property
-    def _roles(self) -> list[Any]:
-        return [get(self.http, f"/roles/{role['id']}") for role in bookstack_pages(self.http, "/roles")]
+    async def roles(self) -> list[Any]:
+        if self._roles is None:
+            listed = await bookstack_pages(self.http, "/roles")
+            self._roles = [await get(self.http, f"/roles/{role['id']}") for role in listed]
+        return self._roles
 
-    def identity(self) -> Identity:
+    async def identity(self) -> Identity:
         identity = Identity()
-        for role in self._roles:
+        usernames = await self.usernames()
+        for role in await self.roles():
             for user in role["users"]:
-                username = self._usernames.get(user["id"])
+                username = usernames.get(user["id"])
                 if username:
                     identity.memberships.add((username, f"bookstack:role:{role['id']}"))
         return identity
 
-    def documents(self, since: datetime | None) -> Iterator[Doc]:
-        for page in bookstack_pages(self.http, "/pages"):
+    async def documents(self, since: datetime | None) -> AsyncIterator[Doc]:
+        for page in await bookstack_pages(self.http, "/pages"):
             if page["draft"] or self.denylist.blocks("bookstack", page["book_slug"]):
                 continue
             if since and datetime.fromisoformat(page["updated_at"]) <= since:
                 continue
-            yield self._doc(get(self.http, f"/pages/{page['id']}"), page["book_slug"])
+            yield await self._doc(await get(self.http, f"/pages/{page['id']}"), page["book_slug"])
 
-    def page(self, page_id: int) -> Doc | None:
+    async def page(self, page_id: int) -> Doc | None:
         """One page as it is now; None if it is gone, a draft or in a restricted book."""
-        response = self.http.get(f"/pages/{page_id}")
+        response = await self.http.get(f"/pages/{page_id}")
         if response.status_code in GONE:
             return None
         response.raise_for_status()
         page = response.json()
-        book = get(self.http, f"/books/{page['book_id']}")
+        book = await get(self.http, f"/books/{page['book_id']}")
         if page["draft"] or self.denylist.blocks("bookstack", book["slug"]):
             return None
-        return self._doc(page, book["slug"])
+        return await self._doc(page, book["slug"])
 
-    def book_page_ids(self, book_slug: str) -> list[int]:
+    async def book_page_ids(self, book_slug: str) -> list[int]:
         """The ids of the pages in a book now (none if the book is gone)."""
-        books = get(self.http, "/books", **{"filter[slug]": book_slug})["data"]
+        books = (await get(self.http, "/books", **{"filter[slug]": book_slug}))["data"]
         if not books:
             return []
-        pages = bookstack_pages(self.http, "/pages", **{"filter[book_id]": books[0]["id"]})
+        pages = await bookstack_pages(self.http, "/pages", **{"filter[book_id]": books[0]["id"]})
         return [page["id"] for page in pages]
 
-    def _doc(self, page: Any, book_slug: str) -> Doc:
-        owner = self._usernames.get(page["owned_by"]["id"])
+    async def _doc(self, page: Any, book_slug: str) -> Doc:
+        owner = (await self.usernames()).get(page["owned_by"]["id"])
         return Doc(
             doc_id=f"bookstack:page:{page['id']}",
             source="bookstack",
@@ -91,35 +97,35 @@ class BookStack:
             body=page["markdown"] or page["html"],
             updated_at=datetime.fromisoformat(page["updated_at"]),
             owner=owner,
-            visibility=self.visibility(page, self._permission_cache),
+            visibility=await self.visibility(page, self._permission_cache),
         )
 
-    def visibility(self, page: Any, cache: dict[tuple[str, int], Any]) -> frozenset[str]:
+    async def visibility(self, page: Any, cache: dict[tuple[str, int], Any]) -> frozenset[str]:
         levels = [("page", page["id"]), ("chapter", page["chapter_id"]), ("book", page["book_id"])]
-        entries = [self._permissions(kind, item_id, cache) for kind, item_id in levels if item_id]
+        entries = [await self._permissions(kind, item_id, cache) for kind, item_id in levels if item_id]
         return frozenset(
-            f"bookstack:role:{role['id']}" for role in self._roles if _role_can_view(role, entries)
+            f"bookstack:role:{role['id']}" for role in await self.roles() if _role_can_view(role, entries)
         )
 
-    def _permissions(self, kind: str, item_id: int, cache: dict[tuple[str, int], Any]) -> Any:
+    async def _permissions(self, kind: str, item_id: int, cache: dict[tuple[str, int], Any]) -> Any:
         if (kind, item_id) not in cache:
-            cache[(kind, item_id)] = get(self.http, f"/content-permissions/{kind}/{item_id}")
+            cache[(kind, item_id)] = await get(self.http, f"/content-permissions/{kind}/{item_id}")
         return cache[(kind, item_id)]
 
-    def check(self, doc_id: str, username: str | None) -> Check:
+    async def check(self, doc_id: str, username: str | None) -> Check:
         page_id = int(doc_id.rsplit(":", 1)[1])
-        response = self.http.get(f"/pages/{page_id}")
+        response = await self.http.get(f"/pages/{page_id}")
         if response.status_code == 404:
             return "gone"
         response.raise_for_status()
         page = response.json()
-        book = get(self.http, f"/books/{page['book_id']}")
+        book = await get(self.http, f"/books/{page['book_id']}")
         if self.denylist.blocks("bookstack", book["slug"]):
             return "gone"
         if username is None:
             return "ok"
-        roles = _user_roles(self.http, username + self.email_domain)
-        return "ok" if roles & self.visibility(page, {}) else "denied"
+        roles = await _user_roles(self.http, username + self.email_domain)
+        return "ok" if roles & await self.visibility(page, {}) else "denied"
 
 
 def _role_can_view(role: Any, entries: list[Any]) -> bool:
@@ -133,9 +139,9 @@ def _role_can_view(role: Any, entries: list[Any]) -> bool:
     return "page-view-all" in role["permissions"]
 
 
-def _user_roles(http: httpx.Client, email: str) -> set[str]:
-    found = get(http, "/users", **{"filter[email]": email})["data"]
+async def _user_roles(http: httpx.AsyncClient, email: str) -> set[str]:
+    found = (await get(http, "/users", **{"filter[email]": email}))["data"]
     if not found:
         return set()
-    user = get(http, f"/users/{found[0]['id']}")
+    user = await get(http, f"/users/{found[0]['id']}")
     return {f"bookstack:role:{role['id']}" for role in user["roles"]}

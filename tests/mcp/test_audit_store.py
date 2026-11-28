@@ -1,45 +1,40 @@
 """The Postgres audit store, against a throwaway database on foo-db."""
 
-from collections.abc import Iterator
-
-import psycopg
-import pytest
+from sqlalchemy import select
 
 from foo_coworkers.contracts import AuditEntry, CallContext
-from foo_coworkers.db import MIGRATIONS, migrate
+from foo_coworkers.db import Sessions
 from foo_coworkers.mcp.audit import AuditStore
+from foo_coworkers.models import ToolCall
 
 CTX = CallContext("u1", "lee.kowalski", "c1", "O", "t1", "b1")
 
 
-@pytest.fixture
-def store(scratch_db: psycopg.Connection[tuple[object, ...]]) -> Iterator[AuditStore]:
-    migrate(scratch_db, MIGRATIONS)
-    url = scratch_db.info.dsn
-    yield AuditStore(lambda: psycopg.connect(url, password="foopass"))
+async def test_record_writes_one_row(sessions: Sessions) -> None:
+    await AuditStore(sessions).record(
+        AuditEntry("search_knowledge", CTX, {"query": "vpn"}, "ok", "shown=1", ("d1",))
+    )
+    async with sessions() as session:
+        rows = list(await session.scalars(select(ToolCall)))
+    assert [
+        (row.tool, row.username, row.channel_type, row.bot_user_id, row.arguments, row.outcome, row.detail)
+        for row in rows
+    ] == [("search_knowledge", "lee.kowalski", "O", "b1", {"query": "vpn"}, "ok", "shown=1")]
+    assert rows[0].result_doc_ids == ["d1"]
 
 
-def test_record_writes_one_row(store: AuditStore, scratch_db: psycopg.Connection[tuple[object, ...]]) -> None:
-    store.record(AuditEntry("search_knowledge", CTX, {"query": "vpn"}, "ok", "shown=1", ("d1",)))
-    rows = scratch_db.execute(
-        "select tool, username, channel_type, bot_user_id, arguments, outcome, detail, result_doc_ids"
-        " from audit.tool_calls"
-    ).fetchall()
-    assert rows == [
-        ("search_knowledge", "lee.kowalski", "O", "b1", {"query": "vpn"}, "ok", "shown=1", ["d1"])
-    ]
+async def test_write_keys(sessions: Sessions) -> None:
+    store = AuditStore(sessions)
+    assert await store.claim_write("k", "create_ticket", "u1") == ("new", None)
+    assert await store.claim_write("k", "create_ticket", "u1") == ("running", None)
+    await store.finish_write("k", "Ticket #5")
+    assert await store.claim_write("k", "create_ticket", "u1") == ("done", "Ticket #5")
+    await store.release_write("k")  # a finished write is never released
+    assert await store.claim_write("k", "create_ticket", "u1") == ("done", "Ticket #5")
 
 
-def test_write_keys(store: AuditStore) -> None:
-    assert store.claim_write("k", "create_ticket", "u1") == ("new", None)
-    assert store.claim_write("k", "create_ticket", "u1") == ("running", None)
-    store.finish_write("k", "Ticket #5")
-    assert store.claim_write("k", "create_ticket", "u1") == ("done", "Ticket #5")
-    store.release_write("k")  # a finished write is never released
-    assert store.claim_write("k", "create_ticket", "u1") == ("done", "Ticket #5")
-
-
-def test_released_claim_can_run_again(store: AuditStore) -> None:
-    store.claim_write("k", "create_ticket", "u1")
-    store.release_write("k")
-    assert store.claim_write("k", "create_ticket", "u1") == ("new", None)
+async def test_released_claim_can_run_again(sessions: Sessions) -> None:
+    store = AuditStore(sessions)
+    await store.claim_write("k", "create_ticket", "u1")
+    await store.release_write("k")
+    assert await store.claim_write("k", "create_ticket", "u1") == ("new", None)

@@ -7,9 +7,8 @@ public. Only Markdown files and CODEOWNERS are indexed (no source code).
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from datetime import datetime
-from functools import cached_property
 from typing import Any
 
 from foo_coworkers.contracts import Source
@@ -29,74 +28,90 @@ class Gitea:
         self.http = clients.gitea
         self.settings = clients.settings
         self.denylist = clients.settings.denylist
+        self._orgs: list[str] | None = None
+        self._repos: list[Any] | None = None
 
-    @cached_property
-    def _orgs(self) -> list[str]:
-        return [org["username"] for org in gitea_pages(self.http, "/admin/orgs")]
+    async def orgs(self) -> list[str]:
+        if self._orgs is None:
+            self._orgs = [org["username"] for org in await gitea_pages(self.http, "/admin/orgs")]
+        return self._orgs
 
-    @cached_property
-    def _repos(self) -> list[Any]:
+    async def repos(self) -> list[Any]:
         """Repos that may be indexed (restricted ones left out)."""
-        repos = [repo for org in self._orgs for repo in gitea_pages(self.http, f"/orgs/{org}/repos")]
-        return [repo for repo in repos if not self.denylist.blocks("gitea", repo["full_name"])]
+        if self._repos is None:
+            repos = [
+                repo
+                for org in await self.orgs()
+                for repo in await gitea_pages(self.http, f"/orgs/{org}/repos")
+            ]
+            self._repos = [repo for repo in repos if not self.denylist.blocks("gitea", repo["full_name"])]
+        return self._repos
 
-    def identity(self) -> Identity:
+    async def identity(self) -> Identity:
         identity = Identity()
-        indexed = {repo["full_name"] for repo in self._repos}
-        everyone = [user["login"] for user in gitea_pages(self.http, "/admin/users")]
-        for org in self._orgs:
-            for team in gitea_pages(self.http, f"/orgs/{org}/teams"):
+        repos = await self.repos()
+        indexed = {repo["full_name"] for repo in repos}
+        everyone = [user["login"] for user in await gitea_pages(self.http, "/admin/users")]
+        for org in await self.orgs():
+            for team in await gitea_pages(self.http, f"/orgs/{org}/teams"):
                 identity.groups.add(team["name"])
-                team_repos = gitea_pages(self.http, f"/teams/{team['id']}/repos")
-                repos = [repo["full_name"] for repo in team_repos]
-                team_members = gitea_pages(self.http, f"/teams/{team['id']}/members")
+                team_repos = await gitea_pages(self.http, f"/teams/{team['id']}/repos")
+                team_members = await gitea_pages(self.http, f"/teams/{team['id']}/members")
                 members = [member["login"] for member in team_members]
-                for repo in indexed.intersection(repos):
+                for repo in indexed.intersection(repo["full_name"] for repo in team_repos):
                     identity.memberships.update((login, f"gitea:repo:{repo}") for login in members)
-        for repo in self._repos:
+        for repo in repos:
             principal = f"gitea:repo:{repo['full_name']}"
-            collaborators = gitea_pages(self.http, f"/repos/{repo['full_name']}/collaborators")
+            collaborators = await gitea_pages(self.http, f"/repos/{repo['full_name']}/collaborators")
             readers = everyone if not repo["private"] else [user["login"] for user in collaborators]
             identity.memberships.update((login, principal) for login in readers)
         return identity
 
-    def documents(self, since: datetime | None) -> Iterator[Doc]:
-        for repo in self._repos:
+    async def documents(self, since: datetime | None) -> AsyncIterator[Doc]:
+        for repo in await self.repos():
             if since is None or datetime.fromisoformat(repo["updated_at"]) > since:
-                yield from self._files(repo)
-            yield from self._pulls(repo, since)
+                for doc in await self._files(repo):
+                    yield doc
+            for doc in await self._pulls(repo, since):
+                yield doc
 
-    def _files(self, repo: Any) -> Iterator[Doc]:
+    async def _files(self, repo: Any) -> list[Doc]:
         name = repo["full_name"]
-        tree = get(self.http, f"/repos/{name}/git/trees/{repo['default_branch']}", recursive="true")
+        tree = await get(self.http, f"/repos/{name}/git/trees/{repo['default_branch']}", recursive="true")
+        docs = []
         for entry in tree["tree"]:
             if entry["type"] != "blob" or not indexed_file(entry["path"]):
                 continue
             path = entry["path"]
-            raw = self.http.get(f"/repos/{name}/raw/{path}")
+            raw = await self.http.get(f"/repos/{name}/raw/{path}")
             raw.raise_for_status()
-            commit = get(self.http, f"/repos/{name}/commits", path=path, limit=1)[0]
-            yield Doc(
-                doc_id=f"gitea:file:{name}:{path}",
-                source="gitea",
-                container=name,
-                url=f"{repo['html_url']}/src/branch/{repo['default_branch']}/{path}",
-                title=f"{name}: {path}",
-                body=raw.text,
-                updated_at=datetime.fromisoformat(commit["created"]),
-                owner=None,
-                visibility=frozenset({f"gitea:repo:{name}"}),
+            commit = (await get(self.http, f"/repos/{name}/commits", path=path, limit=1))[0]
+            docs.append(
+                Doc(
+                    doc_id=f"gitea:file:{name}:{path}",
+                    source="gitea",
+                    container=name,
+                    url=f"{repo['html_url']}/src/branch/{repo['default_branch']}/{path}",
+                    title=f"{name}: {path}",
+                    body=raw.text,
+                    updated_at=datetime.fromisoformat(commit["created"]),
+                    owner=None,
+                    visibility=frozenset({f"gitea:repo:{name}"}),
+                )
             )
+        return docs
 
-    def _pulls(self, repo: Any, since: datetime | None) -> Iterator[Doc]:
+    async def _pulls(self, repo: Any, since: datetime | None) -> list[Doc]:
         name = repo["full_name"]
-        for pull in gitea_pages(self.http, f"/repos/{name}/pulls", state="all", sort="recentupdate"):
+        docs = []
+        for pull in await gitea_pages(self.http, f"/repos/{name}/pulls", state="all", sort="recentupdate"):
             if since and datetime.fromisoformat(pull["updated_at"]) <= since:
-                return  # sorted newest first
-            yield self._pull_doc(name, pull)
+                break  # sorted newest first
+            docs.append(await self._pull_doc(name, pull))
+        return docs
 
-    def _pull_doc(self, name: str, pull: Any) -> Doc:
-        comments = gitea_pages(self.http, f"/repos/{name}/issues/{pull['number']}/comments")
+    async def _pull_doc(self, name: str, pull: Any) -> Doc:
+        comments = await gitea_pages(self.http, f"/repos/{name}/issues/{pull['number']}/comments")
         lines = [pull["title"], pull["body"] or ""]
         lines += [f"{comment['user']['login']}: {comment['body']}" for comment in comments]
         return Doc(
@@ -111,36 +126,36 @@ class Gitea:
             visibility=frozenset({f"gitea:repo:{name}"}),
         )
 
-    def repo_files(self, name: str) -> list[Doc] | None:
+    async def repo_files(self, name: str) -> list[Doc] | None:
         """The repo's indexed files as they are now; None if the repo is gone or restricted."""
         if self.denylist.blocks("gitea", name):
             return None
-        response = self.http.get(f"/repos/{name}")
+        response = await self.http.get(f"/repos/{name}")
         if response.status_code in GONE:
             return None
         response.raise_for_status()
-        return list(self._files(response.json()))
+        return await self._files(response.json())
 
-    def pull(self, name: str, number: int) -> Doc | None:
+    async def pull(self, name: str, number: int) -> Doc | None:
         """One pull request as it is now; None if it is gone or its repo is restricted."""
         if self.denylist.blocks("gitea", name):
             return None
-        response = self.http.get(f"/repos/{name}/pulls/{number}")
+        response = await self.http.get(f"/repos/{name}/pulls/{number}")
         if response.status_code in GONE:
             return None
         response.raise_for_status()
-        return self._pull_doc(name, response.json())
+        return await self._pull_doc(name, response.json())
 
-    def check(self, doc_id: str, username: str | None) -> Check:
+    async def check(self, doc_id: str, username: str | None) -> Check:
         _, kind, repo, item = doc_id.split(":", 3)
         if self.denylist.blocks("gitea", repo):
             return "gone"
         path = f"/repos/{repo}/contents/{item}" if kind == "file" else f"/repos/{repo}/pulls/{item}"
-        response = self.http.get(path)
+        response = await self.http.get(path)
         if response.status_code == 404:
             return "gone"
         response.raise_for_status()
         if username is None:
             return "ok"
-        as_user = self.http.get(path, headers={"Sudo": username})
+        as_user = await self.http.get(path, headers={"Sudo": username})
         return "ok" if as_user.status_code == 200 else "denied"

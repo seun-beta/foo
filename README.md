@@ -1,8 +1,58 @@
-# Foo Corp internal systems
+# Agentic coworkers for Foo Corp
 
-A local copy of Foo Corp's internal tools, pre-filled with people, teams and history.
+Foo Corp runs on Mattermost, with about 300 teams. This system lets any team set up an **agentic coworker**: a Mattermost bot that answers questions and takes small actions using the company's chat, code (Gitea), wiki (BookStack) and tickets (Redmine). A coworker only uses what the person asking is allowed to see, and in a channel only what everyone in that channel can see.
 
-The task is in [TASK.md](TASK.md).
+The task is in [TASK.md](TASK.md). The design, trade-offs and production changes are in [DESIGN.md](DESIGN.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    person([Person in Mattermost]) -->|"DM or @mention"| plugin
+
+    subgraph mm [Mattermost]
+        plugin["Agents plugin<br/>one bot per coworker<br/>LLM tool loop"]
+    end
+
+    plugin <-->|prompt and tool calls| llm[(OpenAI)]
+    plugin -->|"tool call + who is asking<br/>and in which channel"| guard
+
+    subgraph ours [Our app: FastAPI + Celery]
+        guard["MCP servers + Guard<br/>scope, permissions, audience,<br/>denylist, limits, screening, audit"]
+        index[("Knowledge index<br/>Postgres + pgvector<br/>ACLs, ownership, staleness")]
+        sync["Sync<br/>webhooks + websocket<br/>→ Celery tasks, crawls"]
+    end
+
+    guard -->|search| index
+    guard -->|"live access check,<br/>file ticket"| sources
+    sources["Gitea · BookStack<br/>Redmine · Mattermost"] -->|changes| sync
+    sync --> index
+
+    templates["templates/*.yaml"] -->|provision| plugin
+```
+
+1. **Coworkers live in the Mattermost Agents plugin.** Each one is a bot with its own instructions, model, tools and channel access. We create them from YAML templates.
+2. **The plugin runs the LLM loop** and calls our tools over MCP. A small patch to the plugin ([plugin-patch/](plugin-patch/)) tells our tools which channel and which coworker the call comes from, so the rules below are enforced in code, not left to the model.
+3. **Every tool call goes through one guard** ([guard.py](src/foo_coworkers/mcp/guard.py)): it keeps only items that are inside the coworker's scope, readable by the person asking *and* by everyone who will see the reply, and not on the admin's restricted list. It also applies rate limits, screens for prompt injection and sensitive data, and writes an audit row.
+4. **The knowledge index** holds all four systems in one place, with each item's permissions, owner and freshness. It is how a coworker can say "the wiki page says X, but newer chat says it changed" or "billing is owned by team Y, according to CODEOWNERS".
+5. **Sync** keeps the index current within seconds: webhooks and the Mattermost websocket queue one Celery task per changed item; scheduled crawls catch what events miss.
+
+Our code is one async FastAPI app (both MCP servers with fastmcp, the webhooks, the websocket listeners) plus a Celery worker on Redis (sync tasks, scheduled reports, crawls), over SQLAlchemy models in our own Postgres.
+
+## The four coworkers in this build
+
+| Coworker | Where | What it does |
+|---|---|---|
+| `@policy-helper` | anywhere except restricted channels | answers policy questions and shows when sources disagree or are out of date |
+| `@who-owns` | anywhere except restricted channels | says which team owns a service or area, and where to send a stuck request |
+| `@it-helpdesk` | `#help-it` | the IT service desk; answers repeated questions from the wiki and earlier threads |
+| `@runbook-flagger` | scheduled, weekly | posts a report of stale runbooks; answers follow-ups in the thread |
+
+## Run it
+
+Needs Docker with Compose (about 3 GB of free memory, 5 GB with Langfuse), [uv](https://docs.astral.sh/uv/), and an OpenAI API key.
+
+### 1. The company's systems
 
 | System | URL | Admin login |
 |---|---|---|
@@ -13,18 +63,147 @@ The task is in [TASK.md](TASK.md).
 
 Every employee has an account, e.g. `lee.kowalski` / `Foo-User-2026!` (BookStack uses the email, `lee.kowalski@foo.example`).
 
-## Start
-
-Needs Docker with Compose and about 2 GB of free memory.
-
 ```sh
-docker compose -p takehome up -d --wait
+docker compose -p takehome up -d --wait      # first start restores everything from seed/ (under a minute)
+uv sync
 ```
 
-The first start restores everything from `seed/` (under a minute).
+`docker compose -p takehome down -v` resets everything, including our own data and the patched plugin.
 
-## Reset
+### 2. One-off setup (after a fresh start)
+
+These steps are done once and survive restarts:
+
+- **Secrets.** `.env` holds `OPENAI_API_KEY`. `.local/settings.env` (gitignored) holds the admin passwords, a BookStack API token, the Redmine admin API key, `FOO_MCP_SHARED_SECRET`, the webhook secrets and the Langfuse keys. The names are in [settings.py](src/foo_coworkers/settings.py); a missing one stops start-up with its name. Both files must be `chmod 600`, or the servers refuse to start.
+- **Patched Agents plugin:** `plugin-patch/build.sh && plugin-patch/install.sh`.
+- **Plugin config** (System Console → Plugins → Agents): an LLM service named `OpenAI`; `enableChannelMentionToolCalling` on; Mattermost's `AllowedUntrustedInternalConnections` set to `host.docker.internal` so the plugin can reach our servers.
+- **Webhooks:** `uv run python scripts/register_webhooks.py` (Gitea, BookStack, Redmine → our receiver).
+
+### 3. Start our services
 
 ```sh
-docker compose -p takehome down -v
+docker compose -p takehome up -d --wait foo-db redis          # our database (pgvector, 5433) and Celery's broker
+uv run python -m foo_coworkers.db create                      # tables from the models (reset: `db reset`)
+uv run python -m foo_coworkers.knowledge crawl --full         # ~2 min the first time
+
+uv run uvicorn foo_coworkers.app:app --host 127.0.0.1 --port 8790   # the app (one worker)
+uv run celery -A foo_coworkers.tasks worker --beat --concurrency 2  # background work and its schedule
+
+uv run python scripts/register_mcp.py                         # register /knowledge/mcp and /redmine/mcp with the plugin
+uv run python -m foo_coworkers.coworkers provision            # create the coworkers from templates/
+
+docker compose -f docker-compose.langfuse.yml up -d --wait    # optional: traces at http://localhost:3001
 ```
+
+| Process | What it runs |
+|---|---|
+| `uvicorn foo_coworkers.app:app` | `/knowledge/mcp` and `/redmine/mcp` (fastmcp), `/hooks/{source}` (webhooks), `/health`; the Mattermost sync listener and the citation listener |
+| `celery ... worker --beat` | one task per changed item, the Mattermost catch-up every minute, scheduled reports, incremental and full crawls |
+
+Run one uvicorn worker: each worker would start its own listeners. Restart the app after `provision`, so the citation listener watches new coworkers. Stopping it with Ctrl-C or SIGTERM revokes the bot tokens the listener made.
+
+### 4. Try it
+
+Log in to Mattermost as `lee.kowalski` (an engineer) and DM `@policy-helper`: *"Where is customer data stored? Is it still us-east?"* Then ask the same as `ada.ali` (not an engineer) and compare the sources each gets.
+
+Or run the scripted demo, which asks six questions as different people and prints the replies:
+
+```sh
+uv run python -m evals.demo
+```
+
+The CLI works without Mattermost too:
+
+```sh
+uv run python -m foo_coworkers.knowledge search "vpn after macos update" --as lee.kowalski
+uv run python -m foo_coworkers.knowledge who-owns billing --as ada.ali
+```
+
+## Add a coworker for your team
+
+A coworker is one YAML file in [templates/](templates/) plus one instructions file in [prompts/coworkers/](prompts/coworkers/). Start from the closest existing one:
+
+| Template | Good starting point for |
+|---|---|
+| [policy-helper.yaml](templates/policy-helper.yaml) | Q&A over a set of wiki books and Redmine projects |
+| [it-helpdesk.yaml](templates/it-helpdesk.yaml) | a service desk that answers in one channel |
+| [who-owns.yaml](templates/who-owns.yaml) | ownership and routing questions |
+| [runbook-flagger.yaml](templates/runbook-flagger.yaml) | a scheduled report into a channel |
+
+**1. Copy the template.** The file name is the bot's username.
+
+```sh
+cp templates/it-helpdesk.yaml templates/finance-desk.yaml
+cp prompts/coworkers/it-helpdesk.md prompts/coworkers/finance-desk.md
+```
+
+**2. Edit the YAML.**
+
+```yaml
+name: finance-desk                 # must match the file name; becomes @finance-desk
+display_name: Finance Desk
+owner: some.person                 # the accountable human
+service: OpenAI                    # LLM service in the Agents plugin
+model: gpt-5.4-nano
+max_tool_turns: 6
+
+channels:                          # where people can use it: all, allow, block or none
+  access: allow
+  names: [ask-finance]            # globs allowed; a name that matches no channel is an error
+users:
+  access: all
+
+tools:                             # which of our MCP tools it may call
+  http://host.docker.internal:8790/mcp: [search_knowledge, get_document, route_request]
+
+scope:                             # where it may look; an empty list means the whole source
+  sources: [bookstack, redmine, mattermost]
+  spaces: [finance]                # BookStack book slugs
+  projects: [finance]              # Redmine project identifiers
+  channels: [ask-finance]         # Mattermost channel names
+  # repos: [org/name]              # Gitea repositories
+
+# schedule:                        # optional: a weekly report, like runbook-flagger
+#   every_hours: 168
+#   team: foo
+#   channel: ask-finance
+#   title_contains: expense
+
+instructions_file: finance-desk.md
+```
+
+**3. Write its instructions** in `prompts/coworkers/finance-desk.md`: who it serves, what to answer, when to route a request elsewhere. Keep the rules about citing sources from the template you copied.
+
+**4. Create it.**
+
+```sh
+uv run python -m foo_coworkers.coworkers provision
+```
+
+This creates or updates the bot in the Agents plugin and records its scope in our registry. Running it again is safe. Then restart the app so the citation check watches the new bot's replies.
+
+What a team can't change from a template: the restricted-resources list (admins own it, [settings.yaml](settings.yaml) `denylist`), the rule that a reply only uses what the person asking and the channel can see, and approval for write tools such as `create_ticket` (the person asking clicks Accept every time).
+
+## Develop
+
+```sh
+uv run ruff format . && uv run ruff check .
+uv run mypy
+uv run pytest -q                 # needs the stack up; the knowledge tests run a real crawl (~2.5 min)
+uv run python -m evals run       # eval datasets against the real index; --live chats with the agents
+```
+
+| Path | What |
+|---|---|
+| [app.py](src/foo_coworkers/app.py), [tasks.py](src/foo_coworkers/tasks.py), [services.py](src/foo_coworkers/services.py) | the FastAPI app, the Celery tasks and beat schedule, what each process opens once |
+| [models.py](src/foo_coworkers/models.py), [db.py](src/foo_coworkers/db.py) | every table as a SQLAlchemy model (the models are the schema), sessions |
+| [src/foo_coworkers/knowledge/](src/foo_coworkers/knowledge/) | connectors, index, ACLs, ownership graph, staleness and conflicts |
+| [src/foo_coworkers/mcp/](src/foo_coworkers/mcp/) | the MCP servers (fastmcp), their dependencies (`deps.py`), and the guard every tool call goes through |
+| [src/foo_coworkers/sync/](src/foo_coworkers/sync/) | webhook routes, per-item sync handlers, Mattermost listener and catch-up |
+| [src/foo_coworkers/security/](src/foo_coworkers/security/) | rate limits, citation check, injection and sensitive-data screening |
+| [src/foo_coworkers/coworkers/](src/foo_coworkers/coworkers/) | templates, provisioning, scheduler |
+| [templates/](templates/), [prompts/](prompts/) | coworker definitions and every text a model reads |
+| [settings.yaml](settings.yaml) | every setting (secrets excepted) |
+| [plugin-patch/](plugin-patch/) | the Agents plugin patch |
+| [evals/](evals/) | eval datasets, LLM judge, demo script |
+| [docs/](docs/) | decisions (`DECISIONS.md`), trade-offs (`TRADEOFFS.md`), progress |

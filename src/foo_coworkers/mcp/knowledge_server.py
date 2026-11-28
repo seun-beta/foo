@@ -1,7 +1,6 @@
 """The foo-knowledge MCP server (D-16): search, conflicts, ownership and routing over the
 knowledge layer, with every result checked by the guard (scope, denylist, audience).
-
-    uv run python -m foo_coworkers.mcp.knowledge_server      # http://127.0.0.1:8790/mcp
+Mounted in the app at ``/knowledge/mcp`` (``app.py``).
 """
 
 from __future__ import annotations
@@ -10,20 +9,16 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from mcp.server.mcpserver import Context, MCPServer
+from fastmcp import Context, FastMCP
+from fastmcp.dependencies import CurrentHeaders, Depends
 
-from foo_coworkers import security
 from foo_coworkers.contracts import KnowledgeIndex, OwnerClaim, OwnershipGraph, SearchHit
-from foo_coworkers.coworkers.registry import DbCoworkerRegistry
-from foo_coworkers.db import connect
-from foo_coworkers.knowledge import build
+from foo_coworkers.knowledge import Knowledge
 from foo_coworkers.knowledge.texts import TEXTS
-from foo_coworkers.mcp.audit import AuditStore
+from foo_coworkers.mcp import deps
 from foo_coworkers.mcp.guard import Guard, RefusedError, audience_note
-from foo_coworkers.mcp.mattermost import MattermostDirectory
-from foo_coworkers.mcp.serve import serve
 from foo_coworkers.prompts import MESSAGES, server_prompts
-from foo_coworkers.settings import get_settings
+from foo_coworkers.services import Services
 
 Headers = Mapping[str, str] | None
 Meta = Mapping[str, Any] | None
@@ -46,12 +41,12 @@ class KnowledgeTools:
         self._search_results = search_results
         self._ask_when_unclear = ask_when_unclear
 
-    def search_knowledge(self, headers: Headers, meta: Meta, query: str) -> str:
-        with self._guard.call("search_knowledge", headers, meta, {"query": query}) as call:
-            hits = self._index.search(
+    async def search_knowledge(self, headers: Headers, meta: Meta, query: str) -> str:
+        async with self._guard.call("search_knowledge", headers, meta, {"query": query}) as call:
+            hits = await self._index.search(
                 query, ctx=call.ctx, scope=call.coworker.scope, limit=self._search_results
             )
-            shown, held_back = self._guard.visible(call, hits)
+            shown, held_back = await self._guard.visible(call, hits)
             call.doc_ids = [hit.doc_id for hit in shown]
             call.detail = f"shown={len(shown)} held_back={held_back}"
             return _dumps(
@@ -62,12 +57,12 @@ class KnowledgeTools:
                 }
             )
 
-    def find_conflicts(self, headers: Headers, meta: Meta, topic: str) -> str:
-        with self._guard.call("find_conflicts", headers, meta, {"topic": topic}) as call:
+    async def find_conflicts(self, headers: Headers, meta: Meta, topic: str) -> str:
+        async with self._guard.call("find_conflicts", headers, meta, {"topic": topic}) as call:
             conflicts = []
             total_held_back = 0
-            for conflict in self._index.conflicts(topic, ctx=call.ctx, scope=call.coworker.scope):
-                shown, held_back = self._guard.visible(call, list(conflict.hits))
+            for conflict in await self._index.conflicts(topic, ctx=call.ctx, scope=call.coworker.scope):
+                shown, held_back = await self._guard.visible(call, list(conflict.hits))
                 total_held_back += held_back
                 if shown:
                     conflicts.append(
@@ -88,13 +83,13 @@ class KnowledgeTools:
                 }
             )
 
-    def get_document(self, headers: Headers, meta: Meta, doc_id: str) -> str:
-        with self._guard.call("get_document", headers, meta, {"doc_id": doc_id}) as call:
+    async def get_document(self, headers: Headers, meta: Meta, doc_id: str) -> str:
+        async with self._guard.call("get_document", headers, meta, {"doc_id": doc_id}) as call:
             try:
-                doc = self._index.get_document(doc_id, ctx=call.ctx, scope=call.coworker.scope)
+                doc = await self._index.get_document(doc_id, ctx=call.ctx, scope=call.coworker.scope)
             except KeyError:
                 raise RefusedError(MESSAGES.no_document.format(doc_id=doc_id)) from None
-            shown, held_back = self._guard.visible(call, [doc])
+            shown, held_back = await self._guard.visible(call, [doc])
             if not shown:
                 if held_back:
                     raise RefusedError(audience_note(call.ctx, held_back))
@@ -102,9 +97,10 @@ class KnowledgeTools:
             call.doc_ids = [doc.doc_id]
             return _dumps(_hit(shown[0], text_key="text"))
 
-    def who_owns(self, headers: Headers, meta: Meta, entity: str) -> str:
-        with self._guard.call("who_owns", headers, meta, {"entity": entity}) as call:
-            claims, held_back = self._guard.visible_claims(call, self._graph.who_owns(entity, ctx=call.ctx))
+    async def who_owns(self, headers: Headers, meta: Meta, entity: str) -> str:
+        async with self._guard.call("who_owns", headers, meta, {"entity": entity}) as call:
+            owners = await self._graph.who_owns(entity, ctx=call.ctx)
+            claims, held_back = await self._guard.visible_claims(call, owners)
             call.detail = f"claims={len(claims)} held_back={held_back}"
             return _dumps(
                 {
@@ -116,9 +112,10 @@ class KnowledgeTools:
                 }
             )
 
-    def route_request(self, headers: Headers, meta: Meta, entity: str) -> str:
-        with self._guard.call("route_request", headers, meta, {"entity": entity}) as call:
-            claims, held_back = self._guard.visible_claims(call, self._graph.who_owns(entity, ctx=call.ctx))
+    async def route_request(self, headers: Headers, meta: Meta, entity: str) -> str:
+        async with self._guard.call("route_request", headers, meta, {"entity": entity}) as call:
+            owners = await self._graph.who_owns(entity, ctx=call.ctx)
+            claims, held_back = await self._guard.visible_claims(call, owners)
             note = audience_note(call.ctx, held_back)
             if not claims:
                 call.detail = f"no owner held_back={held_back}"
@@ -215,59 +212,68 @@ def _dumps(value: Any) -> str:
 PROMPTS = server_prompts("knowledge")
 
 
-def build_server(tools: KnowledgeTools) -> MCPServer:
-    """The MCP server; what the model reads about it comes from prompts/mcp/knowledge.yaml."""
-    server = MCPServer("foo-knowledge", instructions=PROMPTS.instructions)
-
-    @server.tool(description=PROMPTS.tools["search_knowledge"])
-    def search_knowledge(query: str, ctx: Context) -> str:
-        return tools.search_knowledge(ctx.headers, ctx.request_context.meta, query)
-
-    @server.tool(description=PROMPTS.tools["find_conflicts"])
-    def find_conflicts(topic: str, ctx: Context) -> str:
-        return tools.find_conflicts(ctx.headers, ctx.request_context.meta, topic)
-
-    @server.tool(description=PROMPTS.tools["get_document"])
-    def get_document(doc_id: str, ctx: Context) -> str:
-        return tools.get_document(ctx.headers, ctx.request_context.meta, doc_id)
-
-    @server.tool(description=PROMPTS.tools["who_owns"])
-    def who_owns(entity: str, ctx: Context) -> str:
-        return tools.who_owns(ctx.headers, ctx.request_context.meta, entity)
-
-    @server.tool(description=PROMPTS.tools["route_request"])
-    def route_request(entity: str, ctx: Context) -> str:
-        return tools.route_request(ctx.headers, ctx.request_context.meta, entity)
-
-    return server
-
-
-def main() -> None:
-    settings = get_settings()
-    knowledge = build(settings)
-    guard = Guard(
-        secret=settings.mcp_shared_secret,
-        registry=DbCoworkerRegistry(knowledge.conn),
-        access=knowledge.access,
-        denylist=settings.denylist,
-        directory=MattermostDirectory(
-            settings.mm_url,
-            settings.mm_admin_user,
-            settings.mm_admin_password,
-            settings.mcp.directory_timeout,
-        ),
-        audit=AuditStore(connect),
-        security=security.build(settings),
-    )
-    tools = KnowledgeTools(
+def knowledge_tools(
+    services: Services = Depends(deps.services),
+    knowledge: Knowledge = Depends(deps.knowledge),
+    guard: Guard = Depends(deps.guard),
+) -> KnowledgeTools:
+    settings = services.settings
+    return KnowledgeTools(
         guard,
         knowledge.index,
         knowledge.graph,
         settings.knowledge.search_results,
         settings.ownership.ask_when_unclear,
     )
-    serve(build_server(tools), settings.mcp.knowledge_port, settings.mcp)
 
 
-if __name__ == "__main__":
-    main()
+def build_server() -> FastMCP:
+    """The MCP server; what the model reads about it comes from prompts/mcp/knowledge.yaml."""
+    server = FastMCP("foo-knowledge", instructions=PROMPTS.instructions)
+
+    @server.tool(description=PROMPTS.tools["search_knowledge"])
+    async def search_knowledge(
+        query: str,
+        ctx: Context,
+        headers: dict[str, str] = CurrentHeaders(),
+        tools: KnowledgeTools = Depends(knowledge_tools),
+    ) -> str:
+        return await tools.search_knowledge(headers, deps.tool_meta(ctx), query)
+
+    @server.tool(description=PROMPTS.tools["find_conflicts"])
+    async def find_conflicts(
+        topic: str,
+        ctx: Context,
+        headers: dict[str, str] = CurrentHeaders(),
+        tools: KnowledgeTools = Depends(knowledge_tools),
+    ) -> str:
+        return await tools.find_conflicts(headers, deps.tool_meta(ctx), topic)
+
+    @server.tool(description=PROMPTS.tools["get_document"])
+    async def get_document(
+        doc_id: str,
+        ctx: Context,
+        headers: dict[str, str] = CurrentHeaders(),
+        tools: KnowledgeTools = Depends(knowledge_tools),
+    ) -> str:
+        return await tools.get_document(headers, deps.tool_meta(ctx), doc_id)
+
+    @server.tool(description=PROMPTS.tools["who_owns"])
+    async def who_owns(
+        entity: str,
+        ctx: Context,
+        headers: dict[str, str] = CurrentHeaders(),
+        tools: KnowledgeTools = Depends(knowledge_tools),
+    ) -> str:
+        return await tools.who_owns(headers, deps.tool_meta(ctx), entity)
+
+    @server.tool(description=PROMPTS.tools["route_request"])
+    async def route_request(
+        entity: str,
+        ctx: Context,
+        headers: dict[str, str] = CurrentHeaders(),
+        tools: KnowledgeTools = Depends(knowledge_tools),
+    ) -> str:
+        return await tools.route_request(headers, deps.tool_meta(ctx), entity)
+
+    return server

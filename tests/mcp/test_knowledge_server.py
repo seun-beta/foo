@@ -38,19 +38,19 @@ class FixedIndex:
     scopes: list[Scope] = field(default_factory=list)
     fail: bool = False
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
+    async def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
         if self.fail:
             raise RuntimeError("index down")
         self.scopes.append(scope)
         return self.hits
 
-    def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
+    async def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         return self.conflict_list
 
-    def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
+    async def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
         return [doc for doc in self.hits if doc.stale]
 
-    def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
+    async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         for doc in self.hits:
             if doc.doc_id == doc_id:
                 return doc
@@ -63,9 +63,9 @@ def tools(env: Env, index: FixedIndex, graph: FakeGraph | None = None) -> Knowle
     )
 
 
-def search(env: Env, index: FixedIndex, call_meta: dict[str, Any], user: str = LEE) -> dict[str, Any]:
+async def search(env: Env, index: FixedIndex, call_meta: dict[str, Any], user: str = LEE) -> dict[str, Any]:
     result: dict[str, Any] = json.loads(
-        tools(env, index).search_knowledge(headers(user), call_meta, "refunds")
+        await tools(env, index).search_knowledge(headers(user), call_meta, "refunds")
     )
     return result
 
@@ -88,19 +88,19 @@ def ids(result: dict[str, Any]) -> list[str]:
         (headers("x" * 26), meta(user_id="x" * 26)),  # unknown Mattermost user
     ],
 )
-def test_refuses_without_trusted_context(
+async def test_refuses_without_trusted_context(
     env: Env, request_headers: dict[str, str] | None, call_meta: dict[str, Any] | None
 ) -> None:
     index = FixedIndex([PUBLIC_DOC])
     with pytest.raises(RefusedError, match="no trusted Mattermost context"):
-        tools(env, index).search_knowledge(request_headers, call_meta, "refunds")
+        await tools(env, index).search_knowledge(request_headers, call_meta, "refunds")
     assert index.scopes == []  # the index was never asked
     assert env.audit.entries == []  # no context, so no audit row (logged instead)
 
 
-def test_refuses_unknown_coworker_and_audits_it(env: Env) -> None:
+async def test_refuses_unknown_coworker_and_audits_it(env: Env) -> None:
     with pytest.raises(RefusedError, match="not a registered coworker"):
-        search(env, FixedIndex([PUBLIC_DOC]), meta(bot=OTHER_BOT))
+        await search(env, FixedIndex([PUBLIC_DOC]), meta(bot=OTHER_BOT))
     [entry] = env.audit.entries
     assert (entry.outcome, entry.detail, entry.ctx.bot_user_id) == (
         "refused",
@@ -109,10 +109,10 @@ def test_refuses_unknown_coworker_and_audits_it(env: Env) -> None:
     )
 
 
-def test_refuses_in_a_denylisted_channel(env: Env) -> None:
+async def test_refuses_in_a_denylisted_channel(env: Env) -> None:
     index = FixedIndex([PUBLIC_DOC])
     with pytest.raises(RefusedError, match="restricted"):
-        search(env, index, meta(PAYROLL, "P"))
+        await search(env, index, meta(PAYROLL, "P"))
     assert index.scopes == []
     assert env.audit.entries[0].outcome == "refused"
 
@@ -120,7 +120,7 @@ def test_refuses_in_a_denylisted_channel(env: Env) -> None:
 # --- Scope (D-04) and denylist (D-05) --------------------------------------------------
 
 
-def test_passes_the_coworkers_scope_and_drops_hits_outside_it(env: Env) -> None:
+async def test_passes_the_coworkers_scope_and_drops_hits_outside_it(env: Env) -> None:
     index = FixedIndex(
         [
             PUBLIC_DOC,
@@ -128,68 +128,69 @@ def test_passes_the_coworkers_scope_and_drops_hits_outside_it(env: Env) -> None:
             hit("repo", {PUBLIC}, "gitea", "foo/x"),
         ]
     )
-    result = search(env, index, meta())
+    result = await search(env, index, meta())
     assert index.scopes == [COWORKER.scope]
     assert ids(result) == ["public-doc"]
     assert result["held_back"] == 0  # scope drops are not audience hold-backs
 
 
-def test_drops_denylisted_hits_even_inside_scope(env: Env) -> None:
+async def test_drops_denylisted_hits_even_inside_scope(env: Env) -> None:
     # The coworker's scope includes the Redmine "people" project, but the denylist wins.
     index = FixedIndex([PUBLIC_DOC, hit("hr-case", {PUBLIC}, "redmine", "people")])
-    assert ids(search(env, index, meta())) == ["public-doc"]
+    assert ids(await search(env, index, meta())) == ["public-doc"]
 
 
 # --- Audience rule (D-18) --------------------------------------------------------------
 
 
-def test_dm_audience_is_the_requester(env: Env) -> None:
+async def test_dm_audience_is_the_requester(env: Env) -> None:
     index = FixedIndex([PUBLIC_DOC, ENG_DOC])
-    assert ids(search(env, index, meta(DM, "D"))) == ["public-doc", "eng-doc"]
-    result = search(env, index, meta(DM, "D", user_id=ADA), user=ADA)
+    assert ids(await search(env, index, meta(DM, "D"))) == ["public-doc", "eng-doc"]
+    result = await search(env, index, meta(DM, "D", user_id=ADA), user=ADA)
     assert ids(result) == ["public-doc"]
     assert result["held_back"] == 1
 
 
-def test_private_channel_audience_is_every_member(env: Env) -> None:
+async def test_private_channel_audience_is_every_member(env: Env) -> None:
     index = FixedIndex([PUBLIC_DOC, ENG_DOC])
-    assert ids(search(env, index, meta(PRIVATE_ENG, "P"))) == ["public-doc", "eng-doc"]
-    mixed = search(env, index, meta(PRIVATE_MIXED, "G"))  # ada.ali is in this one
+    assert ids(await search(env, index, meta(PRIVATE_ENG, "P"))) == ["public-doc", "eng-doc"]
+    mixed = await search(env, index, meta(PRIVATE_MIXED, "G"))  # ada.ali is in this one
     assert ids(mixed) == ["public-doc"]
     assert mixed["held_back"] == 1
     assert "direct message" in mixed["note"]
 
 
-def test_public_channel_audience_is_the_whole_team(env: Env) -> None:
-    result = search(env, FixedIndex([PUBLIC_DOC, ENG_DOC]), meta(HELP_IT, "O"))
+async def test_public_channel_audience_is_the_whole_team(env: Env) -> None:
+    result = await search(env, FixedIndex([PUBLIC_DOC, ENG_DOC]), meta(HELP_IT, "O"))
     assert ids(result) == ["public-doc"]
     assert result["held_back"] == 1
     assert "public channel" in result["note"]
 
 
-def test_results_carry_visibility_and_citation(env: Env) -> None:
-    [first] = search(env, FixedIndex([ENG_DOC]), meta())["results"]
+async def test_results_carry_visibility_and_citation(env: Env) -> None:
+    [first] = (await search(env, FixedIndex([ENG_DOC]), meta()))["results"]
     assert first["visible_to"] == ["redmine:project:eng"]
     assert first["citation"] == "http://x/eng-doc"
 
 
-def test_get_document_applies_the_audience_rule(env: Env) -> None:
+async def test_get_document_applies_the_audience_rule(env: Env) -> None:
     knowledge_tools = tools(env, FixedIndex([ENG_DOC]))
     assert (
-        json.loads(knowledge_tools.get_document(headers(), meta(), "eng-doc"))["text"] == "text about refunds"
+        json.loads(await knowledge_tools.get_document(headers(), meta(), "eng-doc"))["text"]
+        == "text about refunds"
     )
     with pytest.raises(RefusedError, match="direct message"):
-        knowledge_tools.get_document(headers(), meta(HELP_IT, "O"), "eng-doc")
+        await knowledge_tools.get_document(headers(), meta(HELP_IT, "O"), "eng-doc")
     with pytest.raises(RefusedError, match="No document"):
-        knowledge_tools.get_document(headers(), meta(), "missing")
+        await knowledge_tools.get_document(headers(), meta(), "missing")
 
 
-def test_conflicts_show_only_what_the_audience_may_see(env: Env) -> None:
+async def test_conflicts_show_only_what_the_audience_may_see(env: Env) -> None:
     conflict = Conflict("refunds", (PUBLIC_DOC, ENG_DOC), "they disagree")
     knowledge_tools = tools(env, FixedIndex([], [conflict]))
-    in_dm = json.loads(knowledge_tools.find_conflicts(headers(), meta(), "refunds"))
+    in_dm = json.loads(await knowledge_tools.find_conflicts(headers(), meta(), "refunds"))
     assert [source["doc_id"] for source in in_dm["conflicts"][0]["sources"]] == ["public-doc", "eng-doc"]
-    in_public = json.loads(knowledge_tools.find_conflicts(headers(), meta(HELP_IT, "O"), "refunds"))
+    in_public = json.loads(await knowledge_tools.find_conflicts(headers(), meta(HELP_IT, "O"), "refunds"))
     assert [source["doc_id"] for source in in_public["conflicts"][0]["sources"]] == ["public-doc"]
     assert in_public["held_back"] == 1
 
@@ -224,16 +225,18 @@ CLAIMS = FakeGraph(
 )
 
 
-def test_who_owns_reports_disagreement(env: Env) -> None:
-    result = json.loads(tools(env, FixedIndex([]), CLAIMS).who_owns(headers(), meta(), "billing"))
+async def test_who_owns_reports_disagreement(env: Env) -> None:
+    result = json.loads(await tools(env, FixedIndex([]), CLAIMS).who_owns(headers(), meta(), "billing"))
     assert [claim["who"] for claim in result["claims"]] == ["team-eng-billing", "team-atlas", "sam.eng"]
     assert result["disputed"] is True
     assert result["held_back"] == 0
     assert result["claims"][0]["evidence"][0]["visible_to"] == ["redmine:project:eng"]
 
 
-def test_who_owns_applies_the_audience_rule_to_evidence(env: Env) -> None:
-    result = json.loads(tools(env, FixedIndex([]), CLAIMS).who_owns(headers(), meta(HELP_IT, "O"), "billing"))
+async def test_who_owns_applies_the_audience_rule_to_evidence(env: Env) -> None:
+    result = json.loads(
+        await tools(env, FixedIndex([]), CLAIMS).who_owns(headers(), meta(HELP_IT, "O"), "billing")
+    )
     # The eng-only CODEOWNERS evidence is held back; sam.eng's claim had only eng-only evidence, so it goes.
     assert [claim["who"] for claim in result["claims"]] == ["team-eng-billing", "team-atlas"]
     assert [item["citation"] for item in result["claims"][0]["evidence"]] == ["http://p"]
@@ -242,27 +245,27 @@ def test_who_owns_applies_the_audience_rule_to_evidence(env: Env) -> None:
     assert env.audit.entries[-1].detail == "claims=2 held_back=2"
 
 
-def test_route_request_names_the_best_owner_and_channel(env: Env) -> None:
+async def test_route_request_names_the_best_owner_and_channel(env: Env) -> None:
     knowledge_tools = tools(env, FixedIndex([]), CLAIMS)
-    route = json.loads(knowledge_tools.route_request(headers(), meta(), "billing"))
+    route = json.loads(await knowledge_tools.route_request(headers(), meta(), "billing"))
     assert (route["route_to"], route["channel"], route["other_claims"]) == (
         "team-eng-billing",
         "team-eng-billing",
         ["team-atlas", "sam.eng"],
     )
     assert route["evidence"] == ["http://c", "http://p"]
-    assert json.loads(knowledge_tools.route_request(headers(), meta(), "nothing"))["route_to"] is None
+    assert json.loads(await knowledge_tools.route_request(headers(), meta(), "nothing"))["route_to"] is None
 
 
-def test_route_request_uses_only_evidence_the_audience_may_see(env: Env) -> None:
+async def test_route_request_uses_only_evidence_the_audience_may_see(env: Env) -> None:
     only_eng = FakeGraph(
         {"x": [OwnerClaim("x", "sam.eng", (Evidence("assignee", "http://t", "a", ENG_ONLY),), 0.5)]}
     )
     knowledge_tools = tools(env, FixedIndex([]), only_eng)
-    route = json.loads(knowledge_tools.route_request(headers(), meta(HELP_IT, "O"), "x"))
+    route = json.loads(await knowledge_tools.route_request(headers(), meta(HELP_IT, "O"), "x"))
     assert route["route_to"] is None
     assert "direct message" in route["note"]
-    in_public = json.loads(knowledge_tools.route_request(headers(), meta(HELP_IT, "O"), "nothing"))
+    in_public = json.loads(await knowledge_tools.route_request(headers(), meta(HELP_IT, "O"), "nothing"))
     assert in_public["note"] == "No owner is known for 'nothing'."
 
 
@@ -288,8 +291,10 @@ STALE_ONLY = FakeGraph(
 )
 
 
-def test_route_request_never_routes_to_a_stale_team(env: Env) -> None:
-    route = json.loads(tools(env, FixedIndex([]), STALE_ONLY).route_request(headers(), meta(), "billing"))
+async def test_route_request_never_routes_to_a_stale_team(env: Env) -> None:
+    route = json.loads(
+        await tools(env, FixedIndex([]), STALE_ONLY).route_request(headers(), meta(), "billing")
+    )
     assert (route["route_to"], route["ownership"], route["ask_in"]) == (None, "unclear", "eng-all")
     [candidate] = route["stale_candidates"]
     assert candidate["who"] == "team-atlas" and candidate["stale"]
@@ -302,7 +307,7 @@ def test_route_request_never_routes_to_a_stale_team(env: Env) -> None:
     assert env.audit.entries[-1].detail == "ownership unclear held_back=0"
 
 
-def test_route_request_is_unclear_when_the_current_claim_is_held_back(env: Env) -> None:
+async def test_route_request_is_unclear_when_the_current_claim_is_held_back(env: Env) -> None:
     current_eng_only = FakeGraph(
         {
             "billing": [
@@ -318,20 +323,20 @@ def test_route_request_is_unclear_when_the_current_claim_is_held_back(env: Env) 
         }
     )
     knowledge_tools = tools(env, FixedIndex([]), current_eng_only)
-    route = json.loads(knowledge_tools.route_request(headers(), meta(HELP_IT, "O"), "billing"))
+    route = json.loads(await knowledge_tools.route_request(headers(), meta(HELP_IT, "O"), "billing"))
     assert (route["route_to"], route["ownership"]) == (None, "unclear")
     assert [candidate["who"] for candidate in route["stale_candidates"]] == ["team-atlas"]
     assert route["held_back"] == 1
     assert "direct message" in route["note"]
-    in_dm = json.loads(knowledge_tools.route_request(headers(), meta(), "billing"))
+    in_dm = json.loads(await knowledge_tools.route_request(headers(), meta(), "billing"))
     assert in_dm["route_to"] == "team-eng-billing"
 
 
 # --- Audit (D-15) ----------------------------------------------------------------------
 
 
-def test_audits_each_successful_call(env: Env) -> None:
-    search(env, FixedIndex([PUBLIC_DOC, ENG_DOC]), meta(HELP_IT, "O"))
+async def test_audits_each_successful_call(env: Env) -> None:
+    await search(env, FixedIndex([PUBLIC_DOC, ENG_DOC]), meta(HELP_IT, "O"))
     [entry] = env.audit.entries
     assert entry.tool == "search_knowledge"
     assert entry.outcome == "ok"
@@ -341,7 +346,7 @@ def test_audits_each_successful_call(env: Env) -> None:
     assert (entry.ctx.username, entry.ctx.channel_type, entry.ctx.bot_user_id) == ("lee.kowalski", "O", BOT)
 
 
-def test_audits_errors(env: Env) -> None:
+async def test_audits_errors(env: Env) -> None:
     with pytest.raises(RuntimeError):
-        search(env, FixedIndex([], fail=True), meta())
+        await search(env, FixedIndex([], fail=True), meta())
     assert env.audit.entries[0].outcome == "error"

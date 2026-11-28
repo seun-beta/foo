@@ -15,18 +15,22 @@ META: dict[str, Any] = {
 }
 
 
-def build(headers: dict[str, str] = HEADERS, meta: dict[str, Any] | None = META) -> CallContext:
-    return CallContext.from_request(headers, meta, secret=SECRET, lookup_username=lambda _id: "lee.kowalski")
+async def lee(user_id: str) -> str:
+    return "lee.kowalski"
 
 
-def test_from_request_reads_everything() -> None:
-    ctx = build()
+async def build(headers: dict[str, str] = HEADERS, meta: dict[str, Any] | None = META) -> CallContext:
+    return await CallContext.from_request(headers, meta, secret=SECRET, lookup_username=lee)
+
+
+async def test_from_request_reads_everything() -> None:
+    ctx = await build()
     assert ctx == CallContext("u1", "lee.kowalski", "c1", "O", "t1", "b1")
     assert not ctx.is_scheduled
 
 
-def test_headers_are_case_insensitive() -> None:
-    assert build({"x-foo-mcp-key": SECRET, "x-mattermost-userid": "u1"}).user_id == "u1"
+async def test_headers_are_case_insensitive() -> None:
+    assert (await build({"x-foo-mcp-key": SECRET, "x-mattermost-userid": "u1"})).user_id == "u1"
 
 
 @pytest.mark.parametrize(
@@ -37,49 +41,49 @@ def test_headers_are_case_insensitive() -> None:
         {"X-Foo-Mcp-Key": SECRET},
     ],
 )
-def test_refuses_bad_headers(headers: dict[str, str]) -> None:
+async def test_refuses_bad_headers(headers: dict[str, str]) -> None:
     with pytest.raises(ContextError):
-        build(headers)
+        await build(headers)
 
 
-def test_refuses_empty_secret_config() -> None:
+async def test_refuses_empty_secret_config() -> None:
     with pytest.raises(ContextError):
-        CallContext.from_request({"X-Mattermost-UserID": "u1"}, META, secret="", lookup_username=str)
+        await CallContext.from_request({"X-Mattermost-UserID": "u1"}, META, secret="", lookup_username=lee)
 
 
-def test_refuses_missing_meta() -> None:
+async def test_refuses_missing_meta() -> None:
     with pytest.raises(ContextError):
-        build(meta=None)
+        await build(meta=None)
 
 
 @pytest.mark.parametrize("key", list(META))
-def test_refuses_each_missing_meta_key(key: str) -> None:
+async def test_refuses_each_missing_meta_key(key: str) -> None:
     meta = {name: value for name, value in META.items() if name != key}
     with pytest.raises(ContextError):
-        build(meta=meta)
+        await build(meta=meta)
 
 
 @pytest.mark.parametrize("channel_type", ["D", "G"])
-def test_dms_have_no_team(channel_type: str) -> None:
+async def test_dms_have_no_team(channel_type: str) -> None:
     meta = {name: value for name, value in META.items() if name != "com.mattermost/team_id"}
-    ctx = build(meta={**meta, "com.mattermost/channel_type": channel_type})
+    ctx = await build(meta={**meta, "com.mattermost/channel_type": channel_type})
     assert ctx.team_id == "" and ctx.channel_type == channel_type
 
 
-def test_channels_need_a_team() -> None:
+async def test_channels_need_a_team() -> None:
     meta = {name: value for name, value in META.items() if name != "com.mattermost/team_id"}
     with pytest.raises(ContextError):
-        build(meta={**meta, "com.mattermost/channel_type": "P"})
+        await build(meta={**meta, "com.mattermost/channel_type": "P"})
 
 
-def test_refuses_requester_mismatch() -> None:
+async def test_refuses_requester_mismatch() -> None:
     with pytest.raises(ContextError):
-        build(meta={**META, "com.mattermost/requesting_user_id": "someone-else"})
+        await build(meta={**META, "com.mattermost/requesting_user_id": "someone-else"})
 
 
-def test_refuses_unknown_channel_type() -> None:
+async def test_refuses_unknown_channel_type() -> None:
     with pytest.raises(ContextError):
-        build(meta={**META, "com.mattermost/channel_type": "X"})
+        await build(meta={**META, "com.mattermost/channel_type": "X"})
 
 
 def test_scheduled_context() -> None:

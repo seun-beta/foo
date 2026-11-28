@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Literal, Protocol
 
@@ -22,16 +22,16 @@ deleted, or no longer readable at all."""
 class Connector(Protocol):
     source: Source
 
-    def identity(self) -> Identity:
+    async def identity(self) -> Identity:
         """Every membership and group in the source, as of now."""
         ...
 
-    def documents(self, since: datetime | None) -> Iterator[Doc]:
+    def documents(self, since: datetime | None) -> AsyncIterator[Doc]:
         """Everything (``since=None``) or what changed after ``since``. Never yields
         restricted (denylisted) content."""
         ...
 
-    def check(self, doc_id: str, username: str | None) -> Check:
+    async def check(self, doc_id: str, username: str | None) -> Check:
         """Ask the source, now, whether the item exists and ``username`` can read it.
         ``username=None`` checks existence only (scheduled runs)."""
         ...

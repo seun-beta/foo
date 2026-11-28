@@ -18,21 +18,22 @@ a note from ``prompts/security/messages.yaml`` (``withheld_title`` / ``withheld_
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import re
-import threading
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
 import httpx
+from sqlalchemy.dialects.postgresql import insert
 
 from foo_coworkers.contracts import Evidence, SearchHit
-from foo_coworkers.db import fetch_rows
-from foo_coworkers.mcp.audit import Connect
+from foo_coworkers.db import Sessions
+from foo_coworkers.models import Classification
 from foo_coworkers.security.texts import CLASSIFIER_SYSTEM, CLASSIFIER_USER, MESSAGES
 from foo_coworkers.settings import SecuritySettings
 
@@ -152,14 +153,16 @@ class Classifier:
         self.version = f"{self._model}/{prompts[:12]}"  # the cache key: a new model or prompt re-classifies
         self.calls = 0  # counted for the scan's cost report
         self.tokens: Counter[str] = Counter()  # by TOKEN_KINDS
-        self._lock = threading.Lock()
         self._url = settings.classifier_url
         self._effort = settings.classifier_reasoning_effort
-        self._client = httpx.Client(
+        self._client = httpx.AsyncClient(
             headers={"Authorization": f"Bearer {api_key}"}, timeout=settings.classifier_timeout
         )
 
-    def classify(self, title: str, text: str) -> Verdict:
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def classify(self, title: str, text: str) -> Verdict:
         body = {
             "model": self._model,
             "reasoning_effort": self._effort,
@@ -169,56 +172,45 @@ class Classifier:
                 {"role": "user", "content": CLASSIFIER_USER.format(title=title, text=text)},
             ],
         }
-        response = self._client.post(self._url, json=body)
+        response = await self._client.post(self._url, json=body)
         response.raise_for_status()
         result = response.json()
-        with self._lock:
-            self.calls += 1
-            self.tokens.update({name: result["usage"][name] for name in TOKEN_KINDS})
+        self.calls += 1
+        self.tokens.update({name: result["usage"][name] for name in TOKEN_KINDS})
         answer = json.loads(result["choices"][0]["message"]["content"])
         return Verdict(answer["injection"], answer["sensitive"], answer["reason"], "classifier")
-
-
-@dataclass(frozen=True)
-class CachedVerdict:
-    injection: bool
-    sensitive: SensitiveKind
-    reason: str
 
 
 class Classifications:
     """``security.classifications``: the classifier's verdicts by text hash and classifier version."""
 
-    def __init__(self, connect: Connect) -> None:
-        self._connect = connect
+    def __init__(self, sessions: Sessions) -> None:
+        self._sessions = sessions
 
-    def get(self, text_sha256: str, classifier: str) -> Verdict | None:
-        with self._connect() as conn:
-            rows = fetch_rows(
-                conn,
-                CachedVerdict,
-                "select injection, sensitive, reason from security.classifications"
-                " where text_sha256 = %s and classifier = %s",
-                (text_sha256, classifier),
-            )
-        if not rows:
+    async def get(self, text_sha256: str, classifier: str) -> Verdict | None:
+        async with self._sessions() as session:
+            found = await session.get(Classification, (text_sha256, classifier))
+        if found is None:
             return None
-        return Verdict(rows[0].injection, rows[0].sensitive, rows[0].reason, "classifier")
+        return Verdict(found.injection, found.sensitive, found.reason, "classifier")  # type: ignore[arg-type]
 
-    def put(self, text_sha256: str, classifier: str, doc_id: str, verdict: Verdict) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "insert into security.classifications"
-                " (text_sha256, classifier, doc_id, injection, sensitive, reason)"
-                " values (%s, %s, %s, %s, %s, %s) on conflict (text_sha256, classifier) do nothing",
-                (text_sha256, classifier, doc_id, verdict.injection, verdict.sensitive, verdict.reason),
-            )
+    async def put(self, text_sha256: str, classifier: str, doc_id: str, verdict: Verdict) -> None:
+        row = {
+            "text_sha256": text_sha256,
+            "classifier": classifier,
+            "doc_id": doc_id,
+            "injection": verdict.injection,
+            "sensitive": verdict.sensitive,
+            "reason": verdict.reason,
+        }
+        async with self._sessions() as session, session.begin():
+            await session.execute(insert(Classification).values(row).on_conflict_do_nothing())
 
 
 class TextClassifier(Protocol):
     version: str
 
-    def classify(self, title: str, text: str) -> Verdict: ...
+    async def classify(self, title: str, text: str) -> Verdict: ...
 
 
 class ContentScreen:
@@ -230,48 +222,52 @@ class ContentScreen:
         self._store = store
         self._workers = workers
 
-    def verdict(self, doc_id: str, title: str, text: str) -> Verdict:
+    async def verdict(self, doc_id: str, title: str, text: str) -> Verdict:
         combined = f"{title}\n{text}"
         found = code_verdict(combined)
         if found is not None:
             return found
         if not needs_review(combined):
             return CLEAN
-        return self.classified(doc_id, title, text)
+        return await self.classified(doc_id, title, text)
 
-    def classified(self, doc_id: str, title: str, text: str) -> Verdict:
+    async def classified(self, doc_id: str, title: str, text: str) -> Verdict:
         """The classifier's verdict, from the cache when this text was classified before."""
         key = hashlib.sha256(f"{title}\n{text}".encode()).hexdigest()
-        cached = self._store.get(key, self._classifier.version)
+        cached = await self._store.get(key, self._classifier.version)
         if cached is not None:
             return cached
-        verdict = self._classifier.classify(title, text)
-        self._store.put(key, self._classifier.version, doc_id, verdict)
+        verdict = await self._classifier.classify(title, text)
+        await self._store.put(key, self._classifier.version, doc_id, verdict)
         return verdict
 
-    def hits(self, hits: list[SearchHit]) -> list[SearchHit]:
+    async def hits(self, hits: list[SearchHit]) -> list[SearchHit]:
         """The hits, with each flagged one's title and text replaced by a note."""
-        if not hits:
-            return []
-        with ThreadPoolExecutor(max_workers=self._workers) as pool:
-            return list(pool.map(self._screen_hit, hits))
+        return await self._each(self._screen_hit, hits)
 
-    def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
+    async def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
         """Ownership evidence, with each flagged item's ``detail`` replaced by a note."""
-        if not items:
-            return ()
-        with ThreadPoolExecutor(max_workers=self._workers) as pool:
-            return tuple(pool.map(self._screen_evidence, items))
+        return tuple(await self._each(self._screen_evidence, list(items)))
 
-    def _screen_hit(self, hit: SearchHit) -> SearchHit:
-        verdict = self.verdict(hit.doc_id, hit.title, hit.snippet)
+    async def _each[Item](self, screen: Callable[[Item], Awaitable[Item]], items: list[Item]) -> list[Item]:
+        """``screen`` every item, at most ``workers`` at a time."""
+        limit = asyncio.Semaphore(self._workers)
+
+        async def one(item: Item) -> Item:
+            async with limit:
+                return await screen(item)
+
+        return list(await asyncio.gather(*(one(item) for item in items)))
+
+    async def _screen_hit(self, hit: SearchHit) -> SearchHit:
+        verdict = await self.verdict(hit.doc_id, hit.title, hit.snippet)
         if verdict.flag is None:
             return hit
         log.warning("withheld %s (%s): %s", hit.doc_id, verdict.flag, verdict.reason)
         return replace(hit, title=MESSAGES.withheld_title[verdict.flag], snippet=withheld_text(verdict))
 
-    def _screen_evidence(self, item: Evidence) -> Evidence:
-        verdict = self.verdict(item.url, "", item.detail)
+    async def _screen_evidence(self, item: Evidence) -> Evidence:
+        verdict = await self.verdict(item.url, "", item.detail)
         if verdict.flag is None:
             return item
         log.warning("withheld evidence %s (%s): %s", item.url, verdict.flag, verdict.reason)

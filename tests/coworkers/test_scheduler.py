@@ -1,7 +1,6 @@
 from datetime import UTC, datetime
 from typing import Any
 
-import psycopg
 import pytest
 
 from foo_coworkers.contracts import (
@@ -16,9 +15,9 @@ from foo_coworkers.contracts import (
 from foo_coworkers.coworkers import templates
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.coworkers.scheduler import run_key, run_scheduled, stale_report
+from foo_coworkers.db import Sessions
 from foo_coworkers.settings import get_settings
 
-Conn = psycopg.Connection[tuple[object, ...]]
 NOW = datetime(2026, 11, 28, 12, tzinfo=UTC)
 CHANNEL = {"id": "c1", "type": "O", "team_id": "t1"}
 TEMPLATES = get_settings().coworkers.templates_dir
@@ -54,25 +53,25 @@ class FakeIndex:
     def __init__(self) -> None:
         self.calls: list[tuple[CallContext, Scope]] = []
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
+    async def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
         raise AssertionError("the scheduler lists stale items, it doesn't search")
 
-    def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
+    async def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
         self.calls.append((ctx, scope))
         return [hit for hit in HITS if hit.stale]
 
-    def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
+    async def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         return []
 
-    def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
+    async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         raise KeyError(doc_id)
 
 
 class FakeAccess:
-    def readers(self, ctx: CallContext) -> set[str]:
+    async def readers(self, ctx: CallContext) -> set[str]:
         return {"everyone-in-c1"}
 
-    def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
+    async def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
         return PUBLIC in visibility
 
 
@@ -80,7 +79,7 @@ class FakePoster:
     def __init__(self) -> None:
         self.posts: list[dict[str, str]] = []
 
-    def __call__(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str:
+    async def __call__(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str:
         self.posts.append({"bot": bot_user_id, "team": team_id, "channel": channel_id, "message": message})
         return f"p{len(self.posts)}"
 
@@ -104,23 +103,25 @@ def test_stale_report_when_nothing_is_stale() -> None:
 
 
 @pytest.fixture
-def registry(db: Conn) -> DbCoworkerRegistry:
-    registry = DbCoworkerRegistry(db)
-    registry.upsert(CoworkerConfig("runbook-flagger", "bot-f", "marco.jansen", FLAGGER.scope), agent_id="a1")
+async def registry(sessions: Sessions) -> DbCoworkerRegistry:
+    registry = DbCoworkerRegistry(sessions)
+    await registry.upsert(
+        CoworkerConfig("runbook-flagger", "bot-f", "marco.jansen", FLAGGER.scope), agent_id="a1"
+    )
     return registry
 
 
-def run(registry: DbCoworkerRegistry, index: FakeIndex, poster: FakePoster) -> str | None:
-    return run_scheduled(
+async def run(registry: DbCoworkerRegistry, index: FakeIndex, poster: FakePoster) -> str | None:
+    return await run_scheduled(
         FLAGGER, index=index, access=FakeAccess(), registry=registry, channel=CHANNEL, post=poster, now=NOW
     )
 
 
-def test_scheduled_run_posts_as_the_bot_with_a_scheduled_context(
+async def test_scheduled_run_posts_as_the_bot_with_a_scheduled_context(
     registry: DbCoworkerRegistry, spans: list[tuple[str, dict[str, Any], Any]]
 ) -> None:
     index, poster = FakeIndex(), FakePoster()
-    assert run(registry, index, poster) == "p1"
+    assert await run(registry, index, poster) == "p1"
     ctx, scope = index.calls[0]
     assert ctx.is_scheduled and ctx.bot_user_id == "bot-f" and ctx.channel_id == "c1"
     assert scope == FLAGGER.scope
@@ -128,19 +129,19 @@ def test_scheduled_run_posts_as_the_bot_with_a_scheduled_context(
     assert spans[0][0] == "scheduled:runbook-flagger"
 
 
-def test_audience_rule_drops_what_the_channel_cannot_see(
+async def test_audience_rule_drops_what_the_channel_cannot_see(
     registry: DbCoworkerRegistry, spans: list[tuple[str, dict[str, Any], Any]]
 ) -> None:
     poster = FakePoster()
-    run(registry, FakeIndex(), poster)
+    await run(registry, FakeIndex(), poster)
     message = poster.posts[0]["message"]
     assert "identity" in message and "secret" not in message
 
 
-def test_the_same_period_is_posted_once(
+async def test_the_same_period_is_posted_once(
     registry: DbCoworkerRegistry, spans: list[tuple[str, dict[str, Any], Any]]
 ) -> None:
     poster = FakePoster()
-    assert run(registry, FakeIndex(), poster) == "p1"
-    assert run(registry, FakeIndex(), poster) is None
+    assert await run(registry, FakeIndex(), poster) == "p1"
+    assert await run(registry, FakeIndex(), poster) is None
     assert len(poster.posts) == 1

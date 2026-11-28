@@ -14,12 +14,12 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
-from mcp.server.mcpserver.exceptions import ToolError
+from fastmcp.exceptions import ToolError
 
 from foo_coworkers.contracts import (
     AccessChecker,
@@ -43,25 +43,25 @@ class RefusedError(ToolError):
 
 
 class AuditLog(Protocol):
-    def record(self, entry: AuditEntry) -> None: ...
+    async def record(self, entry: AuditEntry) -> None: ...
 
 
 class Directory(Protocol):
-    def username(self, user_id: str) -> str: ...
-    def channel_name(self, channel_id: str) -> str: ...
+    async def username(self, user_id: str) -> str: ...
+    async def channel_name(self, channel_id: str) -> str: ...
 
 
 class Limiter(Protocol):
-    def refusal(self, ctx: CallContext) -> str | None: ...
+    async def refusal(self, ctx: CallContext) -> str | None: ...
 
 
 class Screen(Protocol):
-    def hits(self, hits: list[SearchHit]) -> list[SearchHit]: ...
-    def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]: ...
+    async def hits(self, hits: list[SearchHit]) -> list[SearchHit]: ...
+    async def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]: ...
 
 
 class LinkLog(Protocol):
-    def record(
+    async def record(
         self, *, tool: str, bot_user_id: str, user_id: str, channel_id: str, urls: list[str]
     ) -> None: ...
 
@@ -110,35 +110,35 @@ class Guard:
         self._audit = audit
         self._security = security
 
-    @contextmanager
-    def call(
+    @asynccontextmanager
+    async def call(
         self,
         tool: str,
         headers: Mapping[str, str] | None,
         meta: Mapping[str, Any] | None,
         arguments: Mapping[str, Any],
-    ) -> Iterator[Call]:
+    ) -> AsyncIterator[Call]:
         """Check the context, yield the call, then write its audit row. Raise ``RefusedError``
         inside the block to refuse; any other exception is audited as an error."""
-        ctx = self._context(tool, headers, meta)
+        ctx = await self._context(tool, headers, meta)
         try:
-            coworker = self._registry.by_bot_user_id(ctx.bot_user_id)
+            coworker = await self._registry.by_bot_user_id(ctx.bot_user_id)
         except KeyError:
-            self._record(tool, ctx, arguments, "refused", "unknown coworker bot")
+            await self._record(tool, ctx, arguments, "refused", "unknown coworker bot")
             raise RefusedError(MESSAGES.unknown_coworker) from None
         call = Call(tool, ctx, coworker, arguments)
         try:
-            self._check_limits(ctx)
-            self._check_channel(ctx)
+            await self._check_limits(ctx)
+            await self._check_channel(ctx)
             yield call
         except RefusedError as error:
-            self._record(tool, ctx, arguments, "refused", str(error))
+            await self._record(tool, ctx, arguments, "refused", str(error))
             raise
         except Exception as error:
-            self._record(tool, ctx, arguments, "error", repr(error))
+            await self._record(tool, ctx, arguments, "error", repr(error))
             raise
-        self._record(tool, ctx, arguments, "ok", call.detail, tuple(call.doc_ids))
-        self._security.links.record(
+        await self._record(tool, ctx, arguments, "ok", call.detail, tuple(call.doc_ids))
+        await self._security.links.record(
             tool=tool,
             bot_user_id=ctx.bot_user_id,
             user_id=ctx.user_id,
@@ -146,13 +146,13 @@ class Guard:
             urls=call.links,
         )
 
-    def visible(self, call: Call, hits: list[SearchHit]) -> tuple[list[SearchHit], int]:
+    async def visible(self, call: Call, hits: list[SearchHit]) -> tuple[list[SearchHit], int]:
         """The hits this reply may use, screened, and how many were held back for the audience.
 
         Hits outside the coworker's scope or on the denylist should never come back from
         the index; they are dropped here too and logged, not counted. A hit the screen flags
         keeps its citation, with its title and text replaced by a note (D-61, D-62)."""
-        readers = self._access.readers(call.ctx)
+        readers = await self._access.readers(call.ctx)
         shown: list[SearchHit] = []
         held_back = 0
         for hit in hits:
@@ -162,36 +162,36 @@ class Guard:
                 log.warning(
                     "dropped out-of-scope or denylisted hit %s for %s", hit.doc_id, call.coworker.name
                 )
-            elif self._access.all_can_read(readers, hit.visibility):
+            elif await self._access.all_can_read(readers, hit.visibility):
                 shown.append(hit)
             else:
                 held_back += 1
-        screened = self._security.screen.hits(shown)
+        screened = await self._security.screen.hits(shown)
         call.links += [hit.url for hit in screened]
         return screened, held_back
 
-    def visible_claims(self, call: Call, claims: list[OwnerClaim]) -> tuple[list[OwnerClaim], int]:
+    async def visible_claims(self, call: Call, claims: list[OwnerClaim]) -> tuple[list[OwnerClaim], int]:
         """Each claim with only the evidence the whole audience may see (D-18), and how many
         evidence items were held back. A claim left with no evidence is dropped. Evidence
         details are screened like search results (D-61, D-62)."""
-        readers = self._access.readers(call.ctx)
+        readers = await self._access.readers(call.ctx)
         shown: list[OwnerClaim] = []
         held_back = 0
         for claim in claims:
             evidence = tuple(
-                item for item in claim.evidence if self._access.all_can_read(readers, item.visibility)
+                [item for item in claim.evidence if await self._access.all_can_read(readers, item.visibility)]
             )
             held_back += len(claim.evidence) - len(evidence)
             if evidence:
-                shown.append(replace(claim, evidence=self._security.screen.evidence(evidence)))
+                shown.append(replace(claim, evidence=await self._security.screen.evidence(evidence)))
                 call.links += [item.url for item in evidence]
         return shown, held_back
 
-    def _context(
+    async def _context(
         self, tool: str, headers: Mapping[str, str] | None, meta: Mapping[str, Any] | None
     ) -> CallContext:
         try:
-            return CallContext.from_request(
+            return await CallContext.from_request(
                 headers or {}, meta, secret=self._secret, lookup_username=self._directory.username
             )
         except (ContextError, KeyError) as error:
@@ -199,22 +199,22 @@ class Guard:
             log.warning("refused %s: no trusted context: %r", tool, error)
             raise RefusedError(MESSAGES.no_trusted_context) from None
 
-    def _check_limits(self, ctx: CallContext) -> None:
-        refusal = self._security.limiter.refusal(ctx)
+    async def _check_limits(self, ctx: CallContext) -> None:
+        refusal = await self._security.limiter.refusal(ctx)
         if refusal is not None:
             raise RefusedError(refusal)
 
-    def _check_channel(self, ctx: CallContext) -> None:
+    async def _check_channel(self, ctx: CallContext) -> None:
         if ctx.channel_type == "D":
             return  # a DM's name is the two user ids, never on the denylist
         try:
-            name = self._directory.channel_name(ctx.channel_id)
+            name = await self._directory.channel_name(ctx.channel_id)
         except KeyError:
             raise RefusedError(MESSAGES.unknown_channel) from None
         if self._denylist.blocks("mattermost", name):
             raise RefusedError(MESSAGES.restricted_channel)
 
-    def _record(
+    async def _record(
         self,
         tool: str,
         ctx: CallContext,
@@ -223,7 +223,7 @@ class Guard:
         detail: str,
         doc_ids: tuple[str, ...] = (),
     ) -> None:
-        self._audit.record(AuditEntry(tool, ctx, arguments, outcome, detail, doc_ids))
+        await self._audit.record(AuditEntry(tool, ctx, arguments, outcome, detail, doc_ids))
 
 
 def audience_note(ctx: CallContext, held_back: int) -> str:

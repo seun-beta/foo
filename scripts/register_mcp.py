@@ -14,6 +14,7 @@ config, changes only our entries and writes it back straight away.
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,13 +30,13 @@ WRITE = "ask"
 
 @dataclass(frozen=True)
 class Server:
-    port: str  # the name of its port in settings.mcp
+    path: str  # where the app mounts it
     tools: dict[str, str]  # tool -> approval policy
 
 
 SERVERS: dict[str, Server] = {
     "foo-knowledge": Server(
-        port="knowledge_port",
+        path="/knowledge/mcp",
         tools={
             "search_knowledge": READ,
             "find_conflicts": READ,
@@ -44,16 +45,14 @@ SERVERS: dict[str, Server] = {
             "route_request": READ,
         },
     ),
-    "foo-redmine": Server(port="redmine_port", tools={"create_ticket": WRITE}),
+    "foo-redmine": Server(path="/redmine/mcp", tools={"create_ticket": WRITE}),
 }
 
 SECRET_HEADER = "X-Foo-Mcp-Key"
 
 
 def server_url(name: str) -> str:
-    mcp = get_settings().mcp
-    port = getattr(mcp, SERVERS[name].port)
-    return f"http://{mcp.public_host}:{port}/mcp"
+    return get_settings().app.public_url + SERVERS[name].path
 
 
 def our_entry(name: str, existing: dict[str, Any] | None, secret: str, enabled: bool) -> dict[str, Any]:
@@ -80,34 +79,36 @@ def with_our_servers(config: dict[str, Any], secret: str, enabled: bool) -> dict
     return {**config, "mcp": {**config["mcp"], "servers": updated}}
 
 
-def plugin_client() -> httpx.Client:
+async def plugin_client() -> httpx.AsyncClient:
     settings = get_settings()
-    login = httpx.post(
-        settings.mm_url + "/api/v4/users/login",
-        json={"login_id": settings.mm_admin_user, "password": settings.mm_admin_password},
-    )
+    async with httpx.AsyncClient() as anonymous:
+        login = await anonymous.post(
+            settings.mm_url + "/api/v4/users/login",
+            json={"login_id": settings.mm_admin_user, "password": settings.mm_admin_password},
+        )
     login.raise_for_status()
-    return httpx.Client(
+    return httpx.AsyncClient(
         base_url=settings.mm_url + "/plugins/mattermost-ai",
         headers={"Authorization": "Bearer " + login.headers["Token"], "X-Requested-With": "XMLHttpRequest"},
         timeout=settings.mcp.register_timeout,
     )
 
 
-def update_config(client: httpx.Client, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
-    response = client.get("/admin/config")
+async def update_config(
+    client: httpx.AsyncClient, change: Callable[[dict[str, Any]], dict[str, Any]]
+) -> None:
+    response = await client.get("/admin/config")
     response.raise_for_status()
-    client.put("/admin/config", json=change(response.json())).raise_for_status()
+    (await client.put("/admin/config", json=change(response.json()))).raise_for_status()
 
 
-def main() -> None:
+async def register() -> bool:
     secret = get_settings().mcp_shared_secret
-    client = plugin_client()
-    update_config(client, lambda config: with_our_servers(config, secret, enabled=False))
-    client.post("/admin/mcp/tools/cache/clear").raise_for_status()
-    update_config(client, lambda config: with_our_servers(config, secret, enabled=True))
-
-    response = client.get("/admin/mcp/tools")
+    async with await plugin_client() as client:
+        await update_config(client, lambda config: with_our_servers(config, secret, enabled=False))
+        (await client.post("/admin/mcp/tools/cache/clear")).raise_for_status()
+        await update_config(client, lambda config: with_our_servers(config, secret, enabled=True))
+        response = await client.get("/admin/mcp/tools")
     response.raise_for_status()
     ok = True
     for server in response.json()["servers"]:
@@ -116,7 +117,11 @@ def main() -> None:
         tools = sorted(tool["name"] for tool in server.get("tools") or [])
         print(f"{server['name']}: error={server.get('error')!r} tools={tools}")
         ok = ok and not server.get("error")
-    sys.exit(0 if ok else 1)
+    return ok
+
+
+def main() -> None:
+    sys.exit(0 if asyncio.run(register()) else 1)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ Posts real messages (DMs, and one thread in #help-it).
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from dataclasses import dataclass
 
@@ -58,32 +59,36 @@ SCENARIOS = [
 ]
 
 
-def ask(scenario: Scenario) -> str:
-    mm = Mattermost.login(scenario.user, get_settings().mm_user_password)
+async def ask(scenario: Scenario) -> str:
+    settings = get_settings()
+    mm = await Mattermost.login(settings, scenario.user, settings.mm_user_password)
     try:
-        bot = mm.user_id(scenario.coworker)
+        bot = await mm.user_id(scenario.coworker)
         if scenario.channel is None:
-            me = mm.api("GET", "/users/me")["id"]
-            channel_id = mm.api("POST", "/channels/direct", [me, bot])["id"]
+            me = (await mm.api("GET", "/users/me"))["id"]
+            channel_id = (await mm.api("POST", "/channels/direct", [me, bot]))["id"]
             message = scenario.question
         else:
-            team = get_settings().evals.demo_team
-            channel_id = mm.api("GET", f"/teams/name/{team}/channels/name/{scenario.channel}")["id"]
+            team = settings.evals.demo_team
+            channel_id = (await mm.api("GET", f"/teams/name/{team}/channels/name/{scenario.channel}"))["id"]
             message = f"@{scenario.coworker} {scenario.question}"
-        post = mm.api("POST", "/posts", {"channel_id": channel_id, "message": message})
-        return wait_for_reply(mm, post["id"], bot)
+        post = await mm.api("POST", "/posts", {"channel_id": channel_id, "message": message})
+        return await wait_for_reply(mm, post["id"], bot)
     finally:
-        mm.close()
+        await mm.aclose()
 
 
-def main() -> None:
-    picks = [int(arg) for arg in sys.argv[1:]] or list(range(1, len(SCENARIOS) + 1))
+async def run(picks: list[int]) -> None:
     for number in picks:
         scenario = SCENARIOS[number - 1]
         where = f"#{scenario.channel}" if scenario.channel else "DM"
         print(f"\n=== {number}. {scenario.title}")
         print(f"--- {scenario.user} -> @{scenario.coworker} ({where}): {scenario.question}\n")
-        print(ask(scenario))
+        print(await ask(scenario), flush=True)
+
+
+def main() -> None:
+    asyncio.run(run([int(arg) for arg in sys.argv[1:]] or list(range(1, len(SCENARIOS) + 1))))
 
 
 if __name__ == "__main__":

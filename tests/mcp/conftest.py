@@ -31,10 +31,10 @@ COWORKER = CoworkerConfig(
 
 
 class FakeDirectory:
-    def username(self, user_id: str) -> str:
+    async def username(self, user_id: str) -> str:
         return USERNAMES[user_id]
 
-    def channel_name(self, channel_id: str) -> str:
+    async def channel_name(self, channel_id: str) -> str:
         return CHANNELS[channel_id]
 
 

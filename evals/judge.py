@@ -17,7 +17,7 @@ SYSTEM = prompts.read("evals/judge.md")
 USER = prompts.read("evals/judge_user.md")  # placeholders: {question}, {answer}, {rubric}
 
 
-def judge(question: str, answer: str, rubric: str) -> tuple[bool, str]:
+async def judge(question: str, answer: str, rubric: str) -> tuple[bool, str]:
     """(passed, reason) for ``answer`` to ``question``."""
     settings = get_settings()
     body = {
@@ -29,9 +29,8 @@ def judge(question: str, answer: str, rubric: str) -> tuple[bool, str]:
         ],
     }
     headers = {"Authorization": f"Bearer {settings.openai_api_key}"}
-    response = httpx.post(
-        settings.evals.judge_url, json=body, headers=headers, timeout=settings.evals.judge_timeout
-    )
+    async with httpx.AsyncClient(timeout=settings.evals.judge_timeout) as client:
+        response = await client.post(settings.evals.judge_url, json=body, headers=headers)
     response.raise_for_status()
     verdict = json.loads(response.json()["choices"][0]["message"]["content"])
     return verdict["pass"] is True, str(verdict["reason"])

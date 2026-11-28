@@ -181,6 +181,18 @@ services:
       timeout: 5s
       retries: 20
 
+  # Celery's broker for our background work (D-64).
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   # One-shot: unpack repositories and wiki uploads into their volumes on first start.
   restore-files:
     image: postgres:16-alpine

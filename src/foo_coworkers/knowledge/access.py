@@ -8,41 +8,42 @@ the memberships table.
 
 from __future__ import annotations
 
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from foo_coworkers.contracts import PUBLIC, CallContext, Visibility
-from foo_coworkers.db import fetch_value, fetch_values
 from foo_coworkers.knowledge.clients import Clients, mm_pages
-from foo_coworkers.knowledge.store import Conn
+from foo_coworkers.models import Membership
 
 
-def principals_of(conn: Conn, username: str) -> set[str]:
-    held = fetch_values(conn, "select principal from knowledge.memberships where username = %s", (username,))
+async def principals_of(session: AsyncSession, username: str) -> set[str]:
+    held = await session.scalars(select(Membership.principal).where(Membership.username == username))
     return {PUBLIC, f"user:{username}"} | set(held)
 
 
 class PgAccessChecker:
-    def __init__(self, conn: Conn, clients: Clients) -> None:
-        self.conn = conn
+    def __init__(self, session: AsyncSession, clients: Clients) -> None:
+        self.session = session
         self.mm = clients.mm
 
-    def readers(self, ctx: CallContext) -> set[str]:
+    async def readers(self, ctx: CallContext) -> set[str]:
         if ctx.channel_type == "D":
             return {ctx.username}
         if ctx.channel_type in ("P", "G"):  # G has no team id; members come from the channel
-            users = mm_pages(self.mm, "/users", in_channel=ctx.channel_id, active="true")
+            users = await mm_pages(self.mm, "/users", in_channel=ctx.channel_id, active="true")
         else:
-            users = mm_pages(self.mm, "/users", in_team=ctx.team_id, active="true")
+            users = await mm_pages(self.mm, "/users", in_team=ctx.team_id, active="true")
         return {user["username"] for user in users if not user.get("is_bot")}  # bots aren't an audience
 
-    def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
+    async def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
         if PUBLIC in visibility:
             return True
         rest = {username for username in readers if f"user:{username}" not in visibility}
         if not rest:
             return True
-        can_read = fetch_value(
-            self.conn,
-            "select count(distinct username) from knowledge.memberships"
-            " where username = any(%s::text[]) and principal = any(%s::text[])",
-            (sorted(rest), sorted(visibility)),
+        can_read = await self.session.scalar(
+            select(func.count(Membership.username.distinct())).where(
+                Membership.username.in_(sorted(rest)), Membership.principal.in_(sorted(visibility))
+            )
         )
         return bool(can_read == len(rest))

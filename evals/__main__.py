@@ -9,24 +9,32 @@ Needs a crawled index (python -m foo_coworkers.knowledge crawl --full).
 
 from __future__ import annotations
 
+import asyncio
 import sys
 
 from evals import chat, judge
 from evals.runner import Backends, Live, Result, run_all
-from foo_coworkers.knowledge import build
+from foo_coworkers import db
+from foo_coworkers.knowledge import KnowledgeServices
 from foo_coworkers.settings import get_settings
 
 USAGE = "usage: python -m evals run [--live]"
 MARKS = {True: "PASS", False: "FAIL", None: "SKIP"}
 
 
-def run(live: bool) -> int:
-    knowledge = build(get_settings())
+async def run(live: bool) -> int:
+    settings = get_settings()
+    engine = db.engine(settings.db_url)
+    services = await KnowledgeServices.open(settings)
     try:
-        backends = Backends(index=knowledge.index, ownership=knowledge.graph, access=knowledge.access)
-        return report(run_all(backends, Live(ask=chat.ask, judge=judge.judge) if live else None))
+        async with db.session_scope(db.sessions(engine)) as session:
+            knowledge = services.knowledge(session)
+            backends = Backends(index=knowledge.index, ownership=knowledge.graph, access=knowledge.access)
+            results = await run_all(backends, Live(ask=chat.ask, judge=judge.judge) if live else None)
     finally:
-        knowledge.close()
+        await services.aclose()
+        await engine.dispose()
+    return report(results)
 
 
 def report(results: list[Result]) -> int:
@@ -44,7 +52,7 @@ def report(results: list[Result]) -> int:
 def main() -> None:
     args = sys.argv[1:]
     if args in (["run"], ["run", "--live"]):
-        sys.exit(run("--live" in args))
+        sys.exit(asyncio.run(run("--live" in args)))
     else:
         sys.exit(USAGE)
 

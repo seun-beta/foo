@@ -68,30 +68,45 @@ def agent_body(
 
 
 class Provisioner:
-    def __init__(self, mm: Mattermost, registry: DbCoworkerRegistry) -> None:
+    """Open with ``await Provisioner.open(mm, registry)`` (reads channels and LLM services)."""
+
+    def __init__(
+        self,
+        mm: Mattermost,
+        registry: DbCoworkerRegistry,
+        channels: list[dict[str, Any]],
+        services: dict[str, str],
+    ) -> None:
         self.mm = mm
         self.registry = registry
-        teams = mm.api("GET", "/teams")
-        self.channels = [channel for team in teams for channel in mm.all_channels(team["id"])]
-        self.services = {service["name"]: service["id"] for service in mm.plugin("GET", "/services")}
+        self.channels = channels
+        self.services = services
 
-    def provision(self, template: Template) -> Provisioned:
+    @classmethod
+    async def open(cls, mm: Mattermost, registry: DbCoworkerRegistry) -> Provisioner:
+        teams = await mm.api("GET", "/teams")
+        channels = [channel for team in teams for channel in await mm.all_channels(team["id"])]
+        services = {service["name"]: service["id"] for service in await mm.plugin("GET", "/services")}
+        return cls(mm, registry, channels, services)
+
+    async def provision(self, template: Template) -> Provisioned:
         body = agent_body(
             template,
             service_id=self.services[template.service],
             channel_ids=self._channel_ids(template.channels),
-            user_ids=[self.mm.user_id(username) for username in template.users.names],
-            owner_id=self.mm.user_id(template.owner),
+            user_ids=[await self.mm.user_id(username) for username in template.users.names],
+            owner_id=await self.mm.user_id(template.owner),
         )
-        existing = [agent for agent in self.mm.plugin("GET", "/agents") if agent["name"] == template.name]
+        agents = await self.mm.plugin("GET", "/agents")
+        existing = [agent for agent in agents if agent["name"] == template.name]
         if existing:
-            agent = self.mm.plugin("PUT", f"/agents/{existing[0]['id']}", body)
+            agent = await self.mm.plugin("PUT", f"/agents/{existing[0]['id']}", body)
         else:
-            agent = self.mm.plugin("POST", "/agents", body)
+            agent = await self.mm.plugin("POST", "/agents", body)
         config = CoworkerConfig(
             name=template.name, bot_user_id=agent["botUserID"], owner=template.owner, scope=template.scope
         )
-        self.registry.upsert(config, agent_id=agent["id"])
+        await self.registry.upsert(config, agent_id=agent["id"])
         return Provisioned(template.name, agent["id"], agent["botUserID"], created=not existing)
 
     def _channel_ids(self, rule: AccessRule) -> list[str]:

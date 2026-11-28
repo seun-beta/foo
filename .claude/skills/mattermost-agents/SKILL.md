@@ -14,7 +14,7 @@ Plugin id `mattermost-ai`, **v2.9.0, running our patched build `2.9.0+foo.1`** (
 - Agent `@d19-probe` (id `rnih6gcfnjbfxnpxfmjdf1bm9o`, bot user `b5ryh86cfjnwf83bj7do9tgtwy`, `gpt-5.4-nano`), granted only `whereami`.
 - `enableChannelMentionToolCalling: true` (needed for channel tool tests).
 - Test channel `d19-identity-test` (team `foo`, created by lee.kowalski; archive when done).
-- **WS-2 (2026-11-28):** MCP servers `foo-knowledge` (id `yrkrxgt5a7fn7fdtfffoi96uoo`, `http://host.docker.internal:8790/mcp`) and `foo-redmine` (id `pt7uckboobfxmmgmjrpnd1t5he`, `:8791/mcp`), both with the `X-Foo-Mcp-Key` shared-secret header; registered by `scripts/register_mcp.py`. Test agent `@ws2-probe` (id `pugdifbtzjggdpysmx9szxgcny`, bot user `j7st64k1m7nm5n47dc6xst861w`, `gpt-5.4-nano`, all channels and users), granted the five foo-knowledge tools and `create_ticket`.
+- **WS-2 (2026-11-28):** MCP servers `foo-knowledge` (id `yrkrxgt5a7fn7fdtfffoi96uoo`, `http://host.docker.internal:8790/knowledge/mcp` (was `:8790/mcp` before D-64; `foo-redmine` is now `:8790/redmine/mcp`)) and `foo-redmine` (id `pt7uckboobfxmmgmjrpnd1t5he`, `:8791/mcp`), both with the `X-Foo-Mcp-Key` shared-secret header; registered by `scripts/register_mcp.py`. Test agent `@ws2-probe` (id `pugdifbtzjggdpysmx9szxgcny`, bot user `j7st64k1m7nm5n47dc6xst861w`, `gpt-5.4-nano`, all channels and users), granted the five foo-knowledge tools and `create_ticket`.
 - Mattermost `ServiceSettings.AllowedUntrustedInternalConnections = "host.docker.internal"` (was empty). `EnableOAuthServiceProvider = true` (Mattermost can be the OAuth IdP for our MCP servers). `EnableBotAccountCreation` and `EnableUserAccessTokens` are false, and the plugin needs neither.
 
 ## API (verified)

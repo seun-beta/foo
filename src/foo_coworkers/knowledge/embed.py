@@ -1,14 +1,15 @@
-"""Chunking and local embeddings (fastembed, D-07). No data leaves the machine."""
+"""Chunking and local embeddings (fastembed, D-07). No data leaves the machine.
+The model runs on the CPU, so the async methods run it in a thread."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastembed import TextEmbedding
 
+from foo_coworkers.models import EMBEDDING_DIMENSIONS
 from foo_coworkers.settings import KnowledgeSettings
-
-DIMENSIONS = 384  # the width of knowledge.chunks.embedding (migration 1xx); checked at start-up
 
 
 def chunk(title: str, body: str, chunk_chars: int) -> list[str]:
@@ -32,15 +33,15 @@ def chunk(title: str, body: str, chunk_chars: int) -> list[str]:
 class Embedder:
     def __init__(self, settings: KnowledgeSettings) -> None:
         self.model = TextEmbedding(settings.embedding_model, cache_dir=str(settings.embedding_cache))
-        if self.model.embedding_size != DIMENSIONS:
+        if self.model.embedding_size != EMBEDDING_DIMENSIONS:
             raise ValueError(
                 f"{settings.embedding_model} makes {self.model.embedding_size}-dimensional vectors;"
-                f" the database stores {DIMENSIONS}"
+                f" the database stores {EMBEDDING_DIMENSIONS}"
             )
         self.chunk_chars = settings.chunk_chars
 
-    def passages(self, texts: list[str]) -> list[Any]:
-        return list(self.model.passage_embed(texts))
+    async def passages(self, texts: list[str]) -> list[Any]:
+        return await asyncio.to_thread(lambda: list(self.model.passage_embed(texts)))
 
-    def query(self, text: str) -> Any:
-        return next(iter(self.model.query_embed(text)))
+    async def query(self, text: str) -> Any:
+        return await asyncio.to_thread(lambda: next(iter(self.model.query_embed(text))))

@@ -2,33 +2,35 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.settings import get_settings
 
 
-def ask(user: str, coworker: str, question: str) -> str:
-    mm = Mattermost.login(user, get_settings().mm_user_password)
+async def ask(user: str, coworker: str, question: str) -> str:
+    settings = get_settings()
+    mm = await Mattermost.login(settings, user, settings.mm_user_password)
     try:
-        me = mm.api("GET", "/users/me")["id"]
-        bot = mm.user_id(coworker)
-        channel = mm.api("POST", "/channels/direct", [me, bot])["id"]
-        post = mm.api("POST", "/posts", {"channel_id": channel, "message": question})
-        return wait_for_reply(mm, post["id"], bot)
+        me = (await mm.api("GET", "/users/me"))["id"]
+        bot = await mm.user_id(coworker)
+        channel = (await mm.api("POST", "/channels/direct", [me, bot]))["id"]
+        post = await mm.api("POST", "/posts", {"channel_id": channel, "message": question})
+        return await wait_for_reply(mm, post["id"], bot)
     finally:
-        mm.close()
+        await mm.aclose()
 
 
-def wait_for_reply(mm: Mattermost, root_id: str, bot_id: str) -> str:
+async def wait_for_reply(mm: Mattermost, root_id: str, bot_id: str) -> str:
     """The bot's reply in the thread, once its text has stopped changing (the plugin
     streams into one post)."""
     evals = get_settings().evals
     last = ""
     deadline = time.monotonic() + evals.chat_timeout_seconds
     while time.monotonic() < deadline:
-        time.sleep(evals.chat_poll_seconds)
-        posts = mm.api("GET", f"/posts/{root_id}/thread")["posts"].values()
+        await asyncio.sleep(evals.chat_poll_seconds)
+        posts = (await mm.api("GET", f"/posts/{root_id}/thread"))["posts"].values()
         replies = sorted(
             (post for post in posts if post["user_id"] == bot_id), key=lambda post: post["create_at"]
         )

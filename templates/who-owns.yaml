@@ -13,7 +13,7 @@ users:
   access: all
 
 tools:
-  http://host.docker.internal:8790/mcp: [who_owns, route_request, search_knowledge, get_document]
+  http://host.docker.internal:8790/knowledge/mcp: [who_owns, route_request, search_knowledge, get_document]
 
 scope:
   sources: [gitea, bookstack, redmine, mattermost]

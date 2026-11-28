@@ -197,7 +197,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 
 ## 5. Operations
 
-### T-19 Postgres for everything (events queue, index, graph) 🟡 (D-09)
+### T-19 Postgres for everything (events queue, index, graph) 🟡 (D-09) — the queue part is superseded by Celery on Redis (T-64)
 - **Chose / over:** Postgres tables and `SKIP LOCKED` workers **over** a separate queue (Kafka, SQS) and a separate graph database.
 - **Gained:** one system to run, transactional consistency, and simple local setup.
 - **Gave up:** throughput headroom and some query flexibility.
@@ -364,7 +364,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** one fixed fallback channel (`#eng-all`) for every entity, including non-engineering ones.
 - **Revisit when:** ownership covers non-engineering areas: pick the fallback from the entity's department.
 
-### T-57 Webhooks + websocket + catch-up into one queue 🟡 (D-57)
+### T-57 Webhooks + websocket + catch-up into one queue 🟡 (D-57) — the queue is now Celery on Redis (T-64); the rest stands
 - **Chose / over:** native webhooks, a receiver that only records, a Postgres queue with `SKIP LOCKED` and a fetch-current-state worker **over** processing in the request, trusting event payloads, or a broker (Redis, a job framework).
 - **Gained:** seconds instead of hours; idempotent and order-free (the fetch decides); BookStack's and Redmine's single delivery attempt never waits on the index; failures are visible and replayable; no new infrastructure.
 - **Gave up:** three more processes to run; admin credentials and two web-UI logins to register hooks (no webhook APIs); BookStack's secret sits in a URL its admins can read; Mattermost channels the admin hasn't joined only sync every minute, with ~300 API calls per pass.
@@ -399,6 +399,18 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gained:** pay, health and similar data no ACL marks stays out of answers a channel sees.
 - **Gave up:** false positives hide useful text (one before the prompt fix); the model can't summarise a held-back item even for someone allowed to read it.
 - **Revisit when:** sources carry sensitivity labels (BookStack tags, Redmine private flags): turn them into code rules and keep the classifier for the rest.
+
+### T-63 One FastAPI app instead of seven processes 🟡 (D-63)
+- **Chose / over:** one FastAPI process with the MCP servers mounted and the loops as background threads **over** seven separate processes.
+- **Gained:** one thing to start, restart and read logs from; the embedding model loads once; one database pool and one set of start-up checks.
+- **Gave up:** a crash or a stuck loop can take down everything; parts can't be scaled separately; Mattermost and the webhook senders reach the same port, separated by path and secret instead of by port.
+- **Revisit when:** one part needs its own scaling or keeps failing: run the same app with a flag that turns on only that part.
+
+### T-64 A framework stack over plain code ✅ (D-64)
+- **Chose / over:** async FastAPI, SQLAlchemy ORM, `Depends`, fastmcp and Celery on Redis **over** plain synchronous code with SQL, a Postgres queue and hand-started processes.
+- **Gained:** familiar, standard building blocks a reviewer recognises; models instead of SQL strings; retries, scheduling and worker scaling from Celery; one app to deploy.
+- **Gave up:** more dependencies and a Redis container; async code is harder to read and test; the queue is no longer a table we can query or replay with SQL, and enqueueing isn't in the same transaction as our writes; Celery tasks need a small wrapper to run async code.
+- **Revisit when:** debugging lost or stuck work gets hard: add Flower or a results backend, or bring back an events table as a record.
 
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).

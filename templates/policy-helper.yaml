@@ -16,7 +16,7 @@ users:
 
 # MCP tool grants: plugin server base URL -> tool names.
 tools:
-  http://host.docker.internal:8790/mcp: [search_knowledge, find_conflicts, get_document]
+  http://host.docker.internal:8790/knowledge/mcp: [search_knowledge, find_conflicts, get_document]
 
 # Where the coworker may look (contracts.Scope).
 scope:

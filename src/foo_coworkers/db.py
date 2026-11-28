@@ -1,78 +1,72 @@
-"""Connection to our database (foo-db, D-29), named-row queries, and a minimal SQL
-migrations runner.
+"""foo-db (D-29) through async SQLAlchemy (D-64): the engine, sessions and the schema.
 
-Migrations are plain SQL files in ``migrations/`` named ``NNN_description.sql``.
-They run in name order, each in its own transaction, and are recorded in
-``public.schema_migrations``. A file is never re-run once recorded.
-
-    python -m foo_coworkers.db migrate
+python -m foo_coworkers.db create    # extension, schemas and tables (idempotent)
+python -m foo_coworkers.db reset     # drop our schemas, then create (full dev mode)
 """
 
 from __future__ import annotations
 
+import asyncio
 import sys
-from pathlib import Path
-from typing import Any
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-import psycopg
-from psycopg.abc import Params
-from psycopg.rows import class_row, scalar_row
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from foo_coworkers.settings import ROOT, get_settings
+from foo_coworkers.models import SCHEMAS, Base
+from foo_coworkers.settings import get_settings
 
-MIGRATIONS = ROOT / "migrations"
-
-
-def connect() -> psycopg.Connection[tuple[object, ...]]:
-    return psycopg.connect(get_settings().db_url)
+Sessions = async_sessionmaker[AsyncSession]
 
 
-def fetch_rows[Row](
-    conn: psycopg.Connection[Any], row_type: type[Row], query: str, params: Params | None = None
-) -> list[Row]:
-    """Every row of ``query`` as a ``row_type``: a dataclass whose fields are the columns."""
-    with conn.cursor(row_factory=class_row(row_type)) as cursor:
-        return cursor.execute(query, params).fetchall()
+def engine(url: str) -> AsyncEngine:
+    return create_async_engine(url)
 
 
-def fetch_values(conn: psycopg.Connection[Any], query: str, params: Params | None = None) -> list[Any]:
-    """The first column of every row of ``query``."""
-    with conn.cursor(row_factory=scalar_row) as cursor:
-        return cursor.execute(query, params).fetchall()
+def sessions(db_engine: AsyncEngine) -> Sessions:
+    return async_sessionmaker(db_engine, expire_on_commit=False)
 
 
-def fetch_value(conn: psycopg.Connection[Any], query: str, params: Params | None = None) -> Any:
-    """The first column of the first row of ``query``; None when there is no row."""
-    with conn.cursor(row_factory=scalar_row) as cursor:
-        return cursor.execute(query, params).fetchone()
+@asynccontextmanager
+async def session_scope(factory: Sessions) -> AsyncIterator[AsyncSession]:
+    """One session, committed if the work succeeds and rolled back if it raises."""
+    async with factory() as session, session.begin():
+        yield session
 
 
-def pending(conn: psycopg.Connection[tuple[object, ...]], directory: Path = MIGRATIONS) -> list[Path]:
-    conn.execute(
-        "create table if not exists public.schema_migrations ("
-        " name text primary key, applied_at timestamptz not null default now())"
-    )
-    applied = set(fetch_values(conn, "select name from public.schema_migrations"))
-    conn.commit()
-    return [path for path in sorted(directory.glob("*.sql")) if path.name not in applied]
+async def create_schema(db_engine: AsyncEngine) -> None:
+    async with db_engine.begin() as conn:
+        await conn.execute(text("create extension if not exists vector"))
+        for schema in SCHEMAS:
+            await conn.execute(text(f"create schema if not exists {schema}"))
+        await conn.run_sync(Base.metadata.create_all)
 
 
-def migrate(conn: psycopg.Connection[tuple[object, ...]], directory: Path = MIGRATIONS) -> list[str]:
-    done = []
-    for path in pending(conn, directory):
-        with conn.transaction():
-            conn.execute(path.read_text())  # trusted local SQL file
-            conn.execute("insert into public.schema_migrations (name) values (%s)", (path.name,))
-        done.append(path.name)
-    return done
+async def drop_schema(db_engine: AsyncEngine) -> None:
+    async with db_engine.begin() as conn:
+        for schema in SCHEMAS:
+            await conn.execute(text(f"drop schema if exists {schema} cascade"))
+
+
+COMMANDS = {
+    "create": [create_schema],
+    "reset": [drop_schema, create_schema],
+}
+
+
+async def run(command: str) -> None:
+    db_engine = engine(get_settings().db_url)
+    for step in COMMANDS[command]:
+        await step(db_engine)
+    await db_engine.dispose()
+    print(f"{command}: done")
 
 
 def main() -> None:
-    if sys.argv[1:] != ["migrate"]:
-        sys.exit("usage: python -m foo_coworkers.db migrate")
-    with connect() as conn:
-        for name in migrate(conn):
-            print("applied", name)
+    if sys.argv[1:] not in [[command] for command in COMMANDS]:
+        sys.exit("usage: python -m foo_coworkers.db create | reset")
+    asyncio.run(run(sys.argv[1]))
 
 
 if __name__ == "__main__":

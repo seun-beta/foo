@@ -7,14 +7,15 @@ never on the whole index; its verdicts land in the same cache the guard uses.
 
 from __future__ import annotations
 
+import asyncio
 import random
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-import psycopg
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from foo_coworkers.db import fetch_rows
+from foo_coworkers.models import Document
 from foo_coworkers.security.screen import ContentScreen, Verdict, code_verdict, needs_review
 
 
@@ -37,22 +38,27 @@ class Group:
     classifier: dict[str, Verdict]  # doc_id -> the classifier's verdict
 
 
-def scan(
-    conn: psycopg.Connection[tuple[object, ...]], screen: ContentScreen, sample: int, workers: int
+async def scan(
+    session: AsyncSession, screen: ContentScreen, sample: int, workers: int
 ) -> tuple[int, list[Group]]:
     """The number of documents, and the three groups: code-flagged, pre-filter hits, sample."""
-    docs = fetch_rows(conn, IndexedDoc, "select doc_id, title, body from knowledge.documents order by doc_id")
+    found = await session.execute(
+        select(Document.doc_id, Document.title, Document.body).order_by(Document.doc_id)
+    )
+    docs = [IndexedDoc(**row._asdict()) for row in found]
     code = {doc.doc_id: verdict for doc in docs if (verdict := code_verdict(doc.text)) is not None}
     flagged = [doc for doc in docs if doc.doc_id in code]
     hinted = [doc for doc in docs if doc.doc_id not in code and needs_review(doc.text)]
     rest = [doc for doc in docs if doc.doc_id not in code and not needs_review(doc.text)]
     sampled = random.sample(rest, min(sample, len(rest)))
     groups = [("code patterns", flagged), ("pre-filter hits", hinted), ("random sample of the rest", sampled)]
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        verdicts = [
-            list(pool.map(lambda doc: screen.classified(doc.doc_id, doc.title, doc.body), members))
-            for _, members in groups
-        ]
+    limit = asyncio.Semaphore(workers)
+
+    async def classified(doc: IndexedDoc) -> Verdict:
+        async with limit:
+            return await screen.classified(doc.doc_id, doc.title, doc.body)
+
+    verdicts = [list(await asyncio.gather(*(classified(doc) for doc in members))) for _, members in groups]
     return len(docs), [
         Group(name, members, code, dict(zip(ids(members), found, strict=True)))
         for (name, members), found in zip(groups, verdicts, strict=True)

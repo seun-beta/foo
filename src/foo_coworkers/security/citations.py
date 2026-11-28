@@ -14,9 +14,13 @@ import hashlib
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import timedelta
 
-from foo_coworkers.db import fetch_values
-from foo_coworkers.mcp.audit import Connect
+from sqlalchemy import func, insert, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from foo_coworkers.db import Sessions
+from foo_coworkers.models import CitationCheck, ReturnedLink
 
 # A bare URL or the target of a Markdown link; stops at whitespace, quotes and brackets.
 LINK = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
@@ -55,48 +59,55 @@ def unreturned(reply: Reply, returned: Iterable[str], given: Iterable[str]) -> l
 class ReturnedLinks:
     """``security.returned_links`` and ``security.citation_checks``."""
 
-    def __init__(self, connect: Connect, window_minutes: int) -> None:
-        self._connect = connect
-        self._window_minutes = window_minutes
+    def __init__(self, sessions: Sessions, window_minutes: int) -> None:
+        self._sessions = sessions
+        self._window = timedelta(minutes=window_minutes)
 
-    def record(self, *, tool: str, bot_user_id: str, user_id: str, channel_id: str, urls: list[str]) -> None:
+    async def record(
+        self, *, tool: str, bot_user_id: str, user_id: str, channel_id: str, urls: list[str]
+    ) -> None:
         if not urls:
             return
-        with self._connect() as conn, conn.cursor() as cursor:
-            cursor.executemany(
-                "insert into security.returned_links (tool, bot_user_id, user_id, channel_id, url)"
-                " values (%s, %s, %s, %s, %s)",
-                [(tool, bot_user_id, user_id, channel_id, url) for url in urls],
-            )
+        rows = [
+            {
+                "tool": tool,
+                "bot_user_id": bot_user_id,
+                "user_id": user_id,
+                "channel_id": channel_id,
+                "url": url,
+            }
+            for url in urls
+        ]
+        async with self._sessions() as session, session.begin():
+            await session.execute(insert(ReturnedLink), rows)
 
-    def returned_for(self, reply: Reply) -> list[str]:
+    async def returned_for(self, reply: Reply) -> list[str]:
         """Links returned in the reply's conversation within the window before now."""
-        with self._connect() as conn:
-            return fetch_values(
-                conn,
-                "select distinct url from security.returned_links"
-                " where bot_user_id = %s and user_id = %s and channel_id = %s"
-                " and at > now() - make_interval(mins => %s)",
-                (reply.bot_user_id, reply.requester_id, reply.channel_id, self._window_minutes),
+        async with self._sessions() as session:
+            found = await session.scalars(
+                select(ReturnedLink.url)
+                .distinct()
+                .where(
+                    ReturnedLink.bot_user_id == reply.bot_user_id,
+                    ReturnedLink.user_id == reply.requester_id,
+                    ReturnedLink.channel_id == reply.channel_id,
+                    ReturnedLink.at > func.now() - self._window,
+                )
             )
+            return list(found)
 
-    def save_check(self, reply: Reply, links: int, flagged: list[str]) -> bool:
+    async def save_check(self, reply: Reply, links: int, flagged: list[str]) -> bool:
         """Record the check; False if this version of the post was already checked."""
-        digest = hashlib.sha256(reply.message.encode()).hexdigest()
-        with self._connect() as conn:
-            inserted = fetch_values(
-                conn,
-                "insert into security.citation_checks"
-                " (post_id, message_sha256, bot_user_id, user_id, channel_id, links, flagged)"
-                " values (%s, %s, %s, %s, %s, %s, %s) on conflict do nothing returning post_id",
-                (
-                    reply.post_id,
-                    digest,
-                    reply.bot_user_id,
-                    reply.requester_id,
-                    reply.channel_id,
-                    links,
-                    flagged,
-                ),
-            )
-        return bool(inserted)
+        row = {
+            "post_id": reply.post_id,
+            "message_sha256": hashlib.sha256(reply.message.encode()).hexdigest(),
+            "bot_user_id": reply.bot_user_id,
+            "user_id": reply.requester_id,
+            "channel_id": reply.channel_id,
+            "links": links,
+            "flagged": flagged,
+        }
+        saved = pg_insert(CitationCheck).values(row).on_conflict_do_nothing().returning(CitationCheck.post_id)
+        async with self._sessions() as session, session.begin():
+            inserted = await session.scalar(saved)
+        return inserted is not None

@@ -82,13 +82,22 @@ class OwnershipSettings(Section):
     ask_when_unclear: str
 
 
+class AppSettings(Section):
+    """The FastAPI app that serves everything (D-63)."""
+
+    bind_host: str
+    port: int
+    public_host: str
+
+    @property
+    def public_url(self) -> str:
+        """How Mattermost and the source systems (in Docker) reach the app."""
+        return f"http://{self.public_host}:{self.port}"
+
+
 class McpSettings(Section):
     """Our MCP servers (WS-2) and their registration in the Agents plugin."""
 
-    bind_host: str
-    public_host: str
-    knowledge_port: int
-    redmine_port: int
     directory_timeout: float
     redmine_timeout: float
     redmine_error_chars: int
@@ -121,22 +130,19 @@ class EvalsSettings(Section):
 
 
 class SyncSettings(Section):
-    """Event-driven sync (D-08, D-09): the webhook receiver, the worker and the Mattermost
-    listener. The secrets come from ``.local/settings.env`` (``FOO_SYNC__<NAME>``)."""
+    """Event-driven sync (D-08, D-09, D-57, D-64): webhook routes, Celery tasks and beat, the
+    Mattermost listener. The secrets come from ``.local/settings.env`` (``FOO_SYNC__<NAME>``)."""
 
-    bind_host: str
-    port: int
-    public_url: str
     hook_name: str
     max_body_bytes: int
-    worker_poll_seconds: float
     max_attempts: int
-    retry_base_seconds: float
-    retry_jitter: float
-    error_chars: int
+    retry_base_seconds: int
+    retry_max_seconds: int
     mm_catchup_seconds: int
     mm_reconnect_seconds: float
     mm_overlap_seconds: int
+    crawl_incremental_hours: int
+    crawl_full_days: int
     register_timeout: float
     bookstack_admin_email: str
     redmine_admin_user: str
@@ -182,8 +188,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Our own database (D-29)
+    # Our own database (D-29) and Celery's broker (D-64)
     db_url: str
+    redis_url: str
 
     # Mattermost
     mm_url: str
@@ -216,6 +223,7 @@ class Settings(BaseSettings):
     langfuse_public_key: str
     langfuse_secret_key: str
 
+    app: AppSettings
     knowledge: KnowledgeSettings
     ownership: OwnershipSettings
     mcp: McpSettings

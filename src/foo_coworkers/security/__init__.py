@@ -1,35 +1,30 @@
 """The security layer (WS-7, D-25): rate limits and budgets, the citation check, prompt
-injection and sensitive-data screening. ``build`` wires it for the MCP servers' guard."""
+injection and sensitive-data screening. ``checks`` wires it for the MCP servers' guard."""
 
 from __future__ import annotations
 
 import stat
 from pathlib import Path
 
-from foo_coworkers.db import connect
+from foo_coworkers.db import Sessions
 from foo_coworkers.mcp.guard import SecurityChecks
 from foo_coworkers.security.citations import ReturnedLinks
 from foo_coworkers.security.limits import CallLimiter
 from foo_coworkers.security.screen import Classifications, Classifier, ContentScreen
-from foo_coworkers.settings import Settings
+from foo_coworkers.settings import SecuritySettings
 
 
 class SecretFileError(Exception):
     """A secrets file is readable by other users of this machine."""
 
 
-def build(settings: Settings) -> SecurityChecks:
-    """The guard's security checks. Refuses to start if a secrets file is readable by group
-    or others."""
-    section = settings.security
-    check_secret_files(section.secret_files)
-    screen = ContentScreen(
-        Classifier(settings.openai_api_key, section), Classifications(connect), section.classifier_workers
-    )
+def checks(section: SecuritySettings, sessions: Sessions, classifier: Classifier) -> SecurityChecks:
+    """The guard's security checks."""
+    screen = ContentScreen(classifier, Classifications(sessions), section.classifier_workers)
     return SecurityChecks(
-        limiter=CallLimiter(connect, section),
+        limiter=CallLimiter(sessions, section),
         screen=screen,
-        links=ReturnedLinks(connect, section.citation_window_minutes),
+        links=ReturnedLinks(sessions, section.citation_window_minutes),
     )
 
 

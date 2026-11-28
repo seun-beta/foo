@@ -8,7 +8,7 @@ login in Gitea and Redmine and the local part of their BookStack email.
 from __future__ import annotations
 
 import hmac
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -101,13 +101,13 @@ class CallContext:
         return self.user_id == self.bot_user_id
 
     @classmethod
-    def from_request(
+    async def from_request(
         cls,
         headers: Mapping[str, str],
         meta: Mapping[str, Any] | None,
         *,
         secret: str,
-        lookup_username: Callable[[str], str],
+        lookup_username: Callable[[str], Awaitable[str]],
     ) -> CallContext:
         """Read the context the patched Agents plugin sends; raise ContextError if any
         part is missing or inconsistent.
@@ -122,7 +122,7 @@ class CallContext:
             raise ContextError("_meta requesting_user_id does not match X-Mattermost-UserID")
         return cls(
             user_id=user_id,
-            username=lookup_username(user_id),
+            username=await lookup_username(user_id),
             channel_id=values["channel_id"],
             channel_type=values["channel_type"],  # type: ignore[arg-type]  # checked in _meta_values
             team_id=values["team_id"],
@@ -230,27 +230,27 @@ class OwnerClaim:
 
 
 class KnowledgeIndex(Protocol):
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
+    async def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
         """At most ``limit`` hits inside ``scope`` that the requester can read (for a scheduled
         ctx, only the scope applies). The audience rule (D-18) is applied by the caller."""
         ...
 
-    def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]: ...
+    async def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]: ...
 
-    def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
+    async def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
         """Every stale item inside ``scope`` that the requester can read, oldest first
         (for a scheduled ctx, only the scope applies). Not ranked or capped: a staleness
         report must not depend on search ranking."""
         ...
 
-    def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
+    async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         """The full item (``snippet`` holds the whole text). Raises KeyError if it
         doesn't exist, is out of scope or the requester can't read it."""
         ...
 
 
 class OwnershipGraph(Protocol):
-    def who_owns(self, entity: str, *, ctx: CallContext) -> list[OwnerClaim]:
+    async def who_owns(self, entity: str, *, ctx: CallContext) -> list[OwnerClaim]:
         """Claims, best first. Several claims mean the evidence disagrees. Evidence the
         requester can't read is left out; the caller applies the audience rule to the
         rest and drops claims left without evidence."""
@@ -258,18 +258,18 @@ class OwnershipGraph(Protocol):
 
 
 class AccessChecker(Protocol):
-    def readers(self, ctx: CallContext) -> set[str]:
+    async def readers(self, ctx: CallContext) -> set[str]:
         """Usernames who will see the reply (D-18): D = the requester, P/G = channel
         members, O = all members of the team."""
         ...
 
-    def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
+    async def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
         """True if every reader holds at least one principal in ``visibility``."""
         ...
 
 
 class CoworkerRegistry(Protocol):
-    def by_bot_user_id(self, bot_user_id: str) -> CoworkerConfig:
+    async def by_bot_user_id(self, bot_user_id: str) -> CoworkerConfig:
         """Raises KeyError for an unknown bot (the call must then be refused)."""
         ...
 

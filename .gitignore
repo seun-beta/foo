@@ -6,3 +6,4 @@ __pycache__/
 notes.md
 need_to_remember.md
 .claude/worktrees/
+celerybeat-schedule*

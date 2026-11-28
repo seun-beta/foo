@@ -30,7 +30,7 @@ class FakeAccess:
     principals: dict[str, frozenset[Principal]]  # username -> principals
     channel_members: dict[str, set[str]] = field(default_factory=dict)  # channel_id -> usernames
 
-    def readers(self, ctx: CallContext) -> set[str]:
+    async def readers(self, ctx: CallContext) -> set[str]:
         if ctx.channel_type == "D":
             return {ctx.username}
         if ctx.channel_type in ("P", "G"):
@@ -40,7 +40,7 @@ class FakeAccess:
     def can_read(self, username: str, visibility: Visibility) -> bool:
         return PUBLIC in visibility or bool(self.principals.get(username, frozenset()) & visibility)
 
-    def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
+    async def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
         return all(self.can_read(reader, visibility) for reader in readers)
 
 
@@ -56,7 +56,7 @@ class FakeIndex:
         readable = ctx.is_scheduled or self.access.can_read(ctx.username, hit.visibility)
         return readable and scope.allows(hit.source, hit.container)
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
+    async def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
         words = query.lower().split()
         found = [
             doc
@@ -66,7 +66,7 @@ class FakeIndex:
         ]
         return found[:limit]
 
-    def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
+    async def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         found = []
         for conflict in self.conflict_list:
             hits = tuple(hit for hit in conflict.hits if self._allowed(hit, ctx, scope))
@@ -74,11 +74,11 @@ class FakeIndex:
                 found.append(Conflict(conflict.topic, hits, conflict.summary))
         return found
 
-    def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
+    async def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
         found = [doc for doc in self.docs if doc.stale and self._allowed(doc, ctx, scope)]
         return sorted(found, key=lambda doc: doc.updated_at)
 
-    def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
+    async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         for doc in self.docs:
             if doc.doc_id == doc_id and self._allowed(doc, ctx, scope):
                 return doc
@@ -89,7 +89,7 @@ class FakeIndex:
 class FakeGraph:
     claims: dict[str, list[OwnerClaim]]  # entity -> claims, best first
 
-    def who_owns(self, entity: str, *, ctx: CallContext) -> list[OwnerClaim]:
+    async def who_owns(self, entity: str, *, ctx: CallContext) -> list[OwnerClaim]:
         return self.claims.get(entity, [])
 
 
@@ -97,7 +97,7 @@ class FakeGraph:
 class StaticRegistry:
     coworkers: dict[str, CoworkerConfig]  # bot_user_id -> config
 
-    def by_bot_user_id(self, bot_user_id: str) -> CoworkerConfig:
+    async def by_bot_user_id(self, bot_user_id: str) -> CoworkerConfig:
         return self.coworkers[bot_user_id]
 
 
@@ -106,19 +106,19 @@ class MemoryAudit:
     entries: list[AuditEntry] = field(default_factory=list)
     writes: dict[str, str | None] = field(default_factory=dict)
 
-    def record(self, entry: AuditEntry) -> None:
+    async def record(self, entry: AuditEntry) -> None:
         self.entries.append(entry)
 
-    def claim_write(self, key: str, tool: str, user_id: str) -> WriteClaim:
+    async def claim_write(self, key: str, tool: str, user_id: str) -> WriteClaim:
         if key not in self.writes:
             self.writes[key] = None
             return ("new", None)
         result = self.writes[key]
         return ("running", None) if result is None else ("done", result)
 
-    def finish_write(self, key: str, result: str) -> None:
+    async def finish_write(self, key: str, result: str) -> None:
         self.writes[key] = result
 
-    def release_write(self, key: str) -> None:
+    async def release_write(self, key: str) -> None:
         if self.writes.get(key) is None:
             self.writes.pop(key, None)

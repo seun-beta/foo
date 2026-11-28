@@ -22,17 +22,17 @@ DOC = hit("doc", {PUBLIC}, "bookstack", "it")
 
 
 class Refuse:
-    def refusal(self, ctx: CallContext) -> str | None:
+    async def refusal(self, ctx: CallContext) -> str | None:
         return "Refused: limit reached."
 
 
 class MarkScreen(PassScreen):
     """Marks every hit and evidence item, so the test sees the screen ran."""
 
-    def hits(self, hits: list[SearchHit]) -> list[SearchHit]:
+    async def hits(self, hits: list[SearchHit]) -> list[SearchHit]:
         return [replace(found, title="screened") for found in hits]
 
-    def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
+    async def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
         return tuple(replace(item, detail="screened") for item in items)
 
 
@@ -59,7 +59,7 @@ def guard(env: Parts, checks: SecurityChecks) -> Guard:
     )
 
 
-def test_rate_limit_refuses_and_is_audited(env: Parts) -> None:
+async def test_rate_limit_refuses_and_is_audited(env: Parts) -> None:
     tools = KnowledgeTools(
         guard(env, SecurityChecks(Refuse(), PassScreen(), MemoryLinks())),
         FixedIndex([DOC]),
@@ -68,12 +68,12 @@ def test_rate_limit_refuses_and_is_audited(env: Parts) -> None:
         "eng-all",
     )
     with pytest.raises(RefusedError, match="limit reached"):
-        tools.search_knowledge(headers(), meta(), "refunds")
+        await tools.search_knowledge(headers(), meta(), "refunds")
     [entry] = env.audit.entries
     assert (entry.outcome, entry.detail) == ("refused", "Refused: limit reached.")
 
 
-def test_search_results_are_screened_and_their_links_recorded(env: Parts) -> None:
+async def test_search_results_are_screened_and_their_links_recorded(env: Parts) -> None:
     links = MemoryLinks()
     tools = KnowledgeTools(
         guard(env, SecurityChecks(NoLimits(), MarkScreen(), links)),
@@ -82,42 +82,42 @@ def test_search_results_are_screened_and_their_links_recorded(env: Parts) -> Non
         8,
         "eng-all",
     )
-    result = json.loads(tools.search_knowledge(headers(), meta(), "refunds"))
+    result = json.loads(await tools.search_knowledge(headers(), meta(), "refunds"))
     assert [found["title"] for found in result["results"]] == ["screened"]
     assert links.recorded == [("search_knowledge", "u" * 26, [DOC.url])]
 
 
-def test_get_document_returns_the_screened_text(env: Parts) -> None:
+async def test_get_document_returns_the_screened_text(env: Parts) -> None:
     checks = SecurityChecks(NoLimits(), MarkScreen(), MemoryLinks())
     tools = KnowledgeTools(guard(env, checks), FixedIndex([DOC]), FakeGraph({}), 8, "eng-all")
-    assert json.loads(tools.get_document(headers(), meta(), "doc"))["title"] == "screened"
+    assert json.loads(await tools.get_document(headers(), meta(), "doc"))["title"] == "screened"
 
 
-def test_ownership_evidence_is_screened_and_recorded(env: Parts) -> None:
+async def test_ownership_evidence_is_screened_and_recorded(env: Parts) -> None:
     evidence = Evidence("chat", "http://x/thread", "billing owns it", frozenset({PUBLIC}))
     graph = FakeGraph({"billing": [OwnerClaim("billing", "team-billing", (evidence,), 0.5)]})
     links = MemoryLinks()
     tools = KnowledgeTools(
         guard(env, SecurityChecks(NoLimits(), MarkScreen(), links)), FixedIndex([]), graph, 8, "eng-all"
     )
-    result = json.loads(tools.who_owns(headers(), meta(), "billing"))
+    result = json.loads(await tools.who_owns(headers(), meta(), "billing"))
     assert result["claims"][0]["evidence"][0]["detail"] == "screened"
     assert links.recorded == [("who_owns", "u" * 26, ["http://x/thread"])]
 
 
-def test_a_filed_ticket_link_is_recorded(env: Parts) -> None:
+async def test_a_filed_ticket_link_is_recorded(env: Parts) -> None:
     links = MemoryLinks()
     redmine = FakeRedmine()
     checks = SecurityChecks(NoLimits(), PassScreen(), links)
     tools = RedmineTools(guard(env, checks), get_settings().denylist, redmine, MemoryAudit())
-    tools.create_ticket(headers(), meta(DM), "it", "VPN broken", "after the update")
+    await tools.create_ticket(headers(), meta(DM), "it", "VPN broken", "after the update")
     [(tool, _, urls)] = links.recorded
     assert tool == "create_ticket"
     assert len(urls) == 1
     assert urls[0].startswith(redmine.url + "/issues/")
 
 
-def test_refused_calls_record_no_links(env: Parts) -> None:
+async def test_refused_calls_record_no_links(env: Parts) -> None:
     links = MemoryLinks()
     tools = KnowledgeTools(
         guard(env, SecurityChecks(NoLimits(), PassScreen(), links)),
@@ -127,11 +127,11 @@ def test_refused_calls_record_no_links(env: Parts) -> None:
         "eng-all",
     )
     with pytest.raises(RefusedError):
-        tools.get_document(headers(), meta(), "missing")
+        await tools.get_document(headers(), meta(), "missing")
     assert links.recorded == []
 
 
-def test_secret_files_must_be_private(tmp_path: Path) -> None:
+async def test_secret_files_must_be_private(tmp_path: Path) -> None:
     secrets = tmp_path / "settings.env"
     secrets.write_text("FOO_X=1")
     secrets.chmod(0o644)

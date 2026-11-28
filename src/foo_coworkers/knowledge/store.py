@@ -7,16 +7,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-import psycopg
-from psycopg.types.json import Jsonb
+from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from foo_coworkers.contracts import Source
-from foo_coworkers.db import fetch_rows, fetch_value, fetch_values
 from foo_coworkers.denylist import Denylist
 from foo_coworkers.knowledge.embed import Embedder, chunk
 from foo_coworkers.knowledge.model import Doc, Identity
-
-Conn = psycopg.Connection[Any]
+from foo_coworkers.models import Chunk, CrawlRun, Document, Group, Membership
 
 PRINCIPAL_PREFIX: dict[Source, str] = {
     "bookstack": "bookstack:",
@@ -24,21 +23,8 @@ PRINCIPAL_PREFIX: dict[Source, str] = {
     "gitea": "gitea:",
     "mattermost": "mm:",
 }
-
-
-@dataclass(frozen=True)
-class StoredText:
-    doc_id: str
-    title: str
-    body: str
-    updated_at: datetime
-
-
-@dataclass(frozen=True)
-class Located:
-    doc_id: str
-    source: Source
-    container: str
+DERIVED_LOCK = "knowledge-derived"  # one transaction at a time rewrites links and ownership evidence
+DOC_COLUMNS = ("source", "container", "url", "title", "body", "updated_at", "owner", "visibility")
 
 
 @dataclass(frozen=True)
@@ -50,18 +36,39 @@ class Piece:
     text: str
 
 
-def upsert_documents(conn: Conn, docs: list[Doc], embedder: Embedder) -> int:
+def _doc_row(doc: Doc) -> dict[str, Any]:
+    return {
+        "doc_id": doc.doc_id,
+        "source": doc.source,
+        "container": doc.container,
+        "url": doc.url,
+        "title": doc.title,
+        "body": doc.body,
+        "updated_at": doc.updated_at,
+        "owner": doc.owner,
+        "visibility": sorted(doc.visibility),
+    }
+
+
+async def lock(session: AsyncSession, key: str) -> None:
+    """A transaction-scoped advisory lock: transactions taking the same key wait for each other."""
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
+
+
+async def upsert_documents(session: AsyncSession, docs: list[Doc], embedder: Embedder) -> int:
     """Insert or update ``docs``; re-chunk and re-embed only those whose title or body
     changed. A doc older than the stored one is skipped: older data never overwrites
-    newer (a crawl and the sync worker may fetch the same item, D-09). Returns how many
+    newer (a crawl and the sync task may fetch the same item, D-09). Returns how many
     were (re-)embedded."""
-    ids = [doc.doc_id for doc in docs]
-    stored = fetch_rows(
-        conn,
-        StoredText,
-        "select doc_id, title, body, updated_at from knowledge.documents where doc_id = any(%s::text[])",
-        (ids,),
-    )
+    if not docs:
+        return 0
+    stored = (
+        await session.execute(
+            select(Document.doc_id, Document.title, Document.body, Document.updated_at).where(
+                Document.doc_id.in_([doc.doc_id for doc in docs])
+            )
+        )
+    ).all()
     stored_at = {row.doc_id: row.updated_at for row in stored}
     docs = [doc for doc in docs if doc.doc_id not in stored_at or doc.updated_at >= stored_at[doc.doc_id]]
     existing = {row.doc_id: (row.title, row.body) for row in stored}
@@ -71,122 +78,98 @@ def upsert_documents(conn: Conn, docs: list[Doc], embedder: Embedder) -> int:
         for doc in changed
         for number, text in enumerate(chunk(doc.title, doc.body, embedder.chunk_chars))
     ]
-    vectors = embedder.passages([piece.text for piece in pieces])
-    with conn.transaction():
-        for doc in docs:
-            conn.execute(
-                "insert into knowledge.documents (doc_id, source, container, url, title, body,"
-                " updated_at, owner, visibility) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
-                " on conflict (doc_id) do update set source = excluded.source,"
-                " container = excluded.container, url = excluded.url, title = excluded.title,"
-                " body = excluded.body, updated_at = excluded.updated_at, owner = excluded.owner,"
-                " visibility = excluded.visibility, indexed_at = now()",
-                (
-                    doc.doc_id,
-                    doc.source,
-                    doc.container,
-                    doc.url,
-                    doc.title,
-                    doc.body,
-                    doc.updated_at,
-                    doc.owner,
-                    sorted(doc.visibility),
-                ),
-            )
-        conn.execute(
-            "delete from knowledge.chunks where doc_id = any(%s::text[])", ([doc.doc_id for doc in changed],)
+    vectors = await embedder.passages([piece.text for piece in pieces])
+    if docs:
+        upsert = pg_insert(Document)
+        upsert = upsert.on_conflict_do_update(
+            index_elements=[Document.doc_id],
+            set_={**{column: upsert.excluded[column] for column in DOC_COLUMNS}, "indexed_at": func.now()},
         )
-        with conn.cursor().copy("copy knowledge.chunks (doc_id, n, text, embedding) from stdin") as copy:
-            for piece, vector in zip(pieces, vectors, strict=True):
-                embedding = "[" + ",".join(map(str, vector.tolist())) + "]"
-                copy.write_row((piece.doc_id, piece.number, piece.text, embedding))
+        await session.execute(upsert, [_doc_row(doc) for doc in docs])
+    await session.execute(delete(Chunk).where(Chunk.doc_id.in_([doc.doc_id for doc in changed])))
+    if pieces:
+        rows = [
+            {"doc_id": piece.doc_id, "n": piece.number, "text": piece.text, "embedding": vector}
+            for piece, vector in zip(pieces, vectors, strict=True)
+        ]
+        await session.execute(insert(Chunk), rows)
     return len(changed)
 
 
-def delete_missing(conn: Conn, source: Source, seen: set[str]) -> int:
+async def delete_missing(session: AsyncSession, source: Source, seen: set[str]) -> int:
     """Full-crawl cleanup: remove this source's documents the crawl didn't return."""
-    with conn.transaction():
-        deleted = conn.execute(
-            "delete from knowledge.documents where source = %s and not (doc_id = any(%s::text[]))",
-            (source, list(seen)),
-        )
-    return deleted.rowcount
-
-
-def delete_document(conn: Conn, doc_id: str) -> None:
-    with conn.transaction():
-        conn.execute("delete from knowledge.documents where doc_id = %s", (doc_id,))
-
-
-def delete_documents(conn: Conn, doc_ids: list[str]) -> int:
-    with conn.transaction():
-        deleted = conn.execute("delete from knowledge.documents where doc_id = any(%s::text[])", (doc_ids,))
-    return deleted.rowcount
-
-
-def container_doc_ids(conn: Conn, source: Source, container: str) -> list[str]:
-    return fetch_values(
-        conn,
-        "select doc_id from knowledge.documents where source = %s and container = %s order by doc_id",
-        (source, container),
+    result = await session.execute(
+        delete(Document).where(Document.source == source, Document.doc_id.not_in(seen))
     )
+    return int(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of a DELETE
 
 
-def replace_members(conn: Conn, principal: str, usernames: set[str]) -> None:
+async def delete_documents(session: AsyncSession, doc_ids: list[str]) -> int:
+    result = await session.execute(delete(Document).where(Document.doc_id.in_(doc_ids)))
+    return int(result.rowcount)  # type: ignore[attr-defined]  # CursorResult of a DELETE
+
+
+async def container_doc_ids(session: AsyncSession, source: Source, container: str) -> list[str]:
+    found = await session.scalars(
+        select(Document.doc_id)
+        .where(Document.source == source, Document.container == container)
+        .order_by(Document.doc_id)
+    )
+    return list(found)
+
+
+async def replace_members(session: AsyncSession, principal: str, usernames: set[str]) -> None:
     """Replace who holds one principal (a membership event, D-12)."""
-    with conn.transaction():
-        conn.execute("delete from knowledge.memberships where principal = %s", (principal,))
-        with conn.cursor().copy("copy knowledge.memberships (username, principal) from stdin") as copy:
-            for username in sorted(usernames):
-                copy.write_row((username, principal))
+    await session.execute(delete(Membership).where(Membership.principal == principal))
+    if usernames:
+        rows = [{"username": username, "principal": principal} for username in sorted(usernames)]
+        await session.execute(insert(Membership), rows)
 
 
-def purge_denied(conn: Conn, denylist: Denylist) -> int:
+async def purge_denied(session: AsyncSession, denylist: Denylist) -> int:
     """Remove anything that matches the denylist now (it may have changed)."""
-    rows = fetch_rows(conn, Located, "select doc_id, source, container from knowledge.documents")
+    rows = (await session.execute(select(Document.doc_id, Document.source, Document.container))).all()
     denied = [row.doc_id for row in rows if denylist.blocks(row.source, row.container)]
-    with conn.transaction():
-        conn.execute("delete from knowledge.documents where doc_id = any(%s::text[])", (denied,))
+    await session.execute(delete(Document).where(Document.doc_id.in_(denied)))
     return len(denied)
 
 
-def replace_identity(conn: Conn, source: Source, identity: Identity) -> None:
+async def replace_identity(session: AsyncSession, source: Source, identity: Identity) -> None:
     """Replace this source's memberships and groups with the identity crawl's result."""
-    with conn.transaction():
-        conn.execute(
-            "delete from knowledge.memberships where principal like %s", (PRINCIPAL_PREFIX[source] + "%",)
-        )
-        with conn.cursor().copy("copy knowledge.memberships (username, principal) from stdin") as copy:
-            for membership in sorted(identity.memberships):
-                copy.write_row(membership)
-        conn.execute("delete from knowledge.groups where source = %s", (source,))
-        with conn.cursor().copy("copy knowledge.groups (source, name) from stdin") as copy:
-            for name in sorted(identity.groups):
-                copy.write_row((source, name))
-
-
-def start_run(conn: Conn, source: Source, kind: str, started_at: datetime) -> int:
-    with conn.transaction():
-        run_id = fetch_value(
-            conn,
-            "insert into knowledge.crawl_runs (source, kind, started_at) values (%s, %s, %s) returning id",
-            (source, kind, started_at),
-        )
-    return int(run_id)
-
-
-def finish_run(conn: Conn, run_id: int, *, ok: bool, stats: dict[str, Any], error: str | None) -> None:
-    with conn.transaction():
-        conn.execute(
-            "update knowledge.crawl_runs set finished_at = now(), ok = %s, stats = %s, error = %s"
-            " where id = %s",
-            (ok, Jsonb(stats), error, run_id),
+    await session.execute(delete(Membership).where(Membership.principal.startswith(PRINCIPAL_PREFIX[source])))
+    if identity.memberships:
+        rows = [
+            {"username": username, "principal": principal}
+            for username, principal in sorted(identity.memberships)
+        ]
+        await session.execute(insert(Membership), rows)
+    await session.execute(delete(Group).where(Group.source == source))
+    if identity.groups:
+        await session.execute(
+            insert(Group), [{"source": source, "name": name} for name in sorted(identity.groups)]
         )
 
 
-def last_success(conn: Conn, source: Source) -> datetime | None:
+async def start_run(session: AsyncSession, source: Source, kind: str, started_at: datetime) -> int:
+    run = CrawlRun(source=source, kind=kind, started_at=started_at)
+    session.add(run)
+    await session.flush()
+    return run.id
+
+
+async def finish_run(
+    session: AsyncSession, run_id: int, *, ok: bool, stats: dict[str, Any], error: str | None
+) -> None:
+    await session.execute(
+        update(CrawlRun)
+        .where(CrawlRun.id == run_id)
+        .values(finished_at=func.now(), ok=ok, stats=stats, error=error)
+    )
+
+
+async def last_success(session: AsyncSession, source: Source) -> datetime | None:
     """Start time of the last successful crawl of ``source`` (any kind)."""
-    started: datetime | None = fetch_value(
-        conn, "select max(started_at) from knowledge.crawl_runs where source = %s and ok", (source,)
+    started: datetime | None = await session.scalar(
+        select(func.max(CrawlRun.started_at)).where(CrawlRun.source == source, CrawlRun.ok.is_(True))
     )
     return started

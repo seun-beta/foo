@@ -7,18 +7,16 @@ description: How to write, run, register and test our Python MCP servers (foo-kn
 
 Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel audience: D-18. Plugin details: the `mattermost-agents` skill.
 
-## Python SDK (2.x, verified 2026-11-28 with `mcp` 2.3.0)
-- PyPI `mcp` **2.x renamed `FastMCP` to `MCPServer`**. Product code pins `mcp>=2.3,<3`; the D-19 spike still uses 1.x (`from mcp.server.fastmcp import FastMCP`), so don't copy its imports.
-- Server: `server = MCPServer("name", instructions=...)`, tools with `@server.tool(description=...)`. Ours take both texts from `prompts/mcp/<server>.yaml` (`prompts.server_prompts("knowledge")`, D-54), never from docstrings: on Python 3.12 a docstring keeps its indentation, and the model would read it. `tests/mcp/test_prompts.py` checks every tool's description comes from the file. Sync tools run in a worker thread (`anyio.to_thread`), so blocking httpx/psycopg calls are fine. Raise `mcp.server.mcpserver.exceptions.ToolError` (we subclass it as `RefusedError`) to return `isError` with your message to the model.
-- Inside a tool (`ctx: Context` parameter, `from mcp.server.mcpserver import Context`):
-  - **headers:** `ctx.headers` (a Starlette `Headers`, case-insensitive; `None` on stdio).
-  - **`_meta`:** `ctx.request_context.meta` is a plain dict (a `TypedDict`), not a pydantic model: no `.model_dump()`.
-- HTTP app: `server.streamable_http_app(stateless_http=True, transport_security=TransportSecuritySettings(allowed_hosts=[...]))`, served with uvicorn; path `/mcp`. `run()`/`host=`/`port=` no longer go on the constructor.
-- **Host-header protection:** with no `transport_security` and the default `host="127.0.0.1"`, 2.x turns protection on for localhost names only, so the plugin's `Host: host.docker.internal:<port>` gets rejected. Pass `allowed_hosts=["host.docker.internal:<port>", "localhost:<port>", "127.0.0.1:<port>"]` (what `foo_coworkers/mcp/serve.py` does).
-- Client for tests: `mcp.Client(streamable_http_client(url, http_client=create_mcp_http_client(headers={...})))`, then `await c.call_tool(name, args, meta={...})` sends `_meta`.
+## fastmcp (D-64, verified 2026-11-28 with `fastmcp` 4.2.6 on `mcp` 2.3.0)
+- Server: `server = FastMCP("name", instructions=...)`, async tools with `@server.tool(description=...)`. Descriptions and instructions come from `prompts/mcp/<server>.yaml` (`prompts.server_prompts(...)`, D-54); `tests/mcp/test_prompts.py` checks them. Raise `fastmcp.exceptions.ToolError` (our `RefusedError` subclasses it) to return `isError` with the message.
+- Inside a tool: `ctx: Context` (from `fastmcp`), `headers: dict[str, str] = CurrentHeaders()` (lower-cased names), raw `_meta` = `ctx.request_context.meta` (`mcp/deps.py` `tool_meta`).
+- **Dependency injection:** `from fastmcp.dependencies import Depends, CurrentRequest`. Injected parameters stay out of the tool's schema (`test_injected_parameters_are_not_in_the_tool_schemas`). Nested `Depends` share one instance per call. **A plain async generator is not treated as a dependency with cleanup**; return an async context manager (`@asynccontextmanager`, or `db.session_scope(...)`) instead. Ours: `mcp/deps.py` `services` (from `request.state`), `session`, `knowledge`, `guard`; each server adds `knowledge_tools` / `redmine_tools`.
+- Mounting: `server.http_app(path="/mcp", stateless_http=True, allowed_hosts=[public_host])`, mounted in FastAPI at `/knowledge` and `/redmine`; the app's lifespan must enter each mounted app's `lifespan`. Lifespan state (`yield {"services": ...}`) reaches the mounted apps as `request.state`. `allowed_hosts` are host names without ports; localhost names are always allowed.
+- Client for tests: `fastmcp.Client(StreamableHttpTransport(url, headers={...}))`, `await c.call_tool(name, args, meta={...})` sends `_meta`. `await server.list_tools()` lists tools without HTTP.
+- The Agents plugin (Go MCP client) talks to fastmcp servers unchanged (tools listed, calls verified 2026-11-28).
 
 ## Networking
-- Mattermost (in Docker) reaches a host process at `http://host.docker.internal:<port>/mcp`. **Binding the server to `127.0.0.1` works** (Docker Desktop forwards to host loopback; verified), so don't bind `0.0.0.0`. In compose, use the service name instead.
+- Mattermost (in Docker) reaches the app at `http://host.docker.internal:8790/knowledge/mcp` and `/redmine/mcp`. **Binding the server to `127.0.0.1` works** (Docker Desktop forwards to host loopback; verified), so don't bind `0.0.0.0`. In compose, use the service name instead.
 - Mattermost blocks private and reserved IPs for outbound calls. Every MCP host must be listed in `ServiceSettings.AllowedUntrustedInternalConnections` (space-separated hostnames/CIDRs). It's set to `host.docker.internal` now. A compose service name (e.g. `foo-knowledge`) will need adding too.
 
 ## Identity (verified, D-17)
@@ -28,7 +26,7 @@ Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel aud
 - Discovery (`tools/list` from `GET /admin/mcp/tools`) arrives as the admin. Don't filter the tool list by user, because the plugin caches tool lists.
 
 ## Channel context: read it from `_meta` (D-27)
-- Our **patched** Agents plugin (`plugin-patch/`) sends every remote tool call `_meta` keys `com.mattermost/channel_id`, `channel_type` (`D`/`G`/`P`/`O`), `team_id`, `bot_user_id`, `requesting_user_id`. In 2.x: `ctx.request_context.meta` (a dict).
+- Our **patched** Agents plugin (`plugin-patch/`) sends every remote tool call `_meta` keys `com.mattermost/channel_id`, `channel_type` (`D`/`G`/`P`/`O`), `team_id`, `bot_user_id`, `requesting_user_id`. In fastmcp: `ctx.request_context.meta` (a dict).
 - **DMs and group DMs carry no `team_id`** (the patch only sends it when the channel has a team; verified in a live DM). `CallContext.from_request` accepts that for `D`/`G` and sets `team_id=""`; it is still required for `O`/`P`.
 - **Rules:**
   - Require `requesting_user_id == X-Mattermost-UserID`.
@@ -39,20 +37,20 @@ Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel aud
 - Approval policy: read tools → `auto_run_everywhere` (the `_meta` check is the guard); write tools → `ask` (D-06).
 
 ## Sessions
-- Run servers in **stateless HTTP mode** (`stateless_http=True` on `streamable_http_app` in 2.x). With in-memory sessions, a server restart makes each user's next call fail with `session not found`: the plugin only reconnects on a closed connection, so the call fails and the next one reconnects.
+- Run servers in **stateless HTTP mode** (`stateless_http=True` on `http_app`). With in-memory sessions, a server restart makes each user's next call fail with `session not found`: the plugin only reconnects on a closed connection, so the call fails and the next one reconnects.
 
-## Our servers (WS-2)
-| Server | Port | Tools | Run |
-|---|---|---|---|
-| `foo-knowledge` | 8790 | `search_knowledge`, `find_conflicts`, `get_document`, `who_owns`, `route_request` (all `auto_run_everywhere`) | `uv run python -m foo_coworkers.mcp.knowledge_server` |
-| `foo-redmine` | 8791 | `create_ticket` (`ask`) | `uv run python -m foo_coworkers.mcp.redmine_server` |
+## Our servers (WS-2), mounted in the app (`app.py`, port 8790)
+| Server | Path | Tools |
+|---|---|---|
+| `foo-knowledge` | `/knowledge/mcp` | `search_knowledge`, `find_conflicts`, `get_document`, `who_owns`, `route_request` (all `auto_run_everywhere`) |
+| `foo-redmine` | `/redmine/mcp` | `create_ticket` (`ask`) |
 - Every tool goes through `foo_coworkers/mcp/guard.py` (`Guard.call(...)` context manager): context → coworker → denylisted channel → tool body → audit row. Results pass `Guard.visible()` (scope, denylist, audience rule).
 - Register (idempotent, keeps ids, toggles off/on, prints each server's tools as the plugin sees them): `uv run python scripts/register_mcp.py`.
-- **Security layer (WS-7, D-59 to D-62):** the `Guard` takes `security=security.build(settings)` (`SecurityChecks`: limiter, screen, links; tests use `security.fakes.passing_checks()`). `Guard.call` counts rate limits; `visible`/`visible_claims` screen results (injection / sensitive data → title and text replaced by a note, citation kept) and add their urls to `call.links`, recorded for the citation check on an `ok` call. A tool that makes a link itself sets `call.links` (create_ticket does). The servers **refuse to start** while a file in `settings.security.secret_files` is group/world readable (`chmod 600`). The classifier needs `OPENAI_API_KEY`; if it fails, the tool call errors.
-- Citation listener: `uv run python -m foo_coworkers.security listen` (one websocket per coworker bot, as the bot; tokens revoked on Ctrl-C/SIGTERM). Started with `&` from a script, SIGINT is ignored: stop it with `kill <pid of the python3 process>` (SIGTERM), not `pkill -INT`, or the bot tokens stay (revoke them via `GET /users/<bot>/tokens`, description "citation check"). Scan the index: `uv run python -m foo_coworkers.security scan` (~200 classifier calls the first time, cached after).
+- **Security layer (WS-7, D-59 to D-62):** the `Guard` takes `security=services.security_checks()` (`SecurityChecks`: limiter, screen, links; tests use `security.fakes.passing_checks()`). `Guard.call` counts rate limits; `visible`/`visible_claims` screen results (injection / sensitive data → title and text replaced by a note, citation kept) and add their urls to `call.links`, recorded for the citation check on an `ok` call. A tool that makes a link itself sets `call.links` (create_ticket does). The app **refuses to start** while a file in `settings.security.secret_files` is group/world readable (`chmod 600`). The classifier needs `OPENAI_API_KEY`; if it fails, the tool call errors.
+- Citation listener: runs in the app's lifespan (one websocket per coworker bot, as the bot; tokens revoked when the app stops with Ctrl-C/SIGTERM; revoke leftovers via `GET /users/<bot>/tokens`, description "citation check"). It only sees posts in channels the bot is a member of: a coworker answering in a channel it isn't a member of (`@it-helpdesk` in `#help-it`) is not checked. Scan the index: `uv run python -m foo_coworkers.security scan` (~200 classifier calls the first time, cached after).
 - The plugin persists a streamed reply **once**, at the end (one `posted` for the empty post, then the final text); every LLM reply carries `props.llm_requester_user_id`, our scheduler's posts don't.
-- To stop a test server copy, kill the PID from `lsof -tiTCP:<port> -sTCP:LISTEN`; a `pgrep -f knowledge_server` also matches the lead's servers.
-- Wiring: `main()` in each server builds the real pieces: `knowledge.build(settings)` (index, graph, access) and `DbCoworkerRegistry` (coworkers from foo-db, written by `provision`). Tests use `foo_coworkers/mcp/fakes.py`.
+- To stop a test copy of the app, kill the PID from `lsof -tiTCP:<port> -sTCP:LISTEN`.
+- Wiring: `Services.open(settings)` in the app's lifespan; per call, `mcp/deps.py` builds the guard and tools over one session. Tests build `KnowledgeTools`/`RedmineTools` directly from `foo_coworkers/mcp/fakes.py`.
 - Audit rows: `docker exec takehome-foo-db-1 psql -U foo -d foo -c "select * from audit.tool_calls order by id desc limit 10"`.
 - An `ask` tool in a channel: after Accept, the result waits for **Share / Keep private** before the bot replies, so a script that only accepts sees no reply.
 

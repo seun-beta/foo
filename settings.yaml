@@ -2,7 +2,8 @@
 # Secrets live in .env and .local/settings.env (gitignored). Environment variables
 # override this file: FOO_<NAME>, or FOO_<SECTION>__<NAME> inside a section.
 
-db_url: postgresql://foo:foopass@localhost:5433/foo # foo-db, our own database (D-29)
+db_url: postgresql+psycopg://foo:foopass@localhost:5433/foo # foo-db, our own database (D-29), async SQLAlchemy URL
+redis_url: redis://localhost:6379/0 # Celery's broker (D-64)
 
 mm_url: http://localhost:8065
 mm_admin_user: admin
@@ -53,11 +54,14 @@ ownership:
   ask_when_unclear: eng-all # route_request points here when every team claim is stale (D-52)
 
 # Our MCP servers (WS-2).
+# The FastAPI app (D-63): both MCP servers, the webhooks and the listeners, on one port.
+app:
+  bind_host: 127.0.0.1 # it listens here (D-38)
+  port: 8790
+  public_host: host.docker.internal # how Mattermost, Gitea, BookStack and Redmine (in Docker) reach it
+
+# Our MCP servers, mounted in the app at /knowledge/mcp and /redmine/mcp.
 mcp:
-  bind_host: 127.0.0.1 # they listen here (D-38)
-  public_host: host.docker.internal # how Mattermost (in Docker) reaches them
-  knowledge_port: 8790
-  redmine_port: 8791
   directory_timeout: 10 # seconds, Mattermost user and channel lookups
   redmine_timeout: 20 # seconds, creating a ticket
   redmine_error_chars: 300 # how much of a Redmine error the model sees
@@ -88,19 +92,16 @@ evals:
 # _BOOKSTACK_SECRET, _BOOKSTACK_ADMIN_PASSWORD, _REDMINE_ADMIN_PASSWORD) live in
 # .local/settings.env.
 sync:
-  bind_host: 127.0.0.1 # the webhook receiver listens here
-  port: 8800
-  public_url: http://host.docker.internal:8800 # how Gitea, BookStack and Redmine (in Docker) reach it
   hook_name: foo-coworkers-sync # our webhooks' name in BookStack (found by it on re-registration)
   max_body_bytes: 5000000 # a larger webhook body is refused
-  worker_poll_seconds: 1 # the worker looks for pending events this often
-  max_attempts: 8 # tries of a temporary error before the event goes to the failed queue ...
-  retry_base_seconds: 15 # ... waiting 15s, 30s, 60s, ... (about an hour in all) ...
-  retry_jitter: 0.5 # ... each wait times a random factor in 1 +- this
-  error_chars: 500 # how much of an error the failed queue keeps
-  mm_catchup_seconds: 60 # the listener also reads every channel's new posts this often
+  max_attempts: 8 # Celery retries a failed sync task this often ...
+  retry_base_seconds: 15 # ... waiting about 15s, 30s, 60s, ... (with jitter) ...
+  retry_max_seconds: 1800 # ... but never more than this between tries
+  mm_catchup_seconds: 60 # Celery beat: read every channel's new posts this often
   mm_reconnect_seconds: 5 # wait before reconnecting a dropped websocket
   mm_overlap_seconds: 30 # catch-up reads this far behind its cursor (clock skew, slow writes)
+  crawl_incremental_hours: 3 # Celery beat: incremental crawl (D-11)
+  crawl_full_days: 28 # Celery beat: full crawl, which also removes deleted items (D-11)
   register_timeout: 30 # seconds, scripts/register_webhooks.py
   bookstack_admin_email: admin@foo.example # register_webhooks.py logs in to BookStack's web UI as this user
   redmine_admin_user: admin # ... and to Redmine's as this one (also the Redmine hook's user)

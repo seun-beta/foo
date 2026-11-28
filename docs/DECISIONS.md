@@ -40,7 +40,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-23 | Observability with Langfuse, self-hosted | Accepted |
 | D-24 | Evals for every layer | Proposed (user's plan) |
 | D-25 | Security: what code enforces vs what AI detects | Proposed (user's plan) |
-| D-26 | Clean, production-ready code | Accepted (user's plan) |
+| D-26 | Clean, production-ready code | Accepted (user's plan; "plainest code, no frameworks" replaced by D-64) |
 | D-27 | Get the channel in code: small plugin patch sends it in `_meta` | Accepted (built, verified) |
 | D-28 | First build: four coworker templates | Accepted |
 | D-29 | Our index in its own pgvector container | Accepted |
@@ -52,7 +52,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-35 | Write idempotency key computed by the server | Proposed (WS-2) |
 | D-36 | Reuse checks: our own thin Redmine write server; no Gitea server yet | Proposed (WS-2) |
 | D-37 | Refuse tool calls made from a denylisted channel | Proposed (WS-2) |
-| D-38 | MCP servers listen on 127.0.0.1 with Host-header checks | Proposed (WS-2) |
+| D-38 | MCP servers listen on 127.0.0.1 with Host-header checks | Proposed (WS-2); now the app on 127.0.0.1:8790 (D-63) |
 | D-39 | Audit log: one row per tool call in foo-db | Proposed (WS-2) |
 | D-40 | Scheduled runs: our scheduler queries the knowledge layer and posts as the coworker (not `activate_ai`) | Proposed (WS-3) |
 | D-41 | Tracing: Langfuse v4 self-hosted; plugin spans through an OTel Collector; Langfuse SDK for our code | Proposed (WS-3) |
@@ -71,12 +71,14 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-54 | Settings and prompts layout: `settings.py` + `settings.yaml`, prompts in `prompts/` | Proposed (round 3a) |
 | D-55 | Conflict summaries lead with the newest chat; data-built texts in `prompts/knowledge.yaml` | Proposed (WS-6) |
 | D-56 | `route_request` gives no route when every visible team claim is stale | Proposed (WS-6) |
-| D-57 | Event-driven sync: receiver, queue, worker, Mattermost listener | Proposed (WS-6) |
+| D-57 | Event-driven sync: receiver, queue, worker, Mattermost listener | Proposed (WS-6); queue and worker replaced by Celery (D-64) |
 | D-58 | Sync scope: what events don't cover (left to the crawl) | Proposed (WS-6) |
 | D-59 | Rate limits and budgets per requester and per coworker, counted in foo-db | Proposed (WS-7) |
 | D-60 | Post-hoc citation check: a listener compares each coworker reply's links with the links the guard returned | Proposed (WS-7) |
 | D-61 | Prompt-injection screening: code patterns, then a cached LLM classifier on pre-filter hits; flagged items withheld | Proposed (WS-7) |
 | D-62 | Sensitive-data hold-back: credential regexes plus the same classifier; flagged items keep only their citation | Proposed (WS-7) |
+| D-63 | One FastAPI app runs all our services (MCP servers mounted, webhooks, background threads), one Compose service | Accepted, amended by D-64 |
+| D-64 | Framework stack: async, SQLAlchemy 2 ORM, FastAPI `Depends`, fastmcp, Celery on Redis (replaces `sync.events`) | Accepted (user's call) |
 
 ---
 
@@ -598,3 +600,28 @@ Our MCP servers:
 **Decision:** credential regexes (private keys, AWS, GitHub, OpenAI-style and Slack tokens, `password: <value with letters and digits>`) flag in code; the same classifier call answers `sensitive` (`credentials` written out, `salary`, `health`, `personal`, `none`). A flagged item is held back like the audience rule does: the citation stays, the title becomes "Held back: possible sensitive data" and the text a note naming the kind, so the model sends the user to the link, where their own access applies. It isn't counted in `held_back`, whose note says "ask in a DM", which doesn't help here.
 **Found on the real index:** no document matched the code patterns; the classifier flagged 1 of 201 classified documents (a ticket line "Nadia Cohen: Escalated to the on-call." as `personal`) until the prompt said a name, role or work activity is not personal; 0 after.
 **Trade-off:** T-62.
+
+## D-63 One FastAPI app for all our services
+**Status:** Accepted, amended by D-64 (background work moves to Celery; only the two websocket listeners stay in the app)
+**Context:** our code runs as seven processes started by hand on the host (two MCP servers, webhook receiver, sync worker, Mattermost listener, citation listener, scheduler). They don't restart, don't survive a reboot and log to separate files. The `/coworker` form also needs an always-on server.
+**Decision:** one FastAPI app (`foo_coworkers.app`) in one Compose service:
+- both MCP servers mounted as sub-apps (`/knowledge/mcp`, `/redmine/mcp`); they're already Starlette apps from the MCP SDK's `MCPServer`, so no `fastmcp` package;
+- the webhook receiver as a route (`/webhooks/{source}`), replacing the `http.server` handler;
+- the `/coworker` slash command and form as routes, later;
+- the sync worker, Mattermost listener, citation listener and scheduler as threads started and stopped in the app's lifespan (the stop revokes the citation listener's bot tokens).
+**Check first:** the mounted MCP apps' session managers must run inside the parent lifespan; verify with our SDK version before moving the rest.
+**Alternatives:** keep seven processes and put each in Compose (more isolation, more to run); Starlette alone (already installed via `mcp`, one less dependency, but less familiar routing and validation).
+**Trade-off:** T-63.
+
+## D-64 Framework stack: async, ORM, dependency injection, fastmcp, Celery
+**Status:** Accepted (user's call, 2026-11-28). Replaces the "plainest code, no frameworks" rule of D-26 and CLAUDE.md; built in one go.
+**Decision:**
+- **Async throughout:** FastAPI app, `httpx.AsyncClient`, async SQLAlchemy sessions, async OpenAI client; fastembed (CPU, sync) runs in a thread.
+- **ORM:** SQLAlchemy 2 (async, psycopg 3 driver, pgvector's SQLAlchemy type). The models are the schema: `db create` makes the extension, schemas and tables; the SQL migrations go (full dev mode).
+- **Dependency injection:** FastAPI `Depends` for routes and the MCP tools (settings, sessions, clients, the guard).
+- **MCP:** the `fastmcp` package (4.x, on top of our MCP SDK 2.x), both servers mounted in the app.
+- **Background work: Celery with a Redis broker.** Webhooks and the Mattermost listener enqueue one task per changed item; Celery beat runs the scheduler, the Mattermost catch-up and the crawls. **`sync.events` is dropped:** retries, failures and replay live in Celery (the user chose this over keeping the table as a record).
+- **In the app process:** the Mattermost sync listener and the citation listener (long-lived websockets) as asyncio tasks in the lifespan.
+**Alternatives:** the plain synchronous code we had (D-26); keeping `sync.events` beside Celery; SQLModel; a DI container library.
+**Built 2026-11-28 and verified:** crawl into a fresh database gives the same counts as before (1,700 documents, 1,702 chunks, 477 links, 368 evidence rows); `evals run` 25/25; the six demo scenarios answered through the plugin into fastmcp; a Mattermost post indexed and removed within about a second each; a signed Gitea webhook queued and synced by Celery; 197 tests, mypy and ruff clean. Found on the way: Starlette lower-cases header names in `dict(request.headers)`, which broke webhook signature checks (fixed by passing `request.headers`).
+**Trade-off:** T-64.

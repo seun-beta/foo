@@ -15,10 +15,10 @@ SAAS_PAGE = "/books/it/page/buying-a-new-saas-tool"
 
 
 @pytest.mark.parametrize("ctx", [LEE, ADA], ids=["lee", "ada"])
-def test_the_canonical_saas_page_is_not_buried_by_near_duplicates(
+async def test_the_canonical_saas_page_is_not_buried_by_near_duplicates(
     crawled: Knowledge, ctx: CallContext
 ) -> None:
-    hits = crawled.index.search("who approves new SaaS tools", ctx=ctx, scope=ALL, limit=8)
+    hits = await crawled.index.search("who approves new SaaS tools", ctx=ctx, scope=ALL, limit=8)
     assert len(hits) == 8
     assert any(hit.url.endswith(SAAS_PAGE) for hit in hits)
     tickets = [hit for hit in hits if "SaaS review: new tool for" in hit.title]
@@ -29,8 +29,8 @@ def test_the_canonical_saas_page_is_not_buried_by_near_duplicates(
 
 
 @pytest.mark.parametrize("service", ["sessions", "identity"])
-def test_the_wiki_runbook_disagrees_with_the_repo(crawled: Knowledge, service: str) -> None:
-    conflicts = crawled.index.conflicts(f"runbook {service}", ctx=LEE, scope=ALL)
+async def test_the_wiki_runbook_disagrees_with_the_repo(crawled: Knowledge, service: str) -> None:
+    conflicts = await crawled.index.conflicts(f"runbook {service}", ctx=LEE, scope=ALL)
     conflict = next(
         conflict for conflict in conflicts if conflict.summary.startswith(f'Wiki "Runbook: {service}"')
     )
@@ -45,8 +45,8 @@ def test_the_wiki_runbook_disagrees_with_the_repo(crawled: Knowledge, service: s
 
 
 @pytest.mark.parametrize("service", ["sessions", "identity"])
-def test_someone_without_repo_access_sees_no_repo_side(crawled: Knowledge, service: str) -> None:
-    conflicts = crawled.index.conflicts(f"runbook {service}", ctx=ADA, scope=ALL)
+async def test_someone_without_repo_access_sees_no_repo_side(crawled: Knowledge, service: str) -> None:
+    conflicts = await crawled.index.conflicts(f"runbook {service}", ctx=ADA, scope=ALL)
     assert any(
         hit.title == f"Runbook: {service}" for conflict in conflicts for hit in conflict.hits
     )  # the chat dispute
@@ -55,13 +55,13 @@ def test_someone_without_repo_access_sees_no_repo_side(crawled: Knowledge, servi
     assert not [conflict for conflict in conflicts if "IT Helpdesk" in conflict.summary]
 
 
-def test_a_current_runbook_has_no_repo_conflict(crawled: Knowledge) -> None:
-    conflicts = crawled.index.conflicts("runbook checkout", ctx=LEE, scope=ALL)
+async def test_a_current_runbook_has_no_repo_conflict(crawled: Knowledge) -> None:
+    conflicts = await crawled.index.conflicts("runbook checkout", ctx=LEE, scope=ALL)
     assert not [conflict for conflict in conflicts if conflict.summary.startswith("Wiki ")]
 
 
-def test_without_gitea_the_team_channel_beats_the_dissolved_team(crawled: Knowledge) -> None:
-    claims = crawled.graph.who_owns("billing", ctx=ADA)
+async def test_without_gitea_the_team_channel_beats_the_dissolved_team(crawled: Knowledge) -> None:
+    claims = await crawled.graph.who_owns("billing", ctx=ADA)
     best = claims[0]
     assert best.who == "team-eng-billing" and not best.stale and best.channel == "team-eng-billing"
     assert [item.url for item in best.evidence] == ["http://localhost:8065/foo/channels/team-eng-billing"]
@@ -69,12 +69,12 @@ def test_without_gitea_the_team_channel_beats_the_dissolved_team(crawled: Knowle
     assert atlas.stale and claims.index(atlas) > 0 and atlas.confidence < best.confidence
 
 
-def test_a_stale_claim_never_ranks_above_a_current_one(crawled: Knowledge) -> None:
+async def test_a_stale_claim_never_ranks_above_a_current_one(crawled: Knowledge) -> None:
     for entity in ("billing", "webhooks", "recommendations", "perf-engineering"):
         for ctx in (LEE, ADA):
             teams = [
                 claim
-                for claim in crawled.graph.who_owns(entity, ctx=ctx)
+                for claim in await crawled.graph.who_owns(entity, ctx=ctx)
                 if any(item.kind != "assignee" for item in claim.evidence)
             ]
             flags = [claim.stale for claim in teams]
