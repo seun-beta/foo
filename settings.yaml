@@ -38,6 +38,7 @@ knowledge:
   snippet_chars: 400
   max_similar: 2 # near-duplicates kept in one result list (D-46)
   similar_title: 0.7 # title word overlap (Jaccard) that makes two titles "mostly the same"
+  similar_anywhere: [mattermost] # ... in any container for these sources, else only in the same one
   stale_after_days: 365 # a wiki page without a review marker goes stale after this (D-32)
 
 # The ownership graph (D-13, D-33).

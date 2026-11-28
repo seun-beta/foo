@@ -40,6 +40,7 @@ from foo_coworkers.knowledge.store import Conn, delete_document
 from foo_coworkers.settings import KnowledgeSettings
 
 WORD = re.compile(r"[\w./-]+")
+NUMBER = re.compile(r"[\d.,]+[kmb]?")  # "48", "200" (of "$48,200"), "1.2m", "2024"
 TITLE_PREFIX: dict[str, re.Pattern[str]] = {
     "redmine": re.compile(r"^#\d+\s+"),  # the ticket number: "#123 "
     "mattermost": re.compile(r"^~[\w-]+:\s*"),  # the channel: "~help-it: "
@@ -127,23 +128,29 @@ def activity(inbound_links: int, settings: KnowledgeSettings) -> float:
 
 
 def title_words(source: str, title: str) -> set[str]:
-    """The words of a title without its ticket number or channel prefix
-    ("#123 SaaS review: ..." and "~help-it: Who approves ..." keep only the text)."""
+    """The words of a title without its ticket number or channel prefix, and without
+    numbers ("#123 SaaS review: ..." and "~help-it: Who approves ..." keep only the
+    text; "... over $48,200?" and "... over $1.2M?" have the same words)."""
     prefix = TITLE_PREFIX.get(source)
     text = prefix.sub("", title) if prefix else title
-    return set(WORD.findall(text.lower()))
+    return {word for word in WORD.findall(text.lower()) if not NUMBER.fullmatch(word)}
 
 
-def near_duplicate(source: str, container: str, title: str, hit: SearchHit, similar_title: float) -> bool:
-    """Same source, and the same title words, or (in the same container) mostly the
-    same: "SaaS review: new tool for eu-central team" and "... for us-east team"."""
+def near_duplicate(
+    source: str, container: str, title: str, hit: SearchHit, settings: KnowledgeSettings
+) -> bool:
+    """Same source, and the same title words, or mostly the same: "SaaS review: new
+    tool for eu-central team" and "... for us-east team". "Mostly the same" counts in
+    one container, or anywhere for the sources in ``similar_anywhere`` (chat: the same
+    question is asked once per channel)."""
     if source != hit.source:
         return False
     words, hit_words = title_words(source, title), title_words(hit.source, hit.title)
     if words == hit_words:
         return True
     overlap = len(words & hit_words) / len(words | hit_words)
-    return container == hit.container and overlap >= similar_title
+    comparable = container == hit.container or source in settings.similar_anywhere
+    return comparable and overlap >= settings.similar_title
 
 
 class PgKnowledgeIndex:
@@ -191,10 +198,7 @@ class PgKnowledgeIndex:
             if len(hits) == limit or checks == settings.max_live_checks:
                 break
             doc = docs[doc_id]
-            similar = sum(
-                near_duplicate(doc.source, doc.container, doc.title, hit, settings.similar_title)
-                for hit in hits
-            )
+            similar = sum(near_duplicate(doc.source, doc.container, doc.title, hit, settings) for hit in hits)
             if similar >= settings.max_similar:
                 continue
             checks += 1

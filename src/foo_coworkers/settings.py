@@ -65,6 +65,7 @@ class KnowledgeSettings(Section):
     snippet_chars: int
     max_similar: int
     similar_title: float
+    similar_anywhere: frozenset[Source]
     stale_after_days: int
 
 
