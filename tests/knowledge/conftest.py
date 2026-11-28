@@ -63,9 +63,9 @@ def crawl_report(scratch_settings: Settings, knowledge: Knowledge) -> dict[str, 
 
 @pytest.fixture(scope="session")
 def knowledge(scratch_settings: Settings) -> Iterator[Knowledge]:
-    k = build(scratch_settings)
-    yield k
-    k.close()
+    knowledge = build(scratch_settings)
+    yield knowledge
+    knowledge.close()
 
 
 @pytest.fixture(scope="session")

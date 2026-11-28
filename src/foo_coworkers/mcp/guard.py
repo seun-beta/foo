@@ -98,11 +98,11 @@ class Guard:
         try:
             self._check_channel(ctx)
             yield call
-        except RefusedError as e:
-            self._record(tool, ctx, arguments, "refused", str(e))
+        except RefusedError as error:
+            self._record(tool, ctx, arguments, "refused", str(error))
             raise
-        except Exception as e:
-            self._record(tool, ctx, arguments, "error", repr(e))
+        except Exception as error:
+            self._record(tool, ctx, arguments, "error", repr(error))
             raise
         self._record(tool, ctx, arguments, "ok", call.detail, tuple(call.doc_ids))
 
@@ -134,7 +134,9 @@ class Guard:
         shown: list[OwnerClaim] = []
         held_back = 0
         for claim in claims:
-            evidence = tuple(e for e in claim.evidence if self._access.all_can_read(readers, e.visibility))
+            evidence = tuple(
+                item for item in claim.evidence if self._access.all_can_read(readers, item.visibility)
+            )
             held_back += len(claim.evidence) - len(evidence)
             if evidence:
                 shown.append(replace(claim, evidence=evidence))
@@ -147,9 +149,9 @@ class Guard:
             return CallContext.from_request(
                 headers or {}, meta, secret=self._secret, lookup_username=self._directory.username
             )
-        except (ContextError, KeyError) as e:
+        except (ContextError, KeyError) as error:
             # No trusted context, so no audit row (AuditEntry needs one): log it instead.
-            log.warning("refused %s: no trusted context: %r", tool, e)
+            log.warning("refused %s: no trusted context: %r", tool, error)
             raise RefusedError(MESSAGES.no_trusted_context) from None
 
     def _check_channel(self, ctx: CallContext) -> None:

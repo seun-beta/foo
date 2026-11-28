@@ -109,9 +109,9 @@ class RedmineTools:
                 issue_id = self._redmine.create_issue(
                     as_user=call.ctx.username, project=project, subject=subject, description=description
                 )
-            except RedmineError as e:
+            except RedmineError as error:
                 self._keys.release_write(key)
-                raise RefusedError(MESSAGES.ticket_refused_by_redmine.format(error=e)) from None
+                raise RefusedError(MESSAGES.ticket_refused_by_redmine.format(error=error)) from None
             except Exception:
                 self._keys.release_write(key)
                 raise

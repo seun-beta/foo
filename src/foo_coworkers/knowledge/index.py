@@ -12,7 +12,7 @@ A stale or disputed item stays visible with its flags, so the coworker can show 
 conflict instead of silently picking (D-14). Near-duplicates (seven "SaaS review: new
 tool for <region> team" tickets) take at most two places, so the canonical page can
 surface (D-46). The remaining candidates are checked live in their source, best
-first, until ``k`` pass (D-07); an item the source no longer has, or that is now
+first, until ``limit`` pass (D-07); an item the source no longer has, or that is now
 restricted, leaves the index.
 
 Conflicts: chat threads disputing an item, wiki runbooks that disagree with their
@@ -22,14 +22,15 @@ repo's docs (D-47), and evidence naming more than one owning team.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from math import log1p
 from typing import Any
 
 from foo_coworkers.contracts import CallContext, Conflict, Scope, SearchHit, Source
+from foo_coworkers.db import fetch_rows, fetch_values
 from foo_coworkers.knowledge.access import principals_of
-from foo_coworkers.knowledge.claims import REPO_FILES, disagreements
+from foo_coworkers.knowledge.claims import REPO_FILES, Disagreement, disagreements
 from foo_coworkers.knowledge.connectors import Connector
 from foo_coworkers.knowledge.embed import Embedder
 from foo_coworkers.knowledge.ownership import PgOwnershipGraph
@@ -39,10 +40,46 @@ from foo_coworkers.settings import KnowledgeSettings
 
 WORD = re.compile(r"[\w./-]+")
 
-DOC_FIELDS = (
-    "d.doc_id, d.source, d.container, d.url, d.title, d.body, d.updated_at, d.owner, d.visibility,"
-    " d.stale, d.stale_reason, d.inbound_links"
-)
+
+@dataclass(frozen=True)
+class DocRecord:
+    """A row of ``knowledge.documents``, as search reads it."""
+
+    doc_id: str
+    source: Source
+    container: str
+    url: str
+    title: str
+    body: str
+    updated_at: datetime
+    owner: str | None
+    visibility: list[str]
+    stale: bool
+    stale_reason: str | None
+    inbound_links: int
+
+
+DOC_FIELDS = ", ".join(f"d.{field.name}" for field in fields(DocRecord))
+
+
+@dataclass(frozen=True)
+class ChunkText:
+    doc_id: str
+    text: str
+
+
+@dataclass(frozen=True)
+class DisputeLink:
+    disputed: str  # the item
+    thread: str  # the chat thread disputing it
+
+
+@dataclass(frozen=True)
+class RepoDisagreement:
+    """A repo file that disagrees with a wiki runbook, and on what."""
+
+    file: DocRecord
+    found: list[Disagreement]
 
 
 @dataclass(frozen=True)
@@ -61,8 +98,8 @@ def scope_filter(scope: Scope, principals: set[str] | None) -> Filter:
         "gitea": scope.repos,
         "mattermost": scope.channels,
     }
-    whole = sorted(s for s in scope.sources if not limits[s])
-    pairs = sorted(f"{s}|{c}" for s in scope.sources for c in limits[s])
+    whole = sorted(source for source in scope.sources if not limits[source])
+    pairs = sorted(f"{source}|{container}" for source in scope.sources for container in limits[source])
     sql = "(d.source = any(%(whole)s::text[]) or d.source || '|' || d.container = any(%(pairs)s::text[]))"
     params: dict[str, Any] = {"whole": whole, "pairs": pairs}
     if principals is not None:
@@ -98,10 +135,11 @@ def near_duplicate(source: str, container: str, title: str, hit: SearchHit, simi
     same: "SaaS review: new tool for eu-central team" and "... for us-east team"."""
     if source != hit.source:
         return False
-    a, b = title_words(source, title), title_words(hit.source, hit.title)
-    if a == b:
+    words, hit_words = title_words(source, title), title_words(hit.source, hit.title)
+    if words == hit_words:
         return True
-    return container == hit.container and len(a & b) / len(a | b) >= similar_title
+    overlap = len(words & hit_words) / len(words | hit_words)
+    return container == hit.container and overlap >= similar_title
 
 
 class PgKnowledgeIndex:
@@ -121,22 +159,24 @@ class PgKnowledgeIndex:
 
     # --- KnowledgeIndex -----------------------------------------------------------
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int) -> list[SearchHit]:
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
         settings = self.settings
-        filt = self._filter(ctx, scope)
-        candidates = self._candidates(query, filt)
-        rows = {r[0]: r for r in self._rows(list(candidates), filt)}
-        disputes = self._disputes(list(rows), filt)
+        scope_sql = self._filter(ctx, scope)
+        candidates = self._candidates(query, scope_sql)
+        docs = {doc.doc_id: doc for doc in self._docs(list(candidates), scope_sql)}
+        disputes = self._disputes(list(docs), scope_sql)
         now = datetime.now(UTC)
         scored = []
         for doc_id, (rrf, snippet) in candidates.items():
-            row = rows[doc_id]
-            trust = (settings.stale if row[9] else 1.0) * (settings.disputed if disputes.get(doc_id) else 1.0)
+            doc = docs[doc_id]
+            trust = (settings.stale if doc.stale else 1.0) * (
+                settings.disputed if disputes.get(doc_id) else 1.0
+            )
             score = (
                 rrf
-                * settings.authority[row[1]]
-                * freshness(row[6], now, settings)
-                * activity(row[11], settings)
+                * settings.authority[doc.source]
+                * freshness(doc.updated_at, now, settings)
+                * activity(doc.inbound_links, settings)
                 * trust
             )
             scored.append((score, doc_id, snippet))
@@ -144,47 +184,53 @@ class PgKnowledgeIndex:
         hits: list[SearchHit] = []
         checks = 0
         for score, doc_id, snippet in scored:
-            if len(hits) == k or checks == settings.max_live_checks:
+            if len(hits) == limit or checks == settings.max_live_checks:
                 break
-            row = rows[doc_id]
-            similar = sum(near_duplicate(row[1], row[2], row[4], h, settings.similar_title) for h in hits)
+            doc = docs[doc_id]
+            similar = sum(
+                near_duplicate(doc.source, doc.container, doc.title, hit, settings.similar_title)
+                for hit in hits
+            )
             if similar >= settings.max_similar:
                 continue
             checks += 1
-            if self._live_ok(row, ctx):
-                hits.append(_hit(row, snippet, score, disputes.get(doc_id, ())))
+            if self._live_ok(doc, ctx):
+                hits.append(_hit(doc, snippet, score, disputes.get(doc_id, ())))
         return hits
 
     def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         """Items on ``topic`` that chat disputes, each with its disputing threads; wiki
         runbooks on ``topic`` that their repo's docs contradict; and an ownership
         conflict when the evidence names more than one owning team."""
-        hits = self.search(topic, ctx=ctx, scope=scope, k=self.settings.conflict_search_results)
+        hits = self.search(topic, ctx=ctx, scope=scope, limit=self.settings.conflict_search_results)
         found = [self._dispute_conflict(topic, hit, ctx, scope) for hit in hits]
         found += [self._runbook_conflict(topic, service, ctx, scope) for service in runbook_services(hits)]
         found.append(self._ownership_conflict(topic, ctx, scope))
-        return [c for c in found if c is not None]
+        return [conflict for conflict in found if conflict is not None]
 
     def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
-        filt = self._filter(ctx, scope)
-        rows = self.conn.execute(
-            f"select {DOC_FIELDS} from knowledge.documents d where d.stale and {filt.sql}"
+        scope_sql = self._filter(ctx, scope)
+        docs = fetch_rows(
+            self.conn,
+            DocRecord,
+            f"select {DOC_FIELDS} from knowledge.documents d where d.stale and {scope_sql.sql}"
             " order by d.updated_at",
-            filt.params,
-        ).fetchall()
-        disputes = self._disputes([r[0] for r in rows], filt)
+            scope_sql.params,
+        )
+        disputes = self._disputes([doc.doc_id for doc in docs], scope_sql)
         return [
-            _hit(r, r[5][: self.settings.snippet_chars], 0.0, disputes.get(r[0], ()))
-            for r in rows
-            if self._live_ok(r, ctx)
+            _hit(doc, doc.body[: self.settings.snippet_chars], 0.0, disputes.get(doc.doc_id, ()))
+            for doc in docs
+            if self._live_ok(doc, ctx)
         ]
 
     def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
-        filt = self._filter(ctx, scope)
-        rows = self._rows([doc_id], filt)
-        if not rows or not self._live_ok(rows[0], ctx):
+        scope_sql = self._filter(ctx, scope)
+        docs = self._docs([doc_id], scope_sql)
+        if not docs or not self._live_ok(docs[0], ctx):
             raise KeyError(doc_id)
-        return _hit(rows[0], rows[0][5], 1.0, self._disputes([doc_id], filt).get(doc_id, ()))
+        doc = docs[0]
+        return _hit(doc, doc.body, 1.0, self._disputes([doc_id], scope_sql).get(doc_id, ()))
 
     # --- internals ----------------------------------------------------------------
 
@@ -192,67 +238,76 @@ class PgKnowledgeIndex:
         principals = None if ctx.is_scheduled else principals_of(self.conn, ctx.username)
         return scope_filter(scope, principals)
 
-    def _candidates(self, query: str, filt: Filter) -> dict[str, tuple[float, str]]:
+    def _candidates(self, query: str, scope_sql: Filter) -> dict[str, tuple[float, str]]:
         """doc_id -> (RRF score, text of its best chunk)."""
-        lexical = self.conn.execute(
+        lexical = fetch_rows(
+            self.conn,
+            ChunkText,
             "with q as (select replace(plainto_tsquery('english', %(query)s)::text, '&', '|')::tsquery as q)"
             " select c.doc_id, c.text from knowledge.chunks c join knowledge.documents d using (doc_id), q"
-            f" where c.tsv @@ q.q and {filt.sql} order by ts_rank_cd(c.tsv, q.q) desc limit %(candidates)s",
-            {"query": query, "candidates": self.settings.candidates, **filt.params},
-        ).fetchall()
-        vector = self.conn.execute(
+            f" where c.tsv @@ q.q and {scope_sql.sql}"
+            " order by ts_rank_cd(c.tsv, q.q) desc limit %(candidates)s",
+            {"query": query, "candidates": self.settings.candidates, **scope_sql.params},
+        )
+        vector = fetch_rows(
+            self.conn,
+            ChunkText,
             "select c.doc_id, c.text from knowledge.chunks c join knowledge.documents d using (doc_id)"
-            f" where {filt.sql} order by c.embedding <=> %(embedding)s::vector limit %(candidates)s",
+            f" where {scope_sql.sql} order by c.embedding <=> %(embedding)s::vector limit %(candidates)s",
             {
                 "embedding": _vector(self.embedder.query(query)),
                 "candidates": self.settings.candidates,
-                **filt.params,
+                **scope_sql.params,
             },
-        ).fetchall()
+        )
         fused: dict[str, tuple[float, str]] = {}
         for ranking in (lexical, vector):
             seen: set[str] = set()
-            for rank, (doc_id, text) in enumerate(ranking):
-                if doc_id in seen:
+            for rank, chunk in enumerate(ranking):
+                if chunk.doc_id in seen:
                     continue  # a document counts once per ranking, at its best chunk
-                seen.add(doc_id)
-                score, snippet = fused.get(doc_id, (0.0, text))
-                fused[doc_id] = (score + 1 / (self.settings.rrf_k + rank + 1), snippet)
+                seen.add(chunk.doc_id)
+                score, snippet = fused.get(chunk.doc_id, (0.0, chunk.text))
+                fused[chunk.doc_id] = (score + 1 / (self.settings.rrf_k + rank + 1), snippet)
         return fused
 
-    def _rows(self, doc_ids: list[str], filt: Filter) -> list[Any]:
-        return self.conn.execute(
+    def _docs(self, doc_ids: list[str], scope_sql: Filter) -> list[DocRecord]:
+        return fetch_rows(
+            self.conn,
+            DocRecord,
             f"select {DOC_FIELDS} from knowledge.documents d"
-            f" where d.doc_id = any(%(ids)s::text[]) and {filt.sql}",
-            {"ids": doc_ids, **filt.params},
-        ).fetchall()
+            f" where d.doc_id = any(%(ids)s::text[]) and {scope_sql.sql}",
+            {"ids": doc_ids, **scope_sql.params},
+        )
 
-    def _disputes(self, doc_ids: list[str], filt: Filter) -> dict[str, tuple[str, ...]]:
+    def _disputes(self, doc_ids: list[str], scope_sql: Filter) -> dict[str, tuple[str, ...]]:
         """For each doc, the chat threads disputing it that the requester may see,
         newest first."""
-        rows = self.conn.execute(
-            "select l.to_doc, d.doc_id from knowledge.links l"
+        links = fetch_rows(
+            self.conn,
+            DisputeLink,
+            "select l.to_doc as disputed, d.doc_id as thread from knowledge.links l"
             " join knowledge.documents d on d.doc_id = l.from_doc"
-            f" where l.disputes and l.to_doc = any(%(ids)s::text[]) and {filt.sql}"
+            f" where l.disputes and l.to_doc = any(%(ids)s::text[]) and {scope_sql.sql}"
             " order by d.updated_at desc",
-            {"ids": doc_ids, **filt.params},
-        ).fetchall()
+            {"ids": doc_ids, **scope_sql.params},
+        )
         found: dict[str, list[str]] = {}
-        for to_doc, from_doc in rows:
-            found.setdefault(to_doc, []).append(from_doc)
-        return {k: tuple(v) for k, v in found.items()}
+        for link in links:
+            found.setdefault(link.disputed, []).append(link.thread)
+        return {doc_id: tuple(threads) for doc_id, threads in found.items()}
 
-    def _live_ok(self, row: Any, ctx: CallContext) -> bool:
+    def _live_ok(self, doc: DocRecord, ctx: CallContext) -> bool:
         username = None if ctx.is_scheduled else ctx.username
-        result = self.connectors[row[1]].check(row[0], username)
+        result = self.connectors[doc.source].check(doc.doc_id, username)
         if result == "gone":
-            delete_document(self.conn, row[0])
+            delete_document(self.conn, doc.doc_id)
         return result == "ok"
 
     def _readable_hits(self, doc_ids: list[str], ctx: CallContext, scope: Scope) -> list[SearchHit]:
-        filt = self._filter(ctx, scope)
-        rows = [r for r in self._rows(doc_ids, filt) if self._live_ok(r, ctx)]
-        return [_hit(r, r[5][: self.settings.snippet_chars], 0.0, ()) for r in rows]
+        scope_sql = self._filter(ctx, scope)
+        docs = [doc for doc in self._docs(doc_ids, scope_sql) if self._live_ok(doc, ctx)]
+        return [_hit(doc, doc.body[: self.settings.snippet_chars], 0.0, ()) for doc in docs]
 
     def _dispute_conflict(
         self, topic: str, hit: SearchHit, ctx: CallContext, scope: Scope
@@ -264,83 +319,109 @@ class PgKnowledgeIndex:
         )
         if not threads:
             return None
-        threads.sort(key=lambda h: h.updated_at, reverse=True)
-        quote = dispute_line(threads[0].snippet) or threads[0].title
+        threads.sort(key=lambda thread: thread.updated_at, reverse=True)
+        latest = threads[0]
+        quote = dispute_line(latest.snippet) or latest.title
         state = f"; stale: {hit.stale_reason}" if hit.stale else ""
         summary = (
             f'"{hit.title}" ({hit.source}, updated {hit.updated_at:%Y-%m-%d}{state}) is disputed in'
-            f" {len(hit.conflicts_with)} chat thread(s); latest {threads[0].updated_at:%Y-%m-%d}: {quote}"
+            f" {len(hit.conflicts_with)} chat thread(s); latest {latest.updated_at:%Y-%m-%d}: {quote}"
         )
-        hits = sorted([hit, *threads], key=lambda h: h.updated_at, reverse=True)
+        hits = sorted([hit, *threads], key=lambda item: item.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
 
     def _runbook_conflict(self, topic: str, service: str, ctx: CallContext, scope: Scope) -> Conflict | None:
         """The wiki ``Runbook: <service>`` against the service repo's runbook and
         credentials docs, using only what the requester can read (D-47)."""
-        filt = self._filter(ctx, scope)
-        rows = self.conn.execute(
-            f"select {DOC_FIELDS} from knowledge.documents d where {filt.sql} and"
+        scope_sql = self._filter(ctx, scope)
+        docs = fetch_rows(
+            self.conn,
+            DocRecord,
+            f"select {DOC_FIELDS} from knowledge.documents d where {scope_sql.sql} and"
             " ((d.source = 'bookstack' and d.title = %(title)s) or (d.source = 'gitea'"
             " and split_part(d.container, '/', 2) = %(service)s"
             " and split_part(d.doc_id, ':', 4) = any(%(files)s::text[]))) order by d.doc_id",
-            {"title": f"Runbook: {service}", "service": service, "files": list(REPO_FILES), **filt.params},
-        ).fetchall()
-        page = next((r for r in rows if r[1] == "bookstack"), None)
+            {
+                "title": f"Runbook: {service}",
+                "service": service,
+                "files": list(REPO_FILES),
+                **scope_sql.params,
+            },
+        )
+        page = next((doc for doc in docs if doc.source == "bookstack"), None)
         if page is None:
             return None
-        files = [(r, found) for r in rows if r[1] == "gitea" if (found := disagreements(page[5], r[5]))]
+        files = [
+            RepoDisagreement(doc, found)
+            for doc in docs
+            if doc.source == "gitea"
+            if (found := disagreements(page.body, doc.body))
+        ]
         if not files or not self._live_ok(page, ctx):
             return None
-        files = [(r, found) for r, found in files if self._live_ok(r, ctx)]
+        files = [disagreeing for disagreeing in files if self._live_ok(disagreeing.file, ctx)]
         if not files:
             return None
-        state = f"; stale: {page[10]}" if page[9] else ""
+        state = f"; stale: {page.stale_reason}" if page.stale else ""
         parts = [
-            f"{d.kind}: the wiki says '{d.wiki.line}' but {r[0].split(':', 3)[3]} says '{d.repo.line}'"
-            for r, found in files
-            for d in found
+            f"{item.kind}: the wiki says '{item.wiki.line}' but {repo_path(disagreeing.file.doc_id)}"
+            f" says '{item.repo.line}'"
+            for disagreeing in files
+            for item in disagreeing.found
         ]
         summary = (
-            f'Wiki "{page[4]}" (updated {page[6]:%Y-%m-%d}{state}) disagrees with the repo {files[0][0][2]}: '
-            + "; ".join(parts)
+            f'Wiki "{page.title}" (updated {page.updated_at:%Y-%m-%d}{state}) disagrees with the repo'
+            f" {files[0].file.container}: " + "; ".join(parts)
         )
         snippet_chars = self.settings.snippet_chars
-        repo = [_hit(r, r[5][:snippet_chars], 0.0, (page[0],)) for r, _ in files]
-        wiki = _hit(page, page[5][:snippet_chars], 0.0, tuple(h.doc_id for h in repo))
-        hits = sorted([wiki, *repo], key=lambda h: h.updated_at, reverse=True)
+        repo = [
+            _hit(disagreeing.file, disagreeing.file.body[:snippet_chars], 0.0, (page.doc_id,))
+            for disagreeing in files
+        ]
+        wiki = _hit(page, page.body[:snippet_chars], 0.0, tuple(hit.doc_id for hit in repo))
+        hits = sorted([wiki, *repo], key=lambda hit: hit.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
 
     def _ownership_conflict(self, topic: str, ctx: CallContext, scope: Scope) -> Conflict | None:
         claims = [
-            c for c in self.graph.who_owns(topic, ctx=ctx) if any(e.kind != "assignee" for e in c.evidence)
+            claim
+            for claim in self.graph.who_owns(topic, ctx=ctx)
+            if any(item.kind != "assignee" for item in claim.evidence)
         ]
         if len(claims) < 2:
             return None
-        doc_ids = self.conn.execute(
+        doc_ids = fetch_values(
+            self.conn,
             "select distinct doc_id from knowledge.ownership_evidence"
             " where entity = %s and kind in ('codeowners', 'readme', 'catalog')",
             (claims[0].entity,),
-        ).fetchall()
-        hits = self._readable_hits([r[0] for r in doc_ids], ctx, scope)
+        )
+        hits = self._readable_hits(doc_ids, ctx, scope)
         if not hits:
             return None
         parts = [
-            f"{c.who} ({', '.join(sorted({e.kind for e in c.evidence}))}{', stale' if c.stale else ''})"
-            for c in claims
+            f"{claim.who} ({', '.join(sorted({item.kind for item in claim.evidence}))}"
+            f"{', stale' if claim.stale else ''})"
+            for claim in claims
         ]
         summary = f"Owner of {claims[0].entity} disagrees: " + " vs ".join(parts)
-        hits.sort(key=lambda h: h.updated_at, reverse=True)
+        hits.sort(key=lambda hit: hit.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
+
+
+def repo_path(doc_id: str) -> str:
+    """The file path in a ``gitea:file:<owner>/<repo>:<path>`` doc id."""
+    return doc_id.split(":", 3)[3]
 
 
 def runbook_services(hits: list[SearchHit]) -> list[str]:
     """Services whose wiki runbook or repo runbook/credentials doc is among ``hits``."""
     services: list[str] = []
-    for h in hits:
-        if h.source == "bookstack" and h.title.startswith("Runbook: "):
-            service = h.title.removeprefix("Runbook: ")
-        elif h.doc_id.startswith("gitea:file:") and h.doc_id.split(":", 3)[3] in REPO_FILES:
-            service = h.container.split("/")[-1]
+    for hit in hits:
+        if hit.source == "bookstack" and hit.title.startswith("Runbook: "):
+            service = hit.title.removeprefix("Runbook: ")
+        elif hit.doc_id.startswith("gitea:file:") and repo_path(hit.doc_id) in REPO_FILES:
+            service = hit.container.split("/")[-1]
         else:
             continue
         if service not in services:
@@ -352,20 +433,19 @@ def _vector(values: Any) -> str:
     return "[" + ",".join(map(str, values.tolist())) + "]"
 
 
-def _hit(row: Any, snippet: str, score: float, conflicts_with: tuple[str, ...]) -> SearchHit:
-    doc_id, source, container, url, title, _, updated_at, owner, visibility, stale, stale_reason, _ = row
+def _hit(doc: DocRecord, snippet: str, score: float, conflicts_with: tuple[str, ...]) -> SearchHit:
     return SearchHit(
-        doc_id=doc_id,
-        source=source,
-        container=container,
-        url=url,
-        title=title,
+        doc_id=doc.doc_id,
+        source=doc.source,
+        container=doc.container,
+        url=doc.url,
+        title=doc.title,
         snippet=snippet,
-        updated_at=updated_at,
-        owner=owner,
-        visibility=frozenset(visibility),
+        updated_at=doc.updated_at,
+        owner=doc.owner,
+        visibility=frozenset(doc.visibility),
         score=score,
-        stale=stale,
-        stale_reason=stale_reason,
+        stale=doc.stale,
+        stale_reason=doc.stale_reason,
         conflicts_with=conflicts_with,
     )

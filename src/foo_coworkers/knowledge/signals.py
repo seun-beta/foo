@@ -13,9 +13,10 @@ after every crawl:
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
 
+from foo_coworkers.db import fetch_rows
 from foo_coworkers.knowledge.store import Conn
 from foo_coworkers.settings import KnowledgeSettings
 
@@ -29,8 +30,28 @@ REVIEW = re.compile(r"last (?:full )?review(?:ed)?:?\s*([^.\n*]+)", re.IGNORECAS
 YEAR = re.compile(r"\b(20\d\d)\b")
 
 
+@dataclass(frozen=True)
+class SignalDoc:
+    """What the signals need of an indexed document."""
+
+    doc_id: str
+    source: str
+    url: str
+    body: str
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class Link:
+    """A chat thread linking an indexed item, and whether it disputes it."""
+
+    from_doc: str
+    to_doc: str
+    disputes: bool
+
+
 def urls(text: str) -> set[str]:
-    return {u.rstrip(".,:;") for u in URL.findall(text)}
+    return {url.rstrip(".,:;") for url in URL.findall(text)}
 
 
 def dispute_line(text: str) -> str | None:
@@ -58,20 +79,26 @@ def staleness(
 
 
 def refresh(conn: Conn, now: datetime, settings: KnowledgeSettings) -> dict[str, int]:
-    docs = conn.execute("select doc_id, source, url, body, updated_at from knowledge.documents").fetchall()
+    docs = fetch_rows(
+        conn, SignalDoc, "select doc_id, source, url, body, updated_at from knowledge.documents"
+    )
     links = _links(docs)
     max_age = timedelta(days=settings.stale_after_days)
     stale = {
-        d[0]: reason
-        for d in docs
-        if (d[1] == "bookstack" or d[0].startswith("gitea:file:"))
-        and (reason := staleness(d[3], d[4], now, ages=d[1] == "bookstack", max_age=max_age))
+        doc.doc_id: reason
+        for doc in docs
+        if (doc.source == "bookstack" or doc.doc_id.startswith("gitea:file:"))
+        and (
+            reason := staleness(
+                doc.body, doc.updated_at, now, ages=doc.source == "bookstack", max_age=max_age
+            )
+        )
     }
     with conn.transaction():
         conn.execute("delete from knowledge.links")
         with conn.cursor().copy("copy knowledge.links (from_doc, to_doc, disputes) from stdin") as copy:
-            for row in links:
-                copy.write_row(row)
+            for link in links:
+                copy.write_row((link.from_doc, link.to_doc, link.disputes))
         conn.execute(
             "update knowledge.documents d set inbound_links ="
             " (select count(*) from knowledge.links l where l.to_doc = d.doc_id)"
@@ -82,16 +109,17 @@ def refresh(conn: Conn, now: datetime, settings: KnowledgeSettings) -> dict[str,
                 "update knowledge.documents set stale = true, stale_reason = %s where doc_id = %s",
                 (reason, doc_id),
             )
-    return {"links": len(links), "disputes": sum(1 for r in links if r[2]), "stale": len(stale)}
+    disputes = sum(1 for link in links if link.disputes)
+    return {"links": len(links), "disputes": disputes, "stale": len(stale)}
 
 
-def _links(docs: list[Any]) -> list[tuple[str, str, bool]]:
-    by_url = {d[2]: d[0] for d in docs}
-    rows: list[tuple[str, str, bool]] = []
-    for doc_id, source, _, body, _ in docs:
-        if source != "mattermost":
+def _links(docs: list[SignalDoc]) -> list[Link]:
+    by_url = {doc.url: doc.doc_id for doc in docs}
+    links: list[Link] = []
+    for doc in docs:
+        if doc.source != "mattermost":
             continue
-        disputes = dispute_line(body) is not None
-        targets = {by_url[u] for u in urls(body) if u in by_url} - {doc_id}
-        rows.extend((doc_id, target, disputes) for target in sorted(targets))
-    return rows
+        disputes = dispute_line(doc.body) is not None
+        targets = {by_url[url] for url in urls(doc.body) if url in by_url} - {doc.doc_id}
+        links.extend(Link(doc.doc_id, target, disputes) for target in sorted(targets))
+    return links

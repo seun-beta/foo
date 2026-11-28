@@ -30,29 +30,29 @@ def minimal(**overrides: Any) -> dict[str, Any]:
 
 
 def test_the_four_d28_templates_load() -> None:
-    loaded = {t.name: t for t in templates.load_all(TEMPLATES)}
+    loaded = {template.name: template for template in templates.load_all(TEMPLATES)}
     assert set(loaded) == {"policy-helper", "who-owns", "it-helpdesk", "runbook-flagger"}
-    assert [n for n, t in loaded.items() if t.schedule] == ["runbook-flagger"]
+    assert [name for name, template in loaded.items() if template.schedule] == ["runbook-flagger"]
     assert loaded["it-helpdesk"].channels == templates.AccessRule("allow", ("help-it",))
-    for t in loaded.values():
-        assert t.instructions and t.owner and t.tools
+    for template in loaded.values():
+        assert template.instructions and template.owner and template.tools
 
 
 def test_restricted_channels_are_blocked_for_open_coworkers() -> None:
     for name in ("policy-helper", "who-owns"):
-        t = templates.load(TEMPLATES / f"{name}.yaml")
-        assert t.channels.access == "block"
+        template = templates.load(TEMPLATES / f"{name}.yaml")
+        assert template.channels.access == "block"
         assert {"payroll", "hr-cases", "security-private", "exec-private", "team-exec-*"} <= set(
-            t.channels.names
+            template.channels.names
         )
 
 
 def test_parse_builds_scope_and_strips_instructions() -> None:
-    t = templates.parse(minimal(), "  be helpful  ")
-    assert t.scope == Scope(sources=frozenset({"bookstack"}), spaces=frozenset({"it"}))
-    assert t.instructions == "be helpful"
-    assert t.tools == {"http://h:1/mcp": ("search_knowledge",)}
-    assert t.schedule is None
+    template = templates.parse(minimal(), "  be helpful  ")
+    assert template.scope == Scope(sources=frozenset({"bookstack"}), spaces=frozenset({"it"}))
+    assert template.instructions == "be helpful"
+    assert template.tools == {"http://h:1/mcp": ("search_knowledge",)}
+    assert template.schedule is None
 
 
 def test_flagger_scope_includes_chat_so_runbook_disputes_count() -> None:

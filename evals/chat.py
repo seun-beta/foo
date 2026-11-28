@@ -29,7 +29,9 @@ def wait_for_reply(mm: Mattermost, root_id: str, bot_id: str) -> str:
     while time.monotonic() < deadline:
         time.sleep(evals.chat_poll_seconds)
         posts = mm.api("GET", f"/posts/{root_id}/thread")["posts"].values()
-        replies = sorted((p for p in posts if p["user_id"] == bot_id), key=lambda p: p["create_at"])
+        replies = sorted(
+            (post for post in posts if post["user_id"] == bot_id), key=lambda post: post["create_at"]
+        )
         text = replies[-1]["message"].strip() if replies else ""
         if text and text == last:
             return text

@@ -21,11 +21,13 @@ def store(scratch_db: psycopg.Connection[tuple[object, ...]]) -> Iterator[AuditS
 
 def test_record_writes_one_row(store: AuditStore, scratch_db: psycopg.Connection[tuple[object, ...]]) -> None:
     store.record(AuditEntry("search_knowledge", CTX, {"query": "vpn"}, "ok", "shown=1", ("d1",)))
-    row = scratch_db.execute(
+    rows = scratch_db.execute(
         "select tool, username, channel_type, bot_user_id, arguments, outcome, detail, result_doc_ids"
         " from audit.tool_calls"
     ).fetchall()
-    assert row == [("search_knowledge", "lee.kowalski", "O", "b1", {"query": "vpn"}, "ok", "shown=1", ["d1"])]
+    assert rows == [
+        ("search_knowledge", "lee.kowalski", "O", "b1", {"query": "vpn"}, "ok", "shown=1", ["d1"])
+    ]
 
 
 def test_write_keys(store: AuditStore) -> None:

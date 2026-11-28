@@ -3,6 +3,7 @@ deletes, the denylist purge and crawl runs."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -10,6 +11,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from foo_coworkers.contracts import Source
+from foo_coworkers.db import fetch_rows, fetch_value
 from foo_coworkers.denylist import Denylist
 from foo_coworkers.knowledge.embed import Embedder, chunk
 from foo_coworkers.knowledge.model import Doc, Identity
@@ -24,23 +26,49 @@ PRINCIPAL_PREFIX: dict[Source, str] = {
 }
 
 
+@dataclass(frozen=True)
+class StoredText:
+    doc_id: str
+    title: str
+    body: str
+
+
+@dataclass(frozen=True)
+class Located:
+    doc_id: str
+    source: Source
+    container: str
+
+
+@dataclass(frozen=True)
+class Piece:
+    """One chunk of a document, before it is embedded."""
+
+    doc_id: str
+    number: int  # the chunk's position in the document (column ``n``)
+    text: str
+
+
 def upsert_documents(conn: Conn, docs: list[Doc], embedder: Embedder) -> int:
     """Insert or update ``docs``; re-chunk and re-embed only those whose title or body
     changed. Returns how many were (re-)embedded."""
-    ids = [d.doc_id for d in docs]
-    rows = conn.execute(
-        "select doc_id, title, body from knowledge.documents where doc_id = any(%s::text[])", (ids,)
-    ).fetchall()
-    existing = {r[0]: (r[1], r[2]) for r in rows}
-    changed = [d for d in docs if existing.get(d.doc_id) != (d.title, d.body)]
+    ids = [doc.doc_id for doc in docs]
+    stored = fetch_rows(
+        conn,
+        StoredText,
+        "select doc_id, title, body from knowledge.documents where doc_id = any(%s::text[])",
+        (ids,),
+    )
+    existing = {row.doc_id: (row.title, row.body) for row in stored}
+    changed = [doc for doc in docs if existing.get(doc.doc_id) != (doc.title, doc.body)]
     pieces = [
-        (d.doc_id, n, text)
-        for d in changed
-        for n, text in enumerate(chunk(d.title, d.body, embedder.chunk_chars))
+        Piece(doc.doc_id, number, text)
+        for doc in changed
+        for number, text in enumerate(chunk(doc.title, doc.body, embedder.chunk_chars))
     ]
-    vectors = embedder.passages([text for _, _, text in pieces])
+    vectors = embedder.passages([piece.text for piece in pieces])
     with conn.transaction():
-        for d in docs:
+        for doc in docs:
             conn.execute(
                 "insert into knowledge.documents (doc_id, source, container, url, title, body,"
                 " updated_at, owner, visibility) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -49,34 +77,35 @@ def upsert_documents(conn: Conn, docs: list[Doc], embedder: Embedder) -> int:
                 " body = excluded.body, updated_at = excluded.updated_at, owner = excluded.owner,"
                 " visibility = excluded.visibility, indexed_at = now()",
                 (
-                    d.doc_id,
-                    d.source,
-                    d.container,
-                    d.url,
-                    d.title,
-                    d.body,
-                    d.updated_at,
-                    d.owner,
-                    sorted(d.visibility),
+                    doc.doc_id,
+                    doc.source,
+                    doc.container,
+                    doc.url,
+                    doc.title,
+                    doc.body,
+                    doc.updated_at,
+                    doc.owner,
+                    sorted(doc.visibility),
                 ),
             )
         conn.execute(
-            "delete from knowledge.chunks where doc_id = any(%s::text[])", ([d.doc_id for d in changed],)
+            "delete from knowledge.chunks where doc_id = any(%s::text[])", ([doc.doc_id for doc in changed],)
         )
         with conn.cursor().copy("copy knowledge.chunks (doc_id, n, text, embedding) from stdin") as copy:
-            for (doc_id, n, text), vector in zip(pieces, vectors, strict=True):
-                copy.write_row((doc_id, n, text, "[" + ",".join(map(str, vector.tolist())) + "]"))
+            for piece, vector in zip(pieces, vectors, strict=True):
+                embedding = "[" + ",".join(map(str, vector.tolist())) + "]"
+                copy.write_row((piece.doc_id, piece.number, piece.text, embedding))
     return len(changed)
 
 
 def delete_missing(conn: Conn, source: Source, seen: set[str]) -> int:
     """Full-crawl cleanup: remove this source's documents the crawl didn't return."""
     with conn.transaction():
-        cur = conn.execute(
+        deleted = conn.execute(
             "delete from knowledge.documents where source = %s and not (doc_id = any(%s::text[]))",
             (source, list(seen)),
         )
-    return cur.rowcount
+    return deleted.rowcount
 
 
 def delete_document(conn: Conn, doc_id: str) -> None:
@@ -86,8 +115,8 @@ def delete_document(conn: Conn, doc_id: str) -> None:
 
 def purge_denied(conn: Conn, denylist: Denylist) -> int:
     """Remove anything that matches the denylist now (it may have changed)."""
-    rows = conn.execute("select doc_id, source, container from knowledge.documents").fetchall()
-    denied = [r[0] for r in rows if denylist.blocks(r[1], r[2])]
+    rows = fetch_rows(conn, Located, "select doc_id, source, container from knowledge.documents")
+    denied = [row.doc_id for row in rows if denylist.blocks(row.source, row.container)]
     with conn.transaction():
         conn.execute("delete from knowledge.documents where doc_id = any(%s::text[])", (denied,))
     return len(denied)
@@ -100,8 +129,8 @@ def replace_identity(conn: Conn, source: Source, identity: Identity) -> None:
             "delete from knowledge.memberships where principal like %s", (PRINCIPAL_PREFIX[source] + "%",)
         )
         with conn.cursor().copy("copy knowledge.memberships (username, principal) from stdin") as copy:
-            for row in sorted(identity.memberships):
-                copy.write_row(row)
+            for membership in sorted(identity.memberships):
+                copy.write_row(membership)
         conn.execute("delete from knowledge.groups where source = %s", (source,))
         with conn.cursor().copy("copy knowledge.groups (source, name) from stdin") as copy:
             for name in sorted(identity.groups):
@@ -110,12 +139,12 @@ def replace_identity(conn: Conn, source: Source, identity: Identity) -> None:
 
 def start_run(conn: Conn, source: Source, kind: str, started_at: datetime) -> int:
     with conn.transaction():
-        row = conn.execute(
+        run_id = fetch_value(
+            conn,
             "insert into knowledge.crawl_runs (source, kind, started_at) values (%s, %s, %s) returning id",
             (source, kind, started_at),
-        ).fetchone()
-    assert row is not None
-    return int(row[0])
+        )
+    return int(run_id)
 
 
 def finish_run(conn: Conn, run_id: int, *, ok: bool, stats: dict[str, Any], error: str | None) -> None:
@@ -129,7 +158,7 @@ def finish_run(conn: Conn, run_id: int, *, ok: bool, stats: dict[str, Any], erro
 
 def last_success(conn: Conn, source: Source) -> datetime | None:
     """Start time of the last successful crawl of ``source`` (any kind)."""
-    row = conn.execute(
-        "select max(started_at) from knowledge.crawl_runs where source = %s and ok", (source,)
-    ).fetchone()
-    return row[0] if row else None
+    started: datetime | None = fetch_value(
+        conn, "select max(started_at) from knowledge.crawl_runs where source = %s and ok", (source,)
+    )
+    return started

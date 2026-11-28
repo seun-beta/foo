@@ -52,22 +52,22 @@ def test_refuses_missing_meta() -> None:
         build(meta=None)
 
 
-@pytest.mark.parametrize("key", [k for k in META])
+@pytest.mark.parametrize("key", list(META))
 def test_refuses_each_missing_meta_key(key: str) -> None:
-    meta = {k: v for k, v in META.items() if k != key}
+    meta = {name: value for name, value in META.items() if name != key}
     with pytest.raises(ContextError):
         build(meta=meta)
 
 
 @pytest.mark.parametrize("channel_type", ["D", "G"])
 def test_dms_have_no_team(channel_type: str) -> None:
-    meta = {k: v for k, v in META.items() if k != "com.mattermost/team_id"}
+    meta = {name: value for name, value in META.items() if name != "com.mattermost/team_id"}
     ctx = build(meta={**meta, "com.mattermost/channel_type": channel_type})
     assert ctx.team_id == "" and ctx.channel_type == channel_type
 
 
 def test_channels_need_a_team() -> None:
-    meta = {k: v for k, v in META.items() if k != "com.mattermost/team_id"}
+    meta = {name: value for name, value in META.items() if name != "com.mattermost/team_id"}
     with pytest.raises(ContextError):
         build(meta={**meta, "com.mattermost/channel_type": "P"})
 

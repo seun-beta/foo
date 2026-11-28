@@ -56,8 +56,8 @@ def crawl_source(
         raise
     stats = {
         "memberships": len(identity.memberships),
-        "principals": len({p for _, p in identity.memberships}),
-        "people": len({u for u, _ in identity.memberships}),
+        "principals": len({principal for _, principal in identity.memberships}),
+        "people": len({username for username, _ in identity.memberships}),
         "groups": len(identity.groups),
         "documents": len(docs),
         "embedded": embedded,

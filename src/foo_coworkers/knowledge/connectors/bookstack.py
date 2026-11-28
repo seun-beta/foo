@@ -34,14 +34,14 @@ class BookStack:
     @cached_property
     def _usernames(self) -> dict[int, str]:
         return {
-            u["id"]: u["email"].removesuffix(self.email_domain)
-            for u in bookstack_pages(self.http, "/users")
-            if u["email"].endswith(self.email_domain)
+            user["id"]: user["email"].removesuffix(self.email_domain)
+            for user in bookstack_pages(self.http, "/users")
+            if user["email"].endswith(self.email_domain)
         }
 
     @cached_property
     def _roles(self) -> list[Any]:
-        return [get(self.http, f"/roles/{r['id']}") for r in bookstack_pages(self.http, "/roles")]
+        return [get(self.http, f"/roles/{role['id']}") for role in bookstack_pages(self.http, "/roles")]
 
     def identity(self) -> Identity:
         identity = Identity()
@@ -76,15 +76,15 @@ class BookStack:
 
     def visibility(self, page: Any, cache: dict[tuple[str, int], Any]) -> frozenset[str]:
         levels = [("page", page["id"]), ("chapter", page["chapter_id"]), ("book", page["book_id"])]
-        entries = [self._permissions(kind, id_, cache) for kind, id_ in levels if id_]
+        entries = [self._permissions(kind, item_id, cache) for kind, item_id in levels if item_id]
         return frozenset(
             f"bookstack:role:{role['id']}" for role in self._roles if _role_can_view(role, entries)
         )
 
-    def _permissions(self, kind: str, id_: int, cache: dict[tuple[str, int], Any]) -> Any:
-        if (kind, id_) not in cache:
-            cache[(kind, id_)] = get(self.http, f"/content-permissions/{kind}/{id_}")
-        return cache[(kind, id_)]
+    def _permissions(self, kind: str, item_id: int, cache: dict[tuple[str, int], Any]) -> Any:
+        if (kind, item_id) not in cache:
+            cache[(kind, item_id)] = get(self.http, f"/content-permissions/{kind}/{item_id}")
+        return cache[(kind, item_id)]
 
     def check(self, doc_id: str, username: str | None) -> Check:
         page_id = int(doc_id.rsplit(":", 1)[1])
@@ -118,4 +118,4 @@ def _user_roles(http: httpx.Client, email: str) -> set[str]:
     if not found:
         return set()
     user = get(http, f"/users/{found[0]['id']}")
-    return {f"bookstack:role:{r['id']}" for r in user["roles"]}
+    return {f"bookstack:role:{role['id']}" for role in user["roles"]}

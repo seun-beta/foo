@@ -29,8 +29,8 @@ def test_match_channels_refuses_a_name_that_matches_nothing() -> None:
 
 
 def test_agent_body_maps_template_to_plugin_fields() -> None:
-    t = templates.load(TEMPLATES / "it-helpdesk.yaml")
-    body = agent_body(t, service_id="svc", channel_ids=["c4"], user_ids=[], owner_id="u-owner")
+    template = templates.load(TEMPLATES / "it-helpdesk.yaml")
+    body = agent_body(template, service_id="svc", channel_ids=["c4"], user_ids=[], owner_id="u-owner")
     assert body["username"] == "it-helpdesk"
     assert body["channelAccessLevel"] == 1  # allow selected
     assert body["channelIDs"] == ["c4"]
@@ -80,10 +80,10 @@ def test_provision_creates_then_updates_and_records_the_bot(
 ) -> None:
     mm = FakeMattermost()
     registry = DbCoworkerRegistry(db)
-    t = templates.load(TEMPLATES / "it-helpdesk.yaml")
-    first = Provisioner(mm, registry).provision(t)
-    second = Provisioner(mm, registry).provision(t)
+    template = templates.load(TEMPLATES / "it-helpdesk.yaml")
+    first = Provisioner(mm, registry).provision(template)
+    second = Provisioner(mm, registry).provision(template)
     assert (first.created, second.created) == (True, False)
     assert ("PUT", "/agents/a1") in mm.calls
     config = registry.by_bot_user_id("b1")
-    assert (config.name, config.owner, config.scope) == ("it-helpdesk", "luca.petrov", t.scope)
+    assert (config.name, config.owner, config.scope) == ("it-helpdesk", "luca.petrov", template.scope)

@@ -40,13 +40,15 @@ class KnowledgeTools:
 
     def search_knowledge(self, headers: Headers, meta: Meta, query: str) -> str:
         with self._guard.call("search_knowledge", headers, meta, {"query": query}) as call:
-            hits = self._index.search(query, ctx=call.ctx, scope=call.coworker.scope, k=self._search_results)
+            hits = self._index.search(
+                query, ctx=call.ctx, scope=call.coworker.scope, limit=self._search_results
+            )
             shown, held_back = self._guard.visible(call, hits)
-            call.doc_ids = [h.doc_id for h in shown]
+            call.doc_ids = [hit.doc_id for hit in shown]
             call.detail = f"shown={len(shown)} held_back={held_back}"
             return _dumps(
                 {
-                    "results": [_hit(h) for h in shown],
+                    "results": [_hit(hit) for hit in shown],
                     "held_back": held_back,
                     "note": audience_note(call.ctx, held_back),
                 }
@@ -64,11 +66,11 @@ class KnowledgeTools:
                         {
                             "topic": conflict.topic,
                             "summary": conflict.summary,
-                            "sources": [_hit(h) for h in shown],
+                            "sources": [_hit(hit) for hit in shown],
                             "held_back": held_back,
                         }
                     )
-                    call.doc_ids += [h.doc_id for h in shown]
+                    call.doc_ids += [hit.doc_id for hit in shown]
             call.detail = f"conflicts={len(conflicts)} held_back={total_held_back}"
             return _dumps(
                 {
@@ -99,7 +101,7 @@ class KnowledgeTools:
             return _dumps(
                 {
                     "entity": entity,
-                    "claims": [_claim(c) for c in claims],
+                    "claims": [_claim(claim) for claim in claims],
                     "disputed": len(claims) > 1,
                     "held_back": held_back,
                     "note": audience_note(call.ctx, held_back),
@@ -128,8 +130,8 @@ class KnowledgeTools:
                     "channel": best.channel,
                     "confidence": best.confidence,
                     "stale": best.stale,
-                    "evidence": [e.url for e in best.evidence],
-                    "other_claims": [c.who for c in claims[1:]],
+                    "evidence": [item.url for item in best.evidence],
+                    "other_claims": [claim.who for claim in claims[1:]],
                     "held_back": held_back,
                     "note": note,
                 }
@@ -161,13 +163,13 @@ def _claim(claim: OwnerClaim) -> dict[str, Any]:
         "stale": claim.stale,
         "evidence": [
             {
-                "kind": e.kind,
-                "citation": e.url,
-                "detail": e.detail,
-                "visible_to": sorted(e.visibility),
-                "stale": e.stale,
+                "kind": item.kind,
+                "citation": item.url,
+                "detail": item.detail,
+                "visible_to": sorted(item.visibility),
+                "stale": item.stale,
             }
-            for e in claim.evidence
+            for item in claim.evidence
         ],
     }
 

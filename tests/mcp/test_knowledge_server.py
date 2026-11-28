@@ -38,7 +38,7 @@ class FixedIndex:
     scopes: list[Scope] = field(default_factory=list)
     fail: bool = False
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int) -> list[SearchHit]:
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
         if self.fail:
             raise RuntimeError("index down")
         self.scopes.append(scope)
@@ -48,12 +48,12 @@ class FixedIndex:
         return self.conflict_list
 
     def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
-        return [h for h in self.hits if h.stale]
+        return [doc for doc in self.hits if doc.stale]
 
     def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
-        for h in self.hits:
-            if h.doc_id == doc_id:
-                return h
+        for doc in self.hits:
+            if doc.doc_id == doc_id:
+                return doc
         raise KeyError(doc_id)
 
 
@@ -61,20 +61,22 @@ def tools(env: Env, index: FixedIndex, graph: FakeGraph | None = None) -> Knowle
     return KnowledgeTools(env.guard, index, graph or FakeGraph({}), search_results=8)
 
 
-def search(env: Env, index: FixedIndex, m: dict[str, Any], user: str = LEE) -> dict[str, Any]:
-    result: dict[str, Any] = json.loads(tools(env, index).search_knowledge(headers(user), m, "refunds"))
+def search(env: Env, index: FixedIndex, call_meta: dict[str, Any], user: str = LEE) -> dict[str, Any]:
+    result: dict[str, Any] = json.loads(
+        tools(env, index).search_knowledge(headers(user), call_meta, "refunds")
+    )
     return result
 
 
 def ids(result: dict[str, Any]) -> list[str]:
-    return [r["doc_id"] for r in result["results"]]
+    return [found["doc_id"] for found in result["results"]]
 
 
 # --- Refusal without trusted context ---------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("h", "m"),
+    ("request_headers", "call_meta"),
     [
         ({"X-Mattermost-UserID": LEE}, meta()),  # no shared secret
         ({"X-Foo-Mcp-Key": "wrong", "X-Mattermost-UserID": LEE}, meta()),
@@ -85,11 +87,11 @@ def ids(result: dict[str, Any]) -> list[str]:
     ],
 )
 def test_refuses_without_trusted_context(
-    env: Env, h: dict[str, str] | None, m: dict[str, Any] | None
+    env: Env, request_headers: dict[str, str] | None, call_meta: dict[str, Any] | None
 ) -> None:
     index = FixedIndex([PUBLIC_DOC])
     with pytest.raises(RefusedError, match="no trusted Mattermost context"):
-        tools(env, index).search_knowledge(h, m, "refunds")
+        tools(env, index).search_knowledge(request_headers, call_meta, "refunds")
     assert index.scopes == []  # the index was never asked
     assert env.audit.entries == []  # no context, so no audit row (logged instead)
 
@@ -170,21 +172,23 @@ def test_results_carry_visibility_and_citation(env: Env) -> None:
 
 
 def test_get_document_applies_the_audience_rule(env: Env) -> None:
-    t = tools(env, FixedIndex([ENG_DOC]))
-    assert json.loads(t.get_document(headers(), meta(), "eng-doc"))["text"] == "text about refunds"
+    knowledge_tools = tools(env, FixedIndex([ENG_DOC]))
+    assert (
+        json.loads(knowledge_tools.get_document(headers(), meta(), "eng-doc"))["text"] == "text about refunds"
+    )
     with pytest.raises(RefusedError, match="direct message"):
-        t.get_document(headers(), meta(HELP_IT, "O"), "eng-doc")
+        knowledge_tools.get_document(headers(), meta(HELP_IT, "O"), "eng-doc")
     with pytest.raises(RefusedError, match="No document"):
-        t.get_document(headers(), meta(), "missing")
+        knowledge_tools.get_document(headers(), meta(), "missing")
 
 
 def test_conflicts_show_only_what_the_audience_may_see(env: Env) -> None:
     conflict = Conflict("refunds", (PUBLIC_DOC, ENG_DOC), "they disagree")
-    t = tools(env, FixedIndex([], [conflict]))
-    in_dm = json.loads(t.find_conflicts(headers(), meta(), "refunds"))
-    assert [s["doc_id"] for s in in_dm["conflicts"][0]["sources"]] == ["public-doc", "eng-doc"]
-    in_public = json.loads(t.find_conflicts(headers(), meta(HELP_IT, "O"), "refunds"))
-    assert [s["doc_id"] for s in in_public["conflicts"][0]["sources"]] == ["public-doc"]
+    knowledge_tools = tools(env, FixedIndex([], [conflict]))
+    in_dm = json.loads(knowledge_tools.find_conflicts(headers(), meta(), "refunds"))
+    assert [source["doc_id"] for source in in_dm["conflicts"][0]["sources"]] == ["public-doc", "eng-doc"]
+    in_public = json.loads(knowledge_tools.find_conflicts(headers(), meta(HELP_IT, "O"), "refunds"))
+    assert [source["doc_id"] for source in in_public["conflicts"][0]["sources"]] == ["public-doc"]
     assert in_public["held_back"] == 1
 
 
@@ -220,7 +224,7 @@ CLAIMS = FakeGraph(
 
 def test_who_owns_reports_disagreement(env: Env) -> None:
     result = json.loads(tools(env, FixedIndex([]), CLAIMS).who_owns(headers(), meta(), "billing"))
-    assert [c["who"] for c in result["claims"]] == ["team-eng-billing", "team-atlas", "sam.eng"]
+    assert [claim["who"] for claim in result["claims"]] == ["team-eng-billing", "team-atlas", "sam.eng"]
     assert result["disputed"] is True
     assert result["held_back"] == 0
     assert result["claims"][0]["evidence"][0]["visible_to"] == ["redmine:project:eng"]
@@ -229,34 +233,34 @@ def test_who_owns_reports_disagreement(env: Env) -> None:
 def test_who_owns_applies_the_audience_rule_to_evidence(env: Env) -> None:
     result = json.loads(tools(env, FixedIndex([]), CLAIMS).who_owns(headers(), meta(HELP_IT, "O"), "billing"))
     # The eng-only CODEOWNERS evidence is held back; sam.eng's claim had only eng-only evidence, so it goes.
-    assert [c["who"] for c in result["claims"]] == ["team-eng-billing", "team-atlas"]
-    assert [e["citation"] for e in result["claims"][0]["evidence"]] == ["http://p"]
+    assert [claim["who"] for claim in result["claims"]] == ["team-eng-billing", "team-atlas"]
+    assert [item["citation"] for item in result["claims"][0]["evidence"]] == ["http://p"]
     assert result["held_back"] == 2
     assert "public channel" in result["note"]
     assert env.audit.entries[-1].detail == "claims=2 held_back=2"
 
 
 def test_route_request_names_the_best_owner_and_channel(env: Env) -> None:
-    t = tools(env, FixedIndex([]), CLAIMS)
-    route = json.loads(t.route_request(headers(), meta(), "billing"))
+    knowledge_tools = tools(env, FixedIndex([]), CLAIMS)
+    route = json.loads(knowledge_tools.route_request(headers(), meta(), "billing"))
     assert (route["route_to"], route["channel"], route["other_claims"]) == (
         "team-eng-billing",
         "team-eng-billing",
         ["team-atlas", "sam.eng"],
     )
     assert route["evidence"] == ["http://c", "http://p"]
-    assert json.loads(t.route_request(headers(), meta(), "nothing"))["route_to"] is None
+    assert json.loads(knowledge_tools.route_request(headers(), meta(), "nothing"))["route_to"] is None
 
 
 def test_route_request_uses_only_evidence_the_audience_may_see(env: Env) -> None:
     only_eng = FakeGraph(
         {"x": [OwnerClaim("x", "sam.eng", (Evidence("assignee", "http://t", "a", ENG_ONLY),), 0.5)]}
     )
-    t = tools(env, FixedIndex([]), only_eng)
-    route = json.loads(t.route_request(headers(), meta(HELP_IT, "O"), "x"))
+    knowledge_tools = tools(env, FixedIndex([]), only_eng)
+    route = json.loads(knowledge_tools.route_request(headers(), meta(HELP_IT, "O"), "x"))
     assert route["route_to"] is None
     assert "direct message" in route["note"]
-    in_public = json.loads(t.route_request(headers(), meta(HELP_IT, "O"), "nothing"))
+    in_public = json.loads(knowledge_tools.route_request(headers(), meta(HELP_IT, "O"), "nothing"))
     assert in_public["note"] == "No owner is known for 'nothing'."
 
 

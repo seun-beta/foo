@@ -230,8 +230,8 @@ class OwnerClaim:
 
 
 class KnowledgeIndex(Protocol):
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int) -> list[SearchHit]:
-        """At most ``k`` hits inside ``scope`` that the requester can read (for a scheduled
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
+        """At most ``limit`` hits inside ``scope`` that the requester can read (for a scheduled
         ctx, only the scope applies). The audience rule (D-18) is applied by the caller."""
         ...
 

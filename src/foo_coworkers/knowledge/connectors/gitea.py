@@ -32,29 +32,31 @@ class Gitea:
 
     @cached_property
     def _orgs(self) -> list[str]:
-        return [o["username"] for o in gitea_pages(self.http, "/admin/orgs")]
+        return [org["username"] for org in gitea_pages(self.http, "/admin/orgs")]
 
     @cached_property
     def _repos(self) -> list[Any]:
         """Repos that may be indexed (restricted ones left out)."""
-        repos = [r for org in self._orgs for r in gitea_pages(self.http, f"/orgs/{org}/repos")]
-        return [r for r in repos if not self.denylist.blocks("gitea", r["full_name"])]
+        repos = [repo for org in self._orgs for repo in gitea_pages(self.http, f"/orgs/{org}/repos")]
+        return [repo for repo in repos if not self.denylist.blocks("gitea", repo["full_name"])]
 
     def identity(self) -> Identity:
         identity = Identity()
-        indexed = {r["full_name"] for r in self._repos}
-        everyone = [u["login"] for u in gitea_pages(self.http, "/admin/users")]
+        indexed = {repo["full_name"] for repo in self._repos}
+        everyone = [user["login"] for user in gitea_pages(self.http, "/admin/users")]
         for org in self._orgs:
             for team in gitea_pages(self.http, f"/orgs/{org}/teams"):
                 identity.groups.add(team["name"])
-                repos = [r["full_name"] for r in gitea_pages(self.http, f"/teams/{team['id']}/repos")]
-                members = [m["login"] for m in gitea_pages(self.http, f"/teams/{team['id']}/members")]
+                team_repos = gitea_pages(self.http, f"/teams/{team['id']}/repos")
+                repos = [repo["full_name"] for repo in team_repos]
+                team_members = gitea_pages(self.http, f"/teams/{team['id']}/members")
+                members = [member["login"] for member in team_members]
                 for repo in indexed.intersection(repos):
                     identity.memberships.update((login, f"gitea:repo:{repo}") for login in members)
         for repo in self._repos:
             principal = f"gitea:repo:{repo['full_name']}"
             collaborators = gitea_pages(self.http, f"/repos/{repo['full_name']}/collaborators")
-            readers = everyone if not repo["private"] else [c["login"] for c in collaborators]
+            readers = everyone if not repo["private"] else [user["login"] for user in collaborators]
             identity.memberships.update((login, principal) for login in readers)
         return identity
 
@@ -94,7 +96,7 @@ class Gitea:
                 return  # sorted newest first
             comments = gitea_pages(self.http, f"/repos/{name}/issues/{pull['number']}/comments")
             lines = [pull["title"], pull["body"] or ""]
-            lines += [f"{c['user']['login']}: {c['body']}" for c in comments]
+            lines += [f"{comment['user']['login']}: {comment['body']}" for comment in comments]
             yield Doc(
                 doc_id=f"gitea:pull:{name}:{pull['number']}",
                 source="gitea",

@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable
 
 from foo_coworkers.contracts import CallContext, Scope
+from foo_coworkers.db import fetch_value
 from foo_coworkers.knowledge import Knowledge, build
 from foo_coworkers.knowledge.clients import get
 from foo_coworkers.knowledge.crawl import crawl
@@ -27,7 +28,7 @@ def run_crawl(knowledge: Knowledge, args: argparse.Namespace, settings: Settings
     started = time.monotonic()
     index = knowledge.index
     report = crawl(knowledge.conn, index.connectors, index.embedder, settings, full=args.full)
-    report["chunks"] = knowledge.conn.execute("select count(*) from knowledge.chunks").fetchone()
+    report["chunks"] = fetch_value(knowledge.conn, "select count(*) from knowledge.chunks")
     report["seconds"] = round(time.monotonic() - started, 1)
     print(json.dumps(report, indent=2, default=str))
 
@@ -48,7 +49,9 @@ def dm_as(knowledge: Knowledge, username: str) -> CallContext:
 def run_search(knowledge: Knowledge, args: argparse.Namespace, settings: Settings) -> None:
     ctx = dm_as(knowledge, args.username)
     scope = Scope(sources=settings.knowledge.cli_sources)
-    for hit in knowledge.index.search(args.text, ctx=ctx, scope=scope, k=settings.knowledge.search_results):
+    for hit in knowledge.index.search(
+        args.text, ctx=ctx, scope=scope, limit=settings.knowledge.search_results
+    ):
         flags = f" STALE({hit.stale_reason})" if hit.stale else ""
         flags += f" DISPUTED x{len(hit.conflicts_with)}" if hit.conflicts_with else ""
         print(f"{hit.score:.4f} {hit.updated_at:%Y-%m-%d} {hit.title}{flags}\n        {hit.url}")

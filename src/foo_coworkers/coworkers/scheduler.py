@@ -111,9 +111,9 @@ def run_scheduled(
         metadata={"coworker": config.name, "owner": config.owner, "trigger": "schedule"},
     ) as span:
         wanted = schedule.title_contains.lower()
-        hits = [h for h in index.stale(ctx=ctx, scope=config.scope) if wanted in h.title.lower()]
+        hits = [hit for hit in index.stale(ctx=ctx, scope=config.scope) if wanted in hit.title.lower()]
         readers = access.readers(ctx)
-        visible = [h for h in hits if access.all_can_read(readers, h.visibility)]
+        visible = [hit for hit in hits if access.all_can_read(readers, hit.visibility)]
         message = stale_report(visible, display_name=template.display_name)
         post_id = post(
             bot_user_id=config.bot_user_id,
@@ -123,7 +123,7 @@ def run_scheduled(
         )
         span.update(
             output={"post_id": post_id, "message": message},
-            metadata={"hits": len(hits), "visible": len(visible), "stale": sum(h.stale for h in visible)},
+            metadata={"hits": len(hits), "visible": len(visible), "stale": sum(hit.stale for hit in visible)},
         )
     registry.finish_run(config.name, key, post_id)
     return post_id
@@ -140,12 +140,12 @@ def run_due(
 ) -> list[str]:
     """Run every scheduled template whose current period has no report yet."""
     posted = []
-    for t in templates:
-        if t.schedule is None:
+    for template in templates:
+        if template.schedule is None:
             continue
-        channel = admin.channel(admin.team_id(t.schedule.team), t.schedule.channel)
+        channel = admin.channel(admin.team_id(template.schedule.team), template.schedule.channel)
         post_id = run_scheduled(
-            t,
+            template,
             index=index,
             access=access,
             registry=registry,

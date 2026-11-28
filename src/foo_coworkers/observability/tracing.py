@@ -4,7 +4,7 @@
 
     with tracing.span("search_knowledge", ctx=ctx, as_type="tool", input=args) as span:
         hits = ...
-        span.update(output=[h.doc_id for h in hits])
+        span.update(output=[hit.doc_id for hit in hits])
 
 ``ctx`` sets the trace's user (the requester's username) and session (the channel id),
 so Langfuse can group a coworker's runs per person and per conversation. Spans nest:
@@ -29,11 +29,11 @@ SpanType = Literal["span", "tool", "retriever", "agent", "chain", "evaluator"]
 
 @lru_cache(maxsize=1)
 def client() -> Langfuse:
-    s = get_settings()
+    settings = get_settings()
     return Langfuse(
-        public_key=s.langfuse_public_key,
-        secret_key=s.langfuse_secret_key,
-        base_url=s.langfuse_url,
+        public_key=settings.langfuse_public_key,
+        secret_key=settings.langfuse_secret_key,
+        base_url=settings.langfuse_url,
     )
 
 
@@ -49,16 +49,16 @@ def span(
     """Open a Langfuse observation; yields it so the caller can ``update(output=...)``."""
     with client().start_as_current_observation(
         name=name, as_type=as_type, input=input, metadata=metadata
-    ) as obs:
+    ) as observation:
         if ctx is None:
-            yield obs
+            yield observation
         else:
             with propagate_attributes(
                 user_id=ctx.username,
                 session_id=ctx.channel_id,
                 metadata={"bot_user_id": ctx.bot_user_id, "channel_type": ctx.channel_type},
             ):
-                yield obs
+                yield observation
 
 
 def flush() -> None:

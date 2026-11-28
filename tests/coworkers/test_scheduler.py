@@ -54,12 +54,12 @@ class FakeIndex:
     def __init__(self) -> None:
         self.calls: list[tuple[CallContext, Scope]] = []
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int) -> list[SearchHit]:
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
         raise AssertionError("the scheduler lists stale items, it doesn't search")
 
     def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
         self.calls.append((ctx, scope))
-        return [h for h in HITS if h.stale]
+        return [hit for hit in HITS if hit.stale]
 
     def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         return []

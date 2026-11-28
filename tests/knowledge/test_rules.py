@@ -20,11 +20,11 @@ RECENT = datetime(2026, 9, 1, tzinfo=UTC)
 
 
 def test_chunks_carry_the_title_and_respect_the_size() -> None:
-    body = "\n".join(f"line {i} " + "x" * 90 for i in range(40))
+    body = "\n".join(f"line {number} " + "x" * 90 for number in range(40))
     pieces = chunk("Runbook: identity", body, KNOWLEDGE.chunk_chars)
     assert len(pieces) > 1
-    assert all(p.startswith("Runbook: identity\n") for p in pieces)
-    assert all(len(p) <= KNOWLEDGE.chunk_chars + len("Runbook: identity\n") for p in pieces)
+    assert all(piece.startswith("Runbook: identity\n") for piece in pieces)
+    assert all(len(piece) <= KNOWLEDGE.chunk_chars + len("Runbook: identity\n") for piece in pieces)
     assert chunk("Empty", "", KNOWLEDGE.chunk_chars) == ["Empty"]
 
 
@@ -96,14 +96,14 @@ def test_catalog_entries_contradicted_by_codeowners_are_stale() -> None:
              "a: Who owns billing? The catalog says team-atlas but I don't think that team exists anymore"),
     ]  # fmt: skip
     rows = build_evidence(docs, {"team-eng-billing", "team-eng-checkout"}, NOW, OWNERSHIP)
-    by = {(r.entity, r.who, r.kind): r for r in rows}
-    assert not by[("billing", "team-eng-billing", "codeowners")].stale
-    atlas = by[("billing", "team-atlas", "catalog")]
+    by_key = {(row.entity, row.who, row.kind): row for row in rows}
+    assert not by_key[("billing", "team-eng-billing", "codeowners")].stale
+    atlas = by_key[("billing", "team-atlas", "catalog")]
     assert atlas.stale and "dissolved" in atlas.detail and "contradicted" in atlas.detail
-    assert by[("billing", "team-atlas", "readme")].stale
-    assert not by[("checkout", "team-eng-checkout", "catalog")].stale
-    assert by[("billing", "lee.kowalski", "assignee")].weight < 0.2
-    assert by[("billing", "team-atlas", "chat")].disputes
+    assert by_key[("billing", "team-atlas", "readme")].stale
+    assert not by_key[("checkout", "team-eng-checkout", "catalog")].stale
+    assert by_key[("billing", "lee.kowalski", "assignee")].weight < 0.2
+    assert by_key[("billing", "team-atlas", "chat")].disputes
 
 
 def _hit(source: Source, container: str, title: str) -> SearchHit:
@@ -181,7 +181,7 @@ def test_the_team_channel_is_evidence_anyone_on_the_team_can_see() -> None:
                "b: hi", RECENT, None, ["mm:team:foo"], None),
     ]  # fmt: skip
     rows = build_evidence(docs, set(), NOW, OWNERSHIP)
-    channel = next(r for r in rows if r.who == "team-eng-billing")
+    channel = next(row for row in rows if row.who == "team-eng-billing")
     assert (channel.entity, channel.kind, channel.doc_id) == ("billing", "chat", "mattermost:thread:new")
     assert channel.url == "http://mm/foo/channels/team-eng-billing" and channel.visibility == ["mm:team:foo"]
-    assert not channel.stale and next(r for r in rows if r.who == "team-atlas").stale
+    assert not channel.stale and next(row for row in rows if row.who == "team-atlas").stale

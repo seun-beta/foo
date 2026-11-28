@@ -83,7 +83,7 @@ def parse(data: dict[str, Any], instructions: str) -> Template:
         instructions=instructions.strip(),
         channels=_access_rule(data["channels"]),
         users=_access_rule(data["users"]),
-        tools={str(url): tuple(str(t) for t in names) for url, names in data["tools"].items()},
+        tools={str(url): tuple(str(tool) for tool in names) for url, names in data["tools"].items()},
         scope=scope_from_dict(data["scope"]),
         schedule=Schedule(**schedule) if schedule else None,
     )
@@ -93,7 +93,7 @@ def _access_rule(data: dict[str, Any]) -> AccessRule:
     access = data["access"]
     if access not in ACCESS:
         raise ValueError(f"unknown access {access!r}")
-    names = tuple(str(n) for n in data.get("names", ()))
+    names = tuple(str(name) for name in data.get("names", ()))
     if access in ("allow", "block") and not names:
         raise ValueError(f"access {access!r} needs names")
     return AccessRule(access=access, names=names)

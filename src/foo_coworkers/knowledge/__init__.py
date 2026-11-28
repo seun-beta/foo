@@ -3,7 +3,7 @@ principals, the ownership graph and live access checks.
 
     from foo_coworkers.knowledge import build
     knowledge = build(get_settings())
-    knowledge.index.search("who owns billing?", ctx=ctx, scope=scope, k=8)
+    knowledge.index.search("who owns billing?", ctx=ctx, scope=scope, limit=8)
     knowledge.graph.who_owns("billing", ctx=ctx)
     knowledge.access.all_can_read(knowledge.access.readers(ctx), hit.visibility)
 """
