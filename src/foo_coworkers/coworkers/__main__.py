@@ -7,6 +7,7 @@ python -m foo_coworkers.coworkers scheduler [--once]  post due scheduled reports
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 
 from foo_coworkers.coworkers import scheduler, templates
 from foo_coworkers.coworkers.mattermost import Mattermost
@@ -56,14 +57,18 @@ def run_scheduler(once: bool) -> None:
             scheduler.loop(run_due, settings.coworkers.poll_seconds)
 
 
+COMMANDS: dict[tuple[str, ...], Callable[[], None]] = {
+    ("provision",): provision,
+    ("scheduler",): lambda: run_scheduler(once=False),
+    ("scheduler", "--once"): lambda: run_scheduler(once=True),
+}
+
+
 def main() -> None:
-    args = sys.argv[1:]
-    if args == ["provision"]:
-        provision()
-    elif args in (["scheduler"], ["scheduler", "--once"]):
-        run_scheduler(once="--once" in args)
-    else:
+    command = COMMANDS.get(tuple(sys.argv[1:]))
+    if command is None:
         sys.exit(USAGE)
+    command()
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ repo's docs (D-47), and evidence naming more than one owning team.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from math import log1p
@@ -39,6 +40,11 @@ from foo_coworkers.knowledge.store import Conn, delete_document
 from foo_coworkers.settings import KnowledgeSettings
 
 WORD = re.compile(r"[\w./-]+")
+TITLE_PREFIX: dict[str, re.Pattern[str]] = {
+    "redmine": re.compile(r"^#\d+\s+"),  # the ticket number: "#123 "
+    "mattermost": re.compile(r"^~[\w-]+:\s*"),  # the channel: "~help-it: "
+}
+RUNBOOK_TITLE = "Runbook: "  # wiki runbook pages are "Runbook: <service>"
 
 
 @dataclass(frozen=True)
@@ -123,11 +129,9 @@ def activity(inbound_links: int, settings: KnowledgeSettings) -> float:
 def title_words(source: str, title: str) -> set[str]:
     """The words of a title without its ticket number or channel prefix
     ("#123 SaaS review: ..." and "~help-it: Who approves ..." keep only the text)."""
-    if source == "redmine":
-        title = re.sub(r"^#\d+\s+", "", title)
-    elif source == "mattermost":
-        title = re.sub(r"^~[\w-]+:\s*", "", title)
-    return set(WORD.findall(title.lower()))
+    prefix = TITLE_PREFIX.get(source)
+    text = prefix.sub("", title) if prefix else title
+    return set(WORD.findall(text.lower()))
 
 
 def near_duplicate(source: str, container: str, title: str, hit: SearchHit, similar_title: float) -> bool:
@@ -342,7 +346,7 @@ class PgKnowledgeIndex:
             " and split_part(d.container, '/', 2) = %(service)s"
             " and split_part(d.doc_id, ':', 4) = any(%(files)s::text[]))) order by d.doc_id",
             {
-                "title": f"Runbook: {service}",
+                "title": RUNBOOK_TITLE + service,
                 "service": service,
                 "files": list(REPO_FILES),
                 **scope_sql.params,
@@ -414,17 +418,31 @@ def repo_path(doc_id: str) -> str:
     return doc_id.split(":", 3)[3]
 
 
+def wiki_runbook_service(hit: SearchHit) -> str | None:
+    """The service of a wiki page ``Runbook: <service>``."""
+    return hit.title.removeprefix(RUNBOOK_TITLE) if hit.title.startswith(RUNBOOK_TITLE) else None
+
+
+def repo_runbook_service(hit: SearchHit) -> str | None:
+    """The service (the repo name) of a repo runbook or credentials doc."""
+    is_runbook = hit.doc_id.startswith("gitea:file:") and repo_path(hit.doc_id) in REPO_FILES
+    return hit.container.split("/")[-1] if is_runbook else None
+
+
+RUNBOOK_SERVICE: dict[str, Callable[[SearchHit], str | None]] = {
+    "bookstack": wiki_runbook_service,
+    "gitea": repo_runbook_service,
+}
+"""Per source, how to tell which service a runbook hit is about (None: not a runbook)."""
+
+
 def runbook_services(hits: list[SearchHit]) -> list[str]:
     """Services whose wiki runbook or repo runbook/credentials doc is among ``hits``."""
     services: list[str] = []
     for hit in hits:
-        if hit.source == "bookstack" and hit.title.startswith("Runbook: "):
-            service = hit.title.removeprefix("Runbook: ")
-        elif hit.doc_id.startswith("gitea:file:") and repo_path(hit.doc_id) in REPO_FILES:
-            service = hit.container.split("/")[-1]
-        else:
-            continue
-        if service not in services:
+        service_of = RUNBOOK_SERVICE.get(hit.source)
+        service = service_of(hit) if service_of else None
+        if service is not None and service not in services:
             services.append(service)
     return services
 

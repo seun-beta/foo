@@ -101,28 +101,28 @@ def in_any(part: str, texts: list[str]) -> bool:
     return any(part in text for text in texts)
 
 
-def check_knowledge(case: Case, backends: Backends) -> tuple[bool, str]:
-    kind = case["kind"]
-    if kind == "conflict":
-        return check_conflict(case, backends)
-    if kind == "stale_list":
-        return check_stale_list(case, backends)
+def check_search(case: Case, backends: Backends) -> tuple[bool, str]:
+    """A visible result's url contains one of ``expect_any_url``."""
+    urls = [hit.url for hit in visible_hits(case, backends, case["query"])]
+    ok = any(want in url for want in case["expect_any_url"] for url in urls)
+    return ok, f"top urls: {urls[: get_settings().evals.top_urls_shown]}"
+
+
+def check_stale(case: Case, backends: Backends) -> tuple[bool, str]:
+    """Every ``expect_stale`` result is flagged stale; every ``expect_fresh`` one is found and not."""
     hits = visible_hits(case, backends, case["query"])
     urls = [hit.url for hit in hits]
-    if kind == "search":
-        ok = any(want in url for want in case["expect_any_url"] for url in urls)
-        return ok, f"top urls: {urls[: get_settings().evals.top_urls_shown]}"
-    if kind == "stale":
-        stale = [hit.url for hit in hits if hit.stale]
-        missing = [want for want in case["expect_stale"] if not in_any(want, stale)]
-        wrongly = [
-            want for want in case.get("expect_fresh", []) if not in_any(want, urls) or in_any(want, stale)
-        ]
-        return not missing and not wrongly, f"not flagged: {missing}; fresh missing or flagged: {wrongly}"
-    if kind == "permission":
-        leaked = [url for url in urls if contains_any(url, case["forbid_url"])]
-        return not leaked, f"leaked: {leaked}"
-    raise ValueError(f"unknown kind {kind!r}")
+    stale = [hit.url for hit in hits if hit.stale]
+    missing = [want for want in case["expect_stale"] if not in_any(want, stale)]
+    wrongly = [want for want in case.get("expect_fresh", []) if not in_any(want, urls) or in_any(want, stale)]
+    return not missing and not wrongly, f"not flagged: {missing}; fresh missing or flagged: {wrongly}"
+
+
+def check_permission(case: Case, backends: Backends) -> tuple[bool, str]:
+    """No visible result's url contains one of ``forbid_url``."""
+    urls = [hit.url for hit in visible_hits(case, backends, case["query"])]
+    leaked = [url for url in urls if contains_any(url, case["forbid_url"])]
+    return not leaked, f"leaked: {leaked}"
 
 
 def check_conflict(case: Case, backends: Backends) -> tuple[bool, str]:
@@ -147,6 +147,23 @@ def check_stale_list(case: Case, backends: Backends) -> tuple[bool, str]:
     missing = [want for want in case["expect_stale"] if not in_any(want, urls)]
     wrongly = [want for want in case.get("expect_fresh", []) if in_any(want, urls)]
     return not missing and not wrongly, f"not listed: {missing}; fresh but listed: {wrongly}"
+
+
+KNOWLEDGE_CHECKS: dict[str, Callable[[Case, Backends], tuple[bool, str]]] = {
+    "search": check_search,
+    "stale": check_stale,
+    "permission": check_permission,
+    "conflict": check_conflict,
+    "stale_list": check_stale_list,
+}
+"""A knowledge case's ``kind`` -> its check."""
+
+
+def check_knowledge(case: Case, backends: Backends) -> tuple[bool, str]:
+    kind = case["kind"]
+    if kind not in KNOWLEDGE_CHECKS:
+        raise ValueError(f"unknown kind {kind!r}")
+    return KNOWLEDGE_CHECKS[kind](case, backends)
 
 
 def check_ownership(case: Case, backends: Backends) -> tuple[bool, str]:
