@@ -1,14 +1,12 @@
-"""The pure rules: chunking, staleness, disputes, ownership parsing and the denylist."""
+"""The pure rules: chunking, staleness, disputes and ownership parsing."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from foo_coworkers.knowledge.denylist import is_denied
 from foo_coworkers.knowledge.embed import CHUNK_CHARS, chunk
 from foo_coworkers.knowledge.ownership import DocRow, build_evidence, catalog_rows, codeowners, mentions
 from foo_coworkers.knowledge.signals import dispute_line, staleness, urls
-from foo_coworkers.settings import get_settings
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 RECENT = datetime(2026, 9, 1, tzinfo=UTC)
@@ -69,6 +67,8 @@ def test_catalog_entries_contradicted_by_codeowners_are_stale() -> None:
              "* @foo/team-eng-billing\n# was: @foo/team-atlas (team dissolved)\n"),
         _doc("gitea:file:foo/checkout:CODEOWNERS", "gitea", "foo/checkout", "foo/checkout: CODEOWNERS",
              "* @foo/team-eng-checkout\n"),
+        _doc("gitea:file:foo/billing:README.md", "gitea", "foo/billing", "foo/billing: README.md",
+             "# billing\n\nOwned by **team-atlas**. On-call: ~incidents.\n"),
         _doc("bookstack:page:10", "bookstack", "engineering-handbook", "Service Catalog",
              "| Service | Owner |\n|---|---|\n| billing | team-atlas |\n| checkout | team-eng-checkout |\n"),
         _doc("redmine:issue:1", "redmine", "eng", "#1 Flaky test in billing", "", owner="lee.kowalski"),
@@ -80,18 +80,7 @@ def test_catalog_entries_contradicted_by_codeowners_are_stale() -> None:
     assert not by[("billing", "team-eng-billing", "codeowners")].stale
     atlas = by[("billing", "team-atlas", "catalog")]
     assert atlas.stale and "dissolved" in atlas.detail and "contradicted" in atlas.detail
+    assert by[("billing", "team-atlas", "readme")].stale
     assert not by[("checkout", "team-eng-checkout", "catalog")].stale
     assert by[("billing", "lee.kowalski", "assignee")].weight < 0.2
     assert by[("billing", "team-atlas", "chat")].disputes
-
-
-def test_denylist_defaults() -> None:
-    settings = get_settings()
-    for channel in ("payroll", "hr-cases", "security-private", "exec-private", "team-exec-staff"):
-        assert is_denied(settings, "mattermost", channel)
-    assert not is_denied(settings, "mattermost", "team-eng-security-appsec")
-    assert not is_denied(settings, "mattermost", "team-legal-ip")
-    assert is_denied(settings, "bookstack", "people-ops-confidential")
-    assert not is_denied(settings, "bookstack", "people-ops")
-    assert is_denied(settings, "redmine", "security") and is_denied(settings, "redmine", "people")
-    assert not is_denied(settings, "redmine", "eng")

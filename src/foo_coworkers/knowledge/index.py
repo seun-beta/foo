@@ -219,7 +219,7 @@ class PgKnowledgeIndex:
             return None
         doc_ids = self.conn.execute(
             "select distinct doc_id from knowledge.ownership_evidence"
-            " where entity = %s and kind in ('codeowners', 'catalog')",
+            " where entity = %s and kind in ('codeowners', 'readme', 'catalog')",
             (claims[0].entity,),
         ).fetchall()
         hits = self._readable_hits([r[0] for r in doc_ids], ctx, scope)

@@ -14,30 +14,27 @@ from datetime import UTC, datetime
 from typing import Any
 
 from foo_coworkers.contracts import Source
+from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge import ownership, signals, store
 from foo_coworkers.knowledge.connectors import Connector
-from foo_coworkers.knowledge.denylist import is_denied
 from foo_coworkers.knowledge.embed import Embedder
 from foo_coworkers.knowledge.store import Conn
-from foo_coworkers.settings import Settings
 
 
 def crawl(
-    conn: Conn, connectors: dict[Source, Connector], embedder: Embedder, settings: Settings, *, full: bool
+    conn: Conn, connectors: dict[Source, Connector], embedder: Embedder, *, full: bool
 ) -> dict[str, Any]:
     report: dict[str, Any] = {}
     for source, connector in connectors.items():
-        report[source] = crawl_source(conn, connector, embedder, settings, full=full)
+        report[source] = crawl_source(conn, connector, embedder, full=full)
     now = datetime.now(UTC)
-    report["purged"] = store.purge_denied(conn, settings)
+    report["purged"] = store.purge_denied(conn, DEFAULT_DENYLIST)
     report["signals"] = signals.refresh(conn, now)
     report["ownership_evidence"] = ownership.rebuild(conn, now)
     return report
 
 
-def crawl_source(
-    conn: Conn, connector: Connector, embedder: Embedder, settings: Settings, *, full: bool
-) -> dict[str, Any]:
+def crawl_source(conn: Conn, connector: Connector, embedder: Embedder, *, full: bool) -> dict[str, Any]:
     source = connector.source
     since = None if full else store.last_success(conn, source)
     if not full and since is None:
@@ -48,7 +45,7 @@ def crawl_source(
     try:
         identity = connector.identity()
         store.replace_identity(conn, source, identity)
-        docs = [d for d in connector.documents(since) if not is_denied(settings, source, d.container)]
+        docs = [d for d in connector.documents(since) if not DEFAULT_DENYLIST.blocks(source, d.container)]
         embedded = store.upsert_documents(conn, docs, embedder)
         deleted = store.delete_missing(conn, source, {d.doc_id for d in docs}) if full else 0
     except Exception as error:

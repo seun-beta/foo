@@ -16,9 +16,9 @@ from typing import Any
 import httpx
 
 from foo_coworkers.contracts import Source
+from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge.clients import Clients, bookstack_pages, get
 from foo_coworkers.knowledge.connectors.base import Check
-from foo_coworkers.knowledge.denylist import is_denied
 from foo_coworkers.knowledge.model import Doc, Identity
 
 EMAIL_DOMAIN = "@foo.example"
@@ -55,7 +55,7 @@ class BookStack:
 
     def documents(self, since: datetime | None) -> Iterator[Doc]:
         for page in bookstack_pages(self.http, "/pages"):
-            if page["draft"] or is_denied(self.settings, "bookstack", page["book_slug"]):
+            if page["draft"] or DEFAULT_DENYLIST.blocks("bookstack", page["book_slug"]):
                 continue
             if since and datetime.fromisoformat(page["updated_at"]) <= since:
                 continue
@@ -95,7 +95,7 @@ class BookStack:
         response.raise_for_status()
         page = response.json()
         book = get(self.http, f"/books/{page['book_id']}")
-        if is_denied(self.settings, "bookstack", book["slug"]):
+        if DEFAULT_DENYLIST.blocks("bookstack", book["slug"]):
             return "gone"
         if username is None:
             return "ok"

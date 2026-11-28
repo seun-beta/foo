@@ -10,10 +10,9 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from foo_coworkers.contracts import Source
-from foo_coworkers.knowledge.denylist import is_denied
+from foo_coworkers.denylist import Denylist
 from foo_coworkers.knowledge.embed import Embedder, chunk
 from foo_coworkers.knowledge.model import Doc, Identity
-from foo_coworkers.settings import Settings
 
 Conn = psycopg.Connection[Any]
 
@@ -81,10 +80,10 @@ def delete_document(conn: Conn, doc_id: str) -> None:
         conn.execute("delete from knowledge.documents where doc_id = %s", (doc_id,))
 
 
-def purge_denied(conn: Conn, settings: Settings) -> int:
+def purge_denied(conn: Conn, denylist: Denylist) -> int:
     """Remove anything that matches the denylist now (it may have changed)."""
     rows = conn.execute("select doc_id, source, container from knowledge.documents").fetchall()
-    denied = [r[0] for r in rows if is_denied(settings, r[1], r[2])]
+    denied = [r[0] for r in rows if denylist.blocks(r[1], r[2])]
     with conn.transaction():
         conn.execute("delete from knowledge.documents where doc_id = any(%s::text[])", (denied,))
     return len(denied)

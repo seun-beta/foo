@@ -13,9 +13,9 @@ from functools import cached_property
 from typing import Any
 
 from foo_coworkers.contracts import Source
+from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge.clients import Clients, get, gitea_pages
 from foo_coworkers.knowledge.connectors.base import Check
-from foo_coworkers.knowledge.denylist import is_denied
 from foo_coworkers.knowledge.model import Doc, Identity
 
 
@@ -38,7 +38,7 @@ class Gitea:
     def _repos(self) -> list[Any]:
         """Repos that may be indexed (restricted ones left out)."""
         repos = [r for org in self._orgs for r in gitea_pages(self.http, f"/orgs/{org}/repos")]
-        return [r for r in repos if not is_denied(self.settings, "gitea", r["full_name"])]
+        return [r for r in repos if not DEFAULT_DENYLIST.blocks("gitea", r["full_name"])]
 
     def identity(self) -> Identity:
         identity = Identity()
@@ -109,7 +109,7 @@ class Gitea:
 
     def check(self, doc_id: str, username: str | None) -> Check:
         _, kind, repo, item = doc_id.split(":", 3)
-        if is_denied(self.settings, "gitea", repo):
+        if DEFAULT_DENYLIST.blocks("gitea", repo):
             return "gone"
         path = f"/repos/{repo}/contents/{item}" if kind == "file" else f"/repos/{repo}/pulls/{item}"
         response = self.http.get(path)

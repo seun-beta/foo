@@ -4,16 +4,17 @@ Evidence is rebuilt from the indexed documents after every crawl:
 
 - CODEOWNERS (weight 0.9): the current truth; ``# was: @org/team (team dissolved)``
   comments mark dissolved teams;
+- the repo README's "Owned by **team**" line (0.6);
 - the Service Catalog wiki table (0.4);
 - Redmine assignees of issues that name the service (0.15 each: a person who works
   on it, not an owning team);
 - chat threads that mention the service, an ownership word and a claimed owner
   (0.2), or that dispute that owner ("I don't think that team exists anymore").
 
-The repo README's "Owned by" line is not used yet: ``Evidence.kind`` has no
-"readme" value (contract change requested). Weights halve every two years of age.
-Catalog evidence is stale when it names a team that no longer exists (no Gitea team
-or channel of that name) or when CODEOWNERS says otherwise; a claim resting only on
+Weights halve every two years of age. README and catalog evidence is stale when it
+names a team that no longer exists (no Gitea team or channel of that name) or when
+CODEOWNERS says otherwise (the D-13 order: CODEOWNERS > README > catalog); a claim
+resting only on
 stale evidence is stale. Evidence keeps its document's visibility, so a requester
 only sees claims backed by what they can read.
 """
@@ -30,8 +31,9 @@ from foo_coworkers.contracts import CallContext, Evidence, OwnerClaim
 from foo_coworkers.knowledge.access import principals_of
 from foo_coworkers.knowledge.store import Conn
 
-Kind = Literal["codeowners", "catalog", "assignee", "chat"]
-WEIGHTS: dict[Kind, float] = {"codeowners": 0.9, "catalog": 0.4, "assignee": 0.15, "chat": 0.2}
+Kind = Literal["codeowners", "catalog", "readme", "assignee", "chat"]
+WEIGHTS: dict[Kind, float] = {"codeowners": 0.9, "readme": 0.6, "catalog": 0.4, "assignee": 0.15, "chat": 0.2}
+OWNED_BY = re.compile(r"owned by\s+\**@?([\w./-]+?)\**[\s.]", re.IGNORECASE)
 HALF_LIFE_DAYS = 730
 MAX_PERSON_CLAIMS = 3
 DISSOLVED = re.compile(r"@[\w-]+/([\w-]+)\s*\((?:team )?dissolved\)", re.IGNORECASE)
@@ -128,6 +130,10 @@ def build_evidence(docs: list[DocRow], groups: set[str], now: datetime) -> list[
             rows += [
                 _row(d, entity, w, "codeowners", f"CODEOWNERS of {d.container}: @{w}", now) for w in owners
             ]
+        elif d.doc_id.startswith("gitea:file:") and d.title.endswith(": README.md"):
+            entity = d.container.split("/")[-1]
+            for who in OWNED_BY.findall(d.body):
+                rows.append(_row(d, entity, who, "readme", f"README of {d.container}: owned by {who}", now))
         elif d.source == "bookstack":
             note = f" ({d.stale_reason})" if d.stale_reason else ""
             for service, who in catalog_rows(d.body):
@@ -155,10 +161,10 @@ def build_evidence(docs: list[DocRow], groups: set[str], now: datetime) -> list[
 
 
 def _mark_stale(row: Row, current: set[str], groups: set[str], dissolved: set[str]) -> Row:
-    """Flag a catalog entry whose team is gone or that CODEOWNERS contradicts. The
+    """Flag a README or catalog entry whose team is gone or that CODEOWNERS contradicts. The
     reason names no other document's content: the requester may not be able to read
     the CODEOWNERS file."""
-    if row.kind != "catalog":
+    if row.kind not in ("readme", "catalog"):
         return row
     reasons = []
     if row.who in dissolved:

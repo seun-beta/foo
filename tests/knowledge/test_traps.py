@@ -68,7 +68,7 @@ def test_codeowners_beats_the_stale_catalog(crawled: Knowledge) -> None:
         assert claims[0].channel == current  # route requests to the team's channel
         old = next(c for c in claims if c.who == legacy)
         assert old.stale and old.channel is None and old.confidence < claims[0].confidence
-        assert any(e.kind == "catalog" and e.stale for e in old.evidence)
+        assert {e.kind for e in old.evidence if e.stale} >= {"readme", "catalog"}
 
 
 def test_an_agreed_owner_has_no_conflict(crawled: Knowledge) -> None:
@@ -83,4 +83,5 @@ def test_conflicts_report_the_ownership_disagreement(crawled: Knowledge) -> None
     conflicts = crawled.index.conflicts("who owns webhooks", ctx=LEE, scope=ALL)
     conflict = next(c for c in conflicts if c.summary.startswith("Owner of webhooks"))
     assert "team-eng-webhooks" in conflict.summary and "team-atlas" in conflict.summary
-    assert {h.title for h in conflict.hits} == {"foo/webhooks: CODEOWNERS", "Service Catalog"}
+    titles = {h.title for h in conflict.hits}
+    assert titles == {"foo/webhooks: CODEOWNERS", "foo/webhooks: README.md", "Service Catalog"}

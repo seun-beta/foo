@@ -15,9 +15,9 @@ from functools import cached_property
 from typing import Any
 
 from foo_coworkers.contracts import Source
+from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge.clients import Clients, get, mm_pages
 from foo_coworkers.knowledge.connectors.base import Check
-from foo_coworkers.knowledge.denylist import is_denied
 from foo_coworkers.knowledge.model import Doc, Identity
 
 
@@ -48,7 +48,7 @@ class Mattermost:
         return [
             c
             for c in mm_pages(self.http, "/channels")
-            if c["type"] in ("O", "P") and not is_denied(self.settings, "mattermost", c["name"])
+            if c["type"] in ("O", "P") and not DEFAULT_DENYLIST.blocks("mattermost", c["name"])
         ]
 
     @cached_property
@@ -128,7 +128,7 @@ class Mattermost:
             return "gone"
         response.raise_for_status()
         channel = get(self.http, f"/channels/{response.json()['channel_id']}")
-        if is_denied(self.settings, "mattermost", channel["name"]):
+        if DEFAULT_DENYLIST.blocks("mattermost", channel["name"]):
             return "gone"
         if username is None:
             return "ok"

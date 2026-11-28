@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
+from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge import Knowledge, connect, ownership, signals
 from foo_coworkers.knowledge.crawl import crawl, crawl_source
-from foo_coworkers.knowledge.denylist import is_denied
 from foo_coworkers.knowledge.store import purge_denied
 from foo_coworkers.settings import Settings
 from tests.knowledge.conftest import ALL, dm, scratch_database
@@ -25,7 +26,7 @@ def test_full_crawl_covers_every_source(crawl_report: dict[str, Any]) -> None:
 
 def test_incremental_after_full(crawled: Knowledge, scratch_settings: Settings) -> None:
     index = crawled.index
-    report = crawl(crawled.conn, index.connectors, index.embedder, scratch_settings, full=False)
+    report = crawl(crawled.conn, index.connectors, index.embedder, full=False)
     assert all(report[s]["embedded"] == 0 for s in ("bookstack", "redmine", "gitea"))
 
 
@@ -33,12 +34,12 @@ def test_incremental_refuses_without_a_full_crawl(knowledge: Knowledge) -> None:
     with scratch_database() as empty, connect(empty) as conn:
         connector = knowledge.index.connectors["bookstack"]
         with pytest.raises(RuntimeError, match="run a full crawl first"):
-            crawl_source(conn, connector, knowledge.index.embedder, empty, full=False)
+            crawl_source(conn, connector, knowledge.index.embedder, full=False)
 
 
 def test_restricted_content_is_never_indexed(crawled: Knowledge, scratch_settings: Settings) -> None:
     rows = crawled.conn.execute("select source, container, body from knowledge.documents").fetchall()
-    assert not [r for r in rows if is_denied(scratch_settings, r[0], r[1])]
+    assert not [r for r in rows if DEFAULT_DENYLIST.blocks(r[0], r[1])]
     containers = {(r[0], r[1]) for r in rows}
     for channel in ("payroll", "hr-cases", "security-private", "exec-private", "team-exec-staff"):
         assert ("mattermost", channel) not in containers
@@ -68,14 +69,14 @@ def test_people_ops_member_cannot_find_the_confidential_book(crawled: Knowledge)
 
 
 def test_purge_removes_newly_denied_content(crawled: Knowledge, scratch_settings: Settings) -> None:
-    stricter = scratch_settings.model_copy(update={"deny_bookstack_books": ("legal",)})
+    stricter = replace(DEFAULT_DENYLIST, books=DEFAULT_DENYLIST.books | {"legal"})
     before = crawled.conn.execute(
         "select count(*) from knowledge.documents where source = 'bookstack' and container = 'legal'"
     ).fetchone()
     assert before is not None and before[0] > 0
     assert purge_denied(crawled.conn, stricter) == before[0]
     index = crawled.index
-    crawl_source(crawled.conn, index.connectors["bookstack"], index.embedder, scratch_settings, full=True)
+    crawl_source(crawled.conn, index.connectors["bookstack"], index.embedder, full=True)
     signals.refresh(crawled.conn, datetime.now(UTC))  # links to the purged pages went with them
     ownership.rebuild(crawled.conn, datetime.now(UTC))
     after = crawled.conn.execute(

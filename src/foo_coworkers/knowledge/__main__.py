@@ -42,7 +42,7 @@ def main() -> None:
         if args.command == "crawl":
             started = time.monotonic()
             index = knowledge.index
-            report = crawl(knowledge.conn, index.connectors, index.embedder, get_settings(), full=args.full)
+            report = crawl(knowledge.conn, index.connectors, index.embedder, full=args.full)
             report["chunks"] = knowledge.conn.execute("select count(*) from knowledge.chunks").fetchone()
             report["seconds"] = round(time.monotonic() - started, 1)
             print(json.dumps(report, indent=2, default=str))
