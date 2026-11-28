@@ -73,6 +73,10 @@ class FakeIndex:
                 found.append(Conflict(c.topic, hits, c.summary))
         return found
 
+    def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
+        found = [d for d in self.docs if d.stale and self._allowed(d, ctx, scope)]
+        return sorted(found, key=lambda d: d.updated_at)
+
     def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         for d in self.docs:
             if d.doc_id == doc_id and self._allowed(d, ctx, scope):

@@ -44,12 +44,27 @@ docker exec -it takehome-foo-db-1 psql -U foo -d foo
 ## Coworkers, scheduler, evals (WS-3)
 ```sh
 uv run python -m foo_coworkers.coworkers provision   # create/update the agents from templates/*.yaml (idempotent)
-uv run python -m evals run [--live]                  # datasets in evals/datasets; --live chats with the agents in DMs
-uv run python -m evals scheduler-demo                # post this period's runbook report (snapshot fakes until WS-1 merges)
+uv run python -m foo_coworkers.coworkers scheduler [--once]   # post due scheduled reports (loop, or once)
+uv run python -m evals run [--live]                  # datasets in evals/datasets, against the real index; --live chats with the agents
+uv run python -m evals.demo [N]                      # the end-to-end demo: 6 scenarios as lee/ada, DMs + #help-it
 ```
+
+## Full stack for the demo (order matters)
+```sh
+docker compose -p takehome up -d --wait
+uv run python -m foo_coworkers.db migrate
+uv run python -m foo_coworkers.knowledge crawl --full          # ~2 min first time
+uv run python -m foo_coworkers.mcp.knowledge_server &          # :8790 (loads the embedding model)
+uv run python -m foo_coworkers.mcp.redmine_server &            # :8791
+uv run python scripts/register_mcp.py
+uv run python -m foo_coworkers.coworkers provision
+docker compose -f docker-compose.langfuse.yml up -d --wait     # optional: traces at :3001
+uv run python -m evals.demo
+```
+- Re-posting this week's scheduler report: delete its row in `coworkers.scheduled_runs` first (the run key stops repeats by design).
 - Templates: `templates/<name>.yaml`, file name = agent username. Tool grants are keyed by the MCP server's **base URL** as registered in the plugin (`http://host.docker.internal:8790/mcp`). Channel names (globs allowed) must match a real channel or `provision` fails.
 - `provision` needs foo-db migrated (`coworkers` schema) and the scheduler's target channel to exist (`ws3-scheduler-test`, team `foo`).
-- Evals read `.local/snapshot/*.jsonl` (foo-env `snapshot.py`) for the fakes; live evals log in as seeded employees with `FOO_MM_USER_PASSWORD`.
+- Evals run against the real knowledge layer (`foo_coworkers.knowledge.build`), so they need a crawled index; live evals log in as seeded employees with `FOO_MM_USER_PASSWORD`.
 - Tests that touch tracing use the `spans` fixture in `tests/coworkers/conftest.py`, so they never call Langfuse.
 
 ## Langfuse (D-23, D-41)

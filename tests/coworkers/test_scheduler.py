@@ -50,11 +50,14 @@ HITS = [
 
 class FakeIndex:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, CallContext, Scope]] = []
+        self.calls: list[tuple[CallContext, Scope]] = []
 
     def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int = 8) -> list[SearchHit]:
-        self.calls.append((query, ctx, scope))
-        return HITS
+        raise AssertionError("the scheduler lists stale items, it doesn't search")
+
+    def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
+        self.calls.append((ctx, scope))
+        return [h for h in HITS if h.stale]
 
     def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         return []
@@ -116,7 +119,7 @@ def test_scheduled_run_posts_as_the_bot_with_a_scheduled_context(
 ) -> None:
     index, poster = FakeIndex(), FakePoster()
     assert run(registry, index, poster) == "p1"
-    query, ctx, scope = index.calls[0]
+    ctx, scope = index.calls[0]
     assert ctx.is_scheduled and ctx.bot_user_id == "bot-f" and ctx.channel_id == "c1"
     assert scope == FLAGGER.scope
     assert poster.posts[0]["bot"] == "bot-f" and poster.posts[0]["team"] == "t1"

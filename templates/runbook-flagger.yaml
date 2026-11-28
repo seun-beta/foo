@@ -25,7 +25,7 @@ schedule:
   every_hours: 168 # weekly
   team: foo
   channel: ws3-scheduler-test
-  query: runbook
+  title_contains: runbook
 
 instructions: |
   You are Runbook Flagger. Every week you post a report of runbooks that look stale

@@ -48,7 +48,7 @@ Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel aud
 | `foo-redmine` | 8791 | `create_ticket` (`ask`) | `uv run python -m foo_coworkers.mcp.redmine_server` |
 - Every tool goes through `foo_coworkers/mcp/guard.py` (`Guard.call(...)` context manager): context → coworker → denylisted channel → tool body → audit row. Results pass `Guard.visible()` (scope, denylist, audience rule).
 - Register (idempotent, keeps ids, toggles off/on, prints each server's tools as the plugin sees them): `uv run python scripts/register_mcp.py`.
-- Dev wiring until WS-1/WS-3 merge: fakes in `foo_coworkers/mcp/fakes.py`, coworkers from `.local/mcp_dev_coworkers.json` (`{"<bot_user_id>": {"name", "owner", "scope": {"sources": [...], "projects": [...]}}}`).
+- Wiring: `main()` in each server builds the real pieces: `knowledge.build(settings)` (index, graph, access) and `DbCoworkerRegistry` (coworkers from foo-db, written by `provision`). Tests use `foo_coworkers/mcp/fakes.py`.
 - Audit rows: `docker exec takehome-foo-db-1 psql -U foo -d foo -c "select * from audit.tool_calls order by id desc limit 10"`.
 - An `ask` tool in a channel: after Accept, the result waits for **Share / Keep private** before the bot replies, so a script that only accepts sees no reply.
 

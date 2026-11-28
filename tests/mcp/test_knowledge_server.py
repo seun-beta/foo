@@ -47,6 +47,9 @@ class FixedIndex:
     def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         return self.conflict_list
 
+    def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
+        return [h for h in self.hits if h.stale]
+
     def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         for h in self.hits:
             if h.doc_id == doc_id:

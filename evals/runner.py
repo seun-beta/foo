@@ -74,6 +74,8 @@ def check_knowledge(case: Case, b: Backends) -> tuple[bool, str]:
         scope = templates.load(templates.TEMPLATES / f"{case['coworker']}.yaml").scope
         found = b.index.conflicts(case["topic"], ctx=dm_context(case["user"], case["coworker"]), scope=scope)
         return bool(found), f"{len(found)} conflict(s)"
+    if kind == "stale_list":
+        return check_stale_list(case, b)
     hits = visible_hits(case, b, case["query"])
     urls = [h.url for h in hits]
     if kind == "search":
@@ -92,6 +94,17 @@ def check_knowledge(case: Case, b: Backends) -> tuple[bool, str]:
         leaked = [u for u in urls if any(f in u for f in case["forbid_url"])]
         return not leaked, f"leaked: {leaked}"
     raise ValueError(f"unknown kind {kind!r}")
+
+
+def check_stale_list(case: Case, b: Backends) -> tuple[bool, str]:
+    """What the scheduled flagger reports: every stale item in scope whose title matches."""
+    scope = templates.load(templates.TEMPLATES / f"{case['coworker']}.yaml").scope
+    ctx = dm_context(case["user"], case["coworker"])
+    wanted = case["title_contains"].lower()
+    urls = [h.url for h in b.index.stale(ctx=ctx, scope=scope) if wanted in h.title.lower()]
+    missing = [w for w in case["expect_stale"] if not any(w in u for u in urls)]
+    wrongly = [w for w in case.get("expect_fresh", []) if any(w in u for u in urls)]
+    return not missing and not wrongly, f"not listed: {missing}; fresh but listed: {wrongly}"
 
 
 def check_ownership(case: Case, b: Backends) -> tuple[bool, str]:

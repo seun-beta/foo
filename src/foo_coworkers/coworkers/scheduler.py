@@ -1,6 +1,6 @@
 """Scheduled coworker runs (the Agents plugin has no cron, D-19 gap; choice in D-40).
 
-The scheduler runs the knowledge query itself and posts the report as the coworker's
+The scheduler lists the stale items itself and posts the report as the coworker's
 own bot. It does not ask the plugin to run an agent turn: the plugin ignores posts from
 its own agent bots, and a post from any other bot would make that bot the requester
 (see D-40). People ask follow-up questions by @mentioning the coworker in the report's
@@ -24,7 +24,6 @@ from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.coworkers.templates import Schedule, Template
 from foo_coworkers.observability import tracing
 
-SEARCH_K = 50
 POLL_SECONDS = 60
 
 
@@ -112,10 +111,11 @@ def run_scheduled(
     with tracing.span(
         f"scheduled:{config.name}",
         ctx=ctx,
-        input={"query": schedule.query, "channel": schedule.channel, "run_key": key},
+        input={"title_contains": schedule.title_contains, "channel": schedule.channel, "run_key": key},
         metadata={"coworker": config.name, "owner": config.owner, "trigger": "schedule"},
     ) as span:
-        hits = index.search(schedule.query, ctx=ctx, scope=config.scope, k=SEARCH_K)
+        wanted = schedule.title_contains.lower()
+        hits = [h for h in index.stale(ctx=ctx, scope=config.scope) if wanted in h.title.lower()]
         readers = access.readers(ctx)
         visible = [h for h in hits if access.all_can_read(readers, h.visibility)]
         message = stale_report(visible, display_name=template.display_name)

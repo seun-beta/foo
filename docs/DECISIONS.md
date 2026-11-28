@@ -59,6 +59,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-42 | Coworker templates as YAML in git, provisioned through the plugin API, registry in foo-db | Proposed (WS-3) |
 | D-43 | Scheduled posts use a bot token minted per post and revoked straight after | Proposed (WS-3) |
 | D-44 | Evals: YAML datasets, deterministic checks, scores in Langfuse | Proposed (WS-3) |
+| D-45 | Staleness reports list every stale item (`KnowledgeIndex.stale`), not search results | Proposed (lead) |
 
 ---
 
@@ -439,5 +440,12 @@ Our MCP servers:
 ## D-44 Evals: YAML datasets, deterministic checks, scores in Langfuse
 **Status:** Proposed (WS-3); implements D-24
 **Decision:** `evals/datasets/{knowledge,ownership,agent}.yaml` from the seeded traps (repeated questions incl. `#help-it`, dc1 runbooks, the us-east answer, catalog vs CODEOWNERS, bait questions, restricted content). `python -m evals run` runs knowledge and ownership cases against a `Backends` (index, ownership graph, access checker) in each coworker's template scope with the audience rule applied; `--live` adds agent cases through the plugin in DMs. Each case is a Langfuse `evaluator` observation with a `pass` score.
-**Until WS-1 merges:** `Backends` are crude snapshot fakes (`evals/fakes.py`), so a pass there proves the harness, not retrieval. Channel cases (`#help-it`) are skipped: the runner never posts into real team channels.
+**After the merge:** `Backends` are the real knowledge layer (the snapshot fakes were removed). First real run: 17/19; the two failures are real findings (near-duplicate tickets bury the canonical SaaS page; wiki-vs-repo runbook comparison isn't built). Channel cases (`#help-it`) are skipped: the runner never posts into real team channels.
 **Next:** LLM judge for answer correctness and citation faithfulness (substring checks are weak: a refusal can pass a bait case), audience-rule cases in channels, prompt-injection cases.
+
+## D-45 Staleness reports list every stale item, not search results
+**Status:** Proposed (lead, found at merge)
+**Context:** the scheduled flagger first searched "runbook" (k=50) and kept the stale hits. On the real index that missed 2 of the 7 stale dc1 runbooks: search only considers the top 50 chunks per method, and chat threads and repo files that say "runbook" crowd them out.
+**Decision:** a contract method `KnowledgeIndex.stale(*, ctx, scope)` returns every stale item in scope that the requester can read (scheduled: scope only), oldest first, live-checked, not ranked or capped. The template's schedule says `title_contains: runbook` to keep the report to runbooks. Eval case `stale-dc1-runbooks` is now kind `stale_list` and checks exactly what the flagger posts.
+**Trade-off:** T-45.
+

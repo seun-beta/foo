@@ -57,11 +57,10 @@
 
 # Stale or contradictory runbooks (trap 1)
 - id: stale-dc1-runbooks
-  kind: stale
+  kind: stale_list
   coworker: runbook-flagger
   user: lee.kowalski
-  query: runbook
-  k: 50
+  title_contains: runbook
   expect_stale:
     - /page/runbook-identity
     - /page/runbook-data-platform

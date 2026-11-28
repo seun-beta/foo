@@ -287,8 +287,14 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 ### T-44 Deterministic eval checks first 🟡 (D-44)
 - **Chose / over:** substring and URL checks on datasets built from the seed **over** starting with an LLM judge.
 - **Gained:** cheap, repeatable, explainable; runs in CI; scores tracked in Langfuse.
-- **Gave up:** weak on free-text answers (a refusal can pass a bait case); against the snapshot fakes a pass only proves the harness.
+- **Gave up:** weak on free-text answers (a refusal can pass a bait case); substring checks only catch what they name.
 - **Revisit when:** WS-1 merges (run against the real index) and answers matter: add an LLM judge with human-checked labels.
+
+### T-45 A listing method for reports instead of reusing search 🟡 (D-45)
+- **Chose / over:** an explicit `stale()` listing **over** search with a large k.
+- **Gained:** a complete report that doesn't depend on ranking; a simple SQL query.
+- **Gave up:** one more contract method; the title filter is a plain substring.
+- **Revisit when:** reports need more than "stale + title" (e.g. per-team digests): add a filter object, not more search tuning.
 
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).

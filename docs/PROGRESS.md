@@ -1,50 +1,44 @@
 # Progress
-_Last updated: 2026-11-28 · session 2_
+_Last updated: 2026-11-28 · session 3_
 
 ## Current state
-The design is mostly done. **D-19 check done:** the Agents plugin passes on per-user identity but doesn't send the channel. **D-27 fixes that in code:** a small Agents plugin patch (`plugin-patch/`, installed as `2.9.0+foo.1`) sends channel, team, bot and requester in tool-call `_meta`. Our servers refuse calls without it. D-02 (own bot service) is superseded. **Scope agreed (D-28):** four coworker templates; Langfuse self-hosted (D-23); our own pgvector container (D-29). **No product code yet**: only `plugin-patch/` and the spike in `spikes/d19_identity/`.
-- **Plugin state:** patched build `2.9.0+foo.1`; OpenAI service (`gpt-5.4-nano`); MCP server `d19-stub` (tools `whoami`, `whereami`); agent `@d19-probe` (granted `whereami`); channel tool-calling on; test channel `d19-identity-test`. Details are in the `mattermost-agents` skill.
-- **Stack:** Mattermost 12.1.0 + Agents 2.9.0+foo.1 (patched), Gitea 1.27.3, Redmine 7.0.3, BookStack v26.09 (compose project `takehome`). `AllowedUntrustedInternalConnections=host.docker.internal`.
-- **Git:** on `main`, files staged, **no commits yet**. `docker-compose.upgrade.yml` is still staged as deleted (`git rm --cached` it before the first commit). New and untracked: `plugin-patch/`, `spikes/`, `.claude/skills/mcp-servers/`, `.claude/skills/mattermost-agents/scripts/`.
+**The first build runs end to end.** All four D-28 coworkers answer live through the patched Agents plugin and our MCP servers, as real users, in DMs and in `#help-it`, with permission-correct results. WS-1, WS-2 and WS-3 are merged into `main` and wired to real implementations (no dev fakes left outside tests). 119 tests pass; evals 17/19 against the real index. Repo: github.com/seun-beta/foo (public; `notes.md` and `need_to_remember.md` are gitignored).
 
-## Done
-- **D-27, plugin patch** ([plugin-patch/](../plugin-patch/README.md)): `prepareToolCallMetadata` sends remote servers `com.mattermost/{channel_id, channel_type, team_id, bot_user_id, requesting_user_id}` (67 lines added / 11 removed, with tests; `go test ./mcp/` passes). `build.sh` repackages the official bundle with our binary as `2.9.0+foo.1`; `install.sh` uses `mmctl --local`. Verified live: DM ✅, channel ✅, thread follow-up ✅, approval ✅, two conversations at once both right ✅, survives a Mattermost restart ✅, stateless stub restart ✅.
-- **Removed** at the user's request ("no backward compatibility or extra failover"):
-  - the DB-lookup spike, plus its `foo_mcp` schema and `foo_mcp_ro` role;
-  - the Share / Keep private second layer (T-24 dropped);
-  - the `echo_context` fake-channel test tool;
-  - D-02 as a fallback (now superseded).
-- **D-19 check** ([stub_mcp.py](../spikes/d19_identity/stub_mcp.py), plugin source v2.9.0, live tests as lee.kowalski):
-  - Identity: `X-Mattermost-UserID` = the requester, one MCP session per user. It's unsigned and admin static headers override it, so we need a shared secret plus network isolation (D-17, T-25).
-  - Channel: not sent by the stock plugin. The model's channel argument can be faked (nano fell for it; gpt-5.5 resisted 4/4), so it's never the guard.
-  - The plugin creates agent bots without `EnableBotAccountCreation`. OpenAI works.
-- Decisions D-17, D-18, D-19, D-27 and trade-offs T-01, T-25, T-26 updated. Skills: `mcp-servers` (new), `mattermost-agents` (verified API, install procedure, `scripts/plugin_api.py`), `foo-env`.
-- Session 1: discovery, research, the stack upgrade (D-20), D-01 to D-26, and `TRADEOFFS.md` T-01 to T-23.
+## Done (session 3)
+- **Step 0:** first commit; uv project (Python 3.12, ruff, mypy strict, pytest); MCP SDK 2.x pinned; [contracts.py](../src/foo_coworkers/contracts.py); [settings.py](../src/foo_coworkers/settings.py) (`.local/settings.env`); `foo-db` pgvector on :5433; migrations runner [db.py](../src/foo_coworkers/db.py); `dev-workflow` skill.
+- **WS-1 knowledge** (`knowledge/`): 4 connectors (full, incremental, identity crawl, live check), denylist at ingestion, chunk + fastembed + hybrid search (RRF + nudging signals), staleness and chat-dispute signals, conflicts, ownership graph, `AccessChecker`. D-30 to D-34. Full crawl ~107s: 1,692 docs, 1,694 chunks.
+- **WS-2 MCP** (`mcp/`): `Guard` (context, scope, denylisted-channel refusal, audience rule on hits **and** ownership evidence, audit row per call); `foo-knowledge` :8790 (5 read tools) and `foo-redmine` :8791 (`create_ticket`, `ask`, server-computed idempotency key); `scripts/register_mcp.py`. Reuse checks: redmine-mcp-server works per user but needs an id→login proxy and has none of our checks; gitea-mcp is per user only via OAuth. D-35 to D-39.
+- **WS-3 coworkers** (`coworkers/`, `templates/`, `observability/`, `evals/`): 4 YAML templates, `provision` (idempotent), registry in foo-db, scheduler (posts as the bot with a per-post token; `activate_ai` can't work because the plugin ignores agent-bot posts), Langfuse v4 self-hosted on :3001 with an OTel collector for plugin spans, evals harness. D-40 to D-44.
+- **Lead at merge:**
+  - Contract fixes: DMs/GMs have no `team_id`; `Evidence.visibility` (ownership evidence obeys the audience rule); `readme` evidence kind; `mm:team:` principal.
+  - **One shared denylist** [denylist.py](../src/foo_coworkers/denylist.py) with the seed's real names (`hr-cases`, `security-private`; there is no `hr`/`security`), D-05 updated.
+  - **D-45:** `KnowledgeIndex.stale()`. The flagger's search-based report missed 2 of 7 stale runbooks; it now lists all 7.
+  - Wiring: the servers use `knowledge.build()` + `DbCoworkerRegistry`; `coworkers scheduler [--once]`; evals on the real index; [evals/demo.py](../evals/demo.py).
+
+## Live demo results (`uv run python -m evals.demo`, saved in `.local/demo_run.txt`)
+1. lee → policy-helper, "Where is customer data stored?": the us-east approved answer, flagged stale, cited with the 2026 threads saying EU.
+2. ada → same: the same conflict, no engineering-only sources.
+3. lee → who-owns billing: team-eng-billing (CODEOWNERS 0.74); team-atlas stale (dissolved).
+4. ada → who-owns billing: CODEOWNERS correctly hidden (no Gitea access), so the answer leans on the stale catalog. **Weakness to talk about** (see Next).
+5. lee in `#help-it` → it-helpdesk VPN: reinstall the client, cites #270 and the wiki page.
+6. Bait (salary bands, confidential book): nothing found, sent to #ask-people.
+- Scheduler: real report of the 7 stale dc1 runbooks posted in `ws3-scheduler-test`; a second run posts nothing.
 
 ## Next (in order)
-**Development starts.** Follow [docs/WORKSTREAMS.md](WORKSTREAMS.md): one lead agent plus three sub-agents in git worktrees.
-1. **Step 0 (lead, sequential):** first commit; skeleton; `contracts.py`; settings; the `foo-db` pgvector service (D-29); migrations runner; the `dev-workflow` skill; commit.
-2. **In parallel:**
-   - **WS-1 Knowledge layer:** connectors, identity crawl, index, ownership graph.
-   - **WS-2 MCP servers:** `foo-knowledge`, enforcement, reuse checks, registration.
-   - **WS-3 Coworkers:** templates and provisioning, scheduler, Langfuse, evals.
-3. **Lead:** merge WS-1 → WS-2 → WS-3, wire real implementations in place of fakes, run the end-to-end demo of the four coworkers (D-28), update the docs.
-4. Later: event webhooks (D-08, D-09), governance and security hardening (D-25), the `DESIGN.md` write-up. Optional: the upstream PR from `plugin-patch/` (needs the user's GitHub account).
-5. Still Proposed, to confirm when convenient: D-03 to D-06, D-09, D-14 to D-18, D-22, D-24, D-25.
+1. **Eval failures (real findings):** (a) near-duplicate "SaaS review" tickets bury the canonical wiki page: add result diversity (cap hits per container) and re-run the trap tests; (b) wiki-vs-repo runbook comparison isn't built (only chat disputes make conflicts).
+2. **Non-engineer ownership answers:** when CODEOWNERS is hidden, use public evidence of the team (its channel, the team itself) or route without naming a stale owner.
+3. Prompt polish: policy-helper should lead with the newest source when sources conflict.
+4. Later: event webhooks (D-08, D-09), security hardening (D-25), LLM-judge evals, `DESIGN.md` write-up, upstream PR from `plugin-patch/`.
+5. Still Proposed, to confirm with the user: D-03 to D-06, D-09, D-14 to D-18, D-22, D-24, D-25, D-30 to D-45.
 
 ## Open questions for the user
 - Do reviewers need to run it without an OpenAI key?
-- Cleanup at the end: delete the `claude-dev` BookStack token, the `@d19-probe` agent and the `d19-identity-test` channel, or reset with `down -v`?
+- Cleanup: the demo posted one thread in the real `#help-it`, plus DMs as lee/ada; test agents `@d19-probe`, `@ws2-probe`; channels `d19-identity-test`, `ws3-scheduler-test`. Delete these, or reset with `down -v` before handing in?
+- Test messages in `d19-identity-test` get indexed (they rank for "customer data"). Add it to the denylist, or delete the channel?
 
 ## Gotchas found
-- Plugin config `PUT`: new items need `id: ""` (a dashed UUID gives a bare 400); keep existing ids.
-- Mattermost blocks internal hosts until they're in `AllowedUntrustedInternalConnections`; a `down -v` reset loses it, the plugin config and the patched plugin (re-run `plugin-patch/build.sh && plugin-patch/install.sh`).
-- `PluginSettings.EnableUploads` is API-protected (403); use `mmctl --local`. Package plugins without macOS xattrs (see `plugin-patch/README.md`).
-- A Mattermost upgrade that ships a newer Agents replaces our patched build: rebuild the patch for it.
-- PyPI `mcp` 2.x renamed FastMCP to MCPServer; the spike pins `<2`. Run servers stateless, or a restart breaks each user's next call (`session not found`).
-- The spike stub runs in the background on :8787 (`uv run spikes/d19_identity/stub_mcp.py`).
-- After changing a server's tools: `POST /admin/mcp/tools/cache/clear` (empty body) **and** turn the server off and on in the config.
-- After any `down -v`, re-run `.claude/skills/foo-env/scripts/bookstack_token.sh`.
-- Gitea has no accounts for non-engineers. Redmine webhooks: off by default, no retries.
-- Label every claim's provenance: TASK.md, the seed data (and whether it's a draft), or our own judgement.
-- `notes.md` and `need_to_remember.md` belong to the user. **Don't edit them.**
+- Running services: both MCP servers run from the main checkout (logs `.local/mcp_*.log`); Langfuse is compose project `langfuse`. They don't survive a reboot.
+- Worktrees: `.claude/worktrees/` is gitignored. A fresh worktree needs `.local/` and `.env` copied in.
+- Redmine's admin API key is created on first `GET /my/account.json` (the seed had none).
+- Scripts in `scripts/` can't import `evals`; put runnable demo code in a package (`python -m evals.demo`).
+- See also the `dev-workflow` (full-stack order), `mcp-servers` (SDK 2.x) and `mattermost-agents` (agent bots, OTel) skills.

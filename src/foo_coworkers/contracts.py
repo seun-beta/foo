@@ -224,6 +224,12 @@ class KnowledgeIndex(Protocol):
 
     def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]: ...
 
+    def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
+        """Every stale item inside ``scope`` that the requester can read, oldest first
+        (for a scheduled ctx, only the scope applies). Not ranked or capped: a staleness
+        report must not depend on search ranking."""
+        ...
+
     def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         """The full item (``snippet`` holds the whole text). Raises KeyError if it
         doesn't exist, is out of scope or the requester can't read it."""

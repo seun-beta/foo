@@ -122,6 +122,18 @@ class PgKnowledgeIndex:
         found.append(self._ownership_conflict(topic, ctx, scope))
         return [c for c in found if c is not None]
 
+    def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
+        filt = self._filter(ctx, scope)
+        rows = self.conn.execute(
+            f"select {DOC_FIELDS} from knowledge.documents d where d.stale and {filt.sql}"
+            " order by d.updated_at",
+            filt.params,
+        ).fetchall()
+        disputes = self._disputes([r[0] for r in rows], filt)
+        return [
+            _hit(r, r[5][:SNIPPET_CHARS], 0.0, disputes.get(r[0], ())) for r in rows if self._live_ok(r, ctx)
+        ]
+
     def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         filt = self._filter(ctx, scope)
         rows = self._rows([doc_id], filt)

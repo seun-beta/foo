@@ -37,7 +37,7 @@ class Schedule:
     every_hours: int
     team: str  # Mattermost team name
     channel: str  # channel name to post the report into
-    query: str  # what to search for
+    title_contains: str  # report stale items whose title contains this (case-insensitive)
 
 
 @dataclass(frozen=True)
