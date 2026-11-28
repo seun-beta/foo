@@ -368,7 +368,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Chose / over:** native webhooks, a receiver that only records, a Postgres queue with `SKIP LOCKED` and a fetch-current-state worker **over** processing in the request, trusting event payloads, or a broker (Redis, a job framework).
 - **Gained:** seconds instead of hours; idempotent and order-free (the fetch decides); BookStack's and Redmine's single delivery attempt never waits on the index; failures are visible and replayable; no new infrastructure.
 - **Gave up:** three more processes to run; admin credentials and two web-UI logins to register hooks (no webhook APIs); BookStack's secret sits in a URL its admins can read; Mattermost channels the admin hasn't joined only sync every minute, with ~300 API calls per pass.
-- **Revisit when:** many channels or teams: a Mattermost server plugin (D-08 production) replaces the catch-up poll; alerts on failed events and the oldest pending event (D-09).
+- **Revisit when:** many channels or teams: a Mattermost server plugin (D-08 production) replaces the catch-up poll; alerts on failed events and the oldest pending event (D-09). Hook registration through admin web logins is take-home only (accepted 2026-11-28): in production it's a one-off admin step or a scoped service account, and the web passwords aren't settings every process must load.
 
 ### T-58 Events for content, crawls for the rest 🟡 (D-58)
 - **Chose / over:** events for content and the memberships that have events **over** covering every change (team and project memberships, renames) with extra code.
@@ -392,7 +392,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Chose / over:** withholding the whole item **over** cutting out the injected sentence; a keyword pre-filter before the classifier **over** classifying every result.
 - **Gained:** a crafted text never reaches the model, its citation still does; about 10% of the index ever needs a model call, once each (the whole-index scan cost ~0.1M input tokens on nano).
 - **Gave up:** a long page with one bad line is withheld whole; an injection with none of the pre-filter's words reaches the model unclassified (a random sample of 40 others found none); the first sight of a text adds about 1.5 s.
-- **Revisit when:** a red-team set exists: measure recall, widen the pre-filter or classify everything; or screen at index time instead of query time.
+- **Revisit when:** a red-team set exists: measure recall, widen the pre-filter or classify everything; or screen at index time instead of query time. Production also needs a classifier-outage path (the user's call, 2026-11-28: not designed for now): today a tool call whose results hit the pre-filter fails while the OpenAI classifier is down; withhold the item instead, or fail over to a second classifier.
 
 ### T-62 Hold back sensitive data on a classifier's word 🟡 (D-62)
 - **Chose / over:** holding back a probable match **over** returning it with a warning.
@@ -411,3 +411,4 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - Retrieval and answer-quality evals; red-team prompt-injection tests through chat, wiki and tickets.
 - Per-team token budgets on top of the tool-call limits (T-59); a plugin hook that blocks uncited links before posting (T-60); dashboards for event lag, crawl health and failed events.
 - Hosted embeddings or a dedicated vector store once scale or quality needs it (T-09).
+- A classifier-outage path for injection and sensitive-data screening (withhold, or a second classifier) (T-61); webhook registration by a scoped service account or a one-off admin step, not stored admin web passwords (T-57).

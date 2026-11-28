@@ -560,6 +560,7 @@ Our MCP servers:
 - **Mattermost** (`… sync listen`): the admin websocket (`posted`, `post_edited`, `post_deleted`, `user_added`, `user_removed`, `added_to_team`, `leave_team`). **Verified: an admin's websocket only gets channel events for channels the admin is a member of.** So the listener also catches up on every (re)connect and every 60s: `/channels/{id}/posts?since=<cursor − 30s>` for every indexed channel (this returns edits and deletes too), cursor in `sync.cursors`. Joined channels sync in about 2s, others within about a minute; the periodic crawl (D-11) still runs for anything missed.
 - **Registration** (`scripts/register_webhooks.py`, idempotent, `--remove`): Gitea org hook via the API; BookStack and Redmine through their admin web UI (neither has a webhook API); Redmine `webhooks_enabled` on, hook user `admin`, every non-denylisted project (re-run after adding a project). Secrets `FOO_SYNC__*` in `.local/settings.env`.
 **Measured (live, own test items):** BookStack page create → indexed 5.6s (found by lee 9.3s), edit 5.1s, restrict to People Ops → principals 5.9s (lee no longer finds it), restore 5.4s, delete 1.4s; Redmine issue create 3.2s (lee finds it 3.6s), comment 2.1s, delete 1.1s; Mattermost post 1.8s (lee 2.2s), edit 1.1s, delete 1.0s; a post in a channel the admin hasn't joined 14s (catch-up), its delete 61s. BookStack is slowest because each batch re-reads its 3k users and roles.
+**Production:** hook registration by a one-off admin step or a scoped service account; the admin web passwords stop being settings every process loads (accepted for the take-home 2026-11-28).
 **Trade-off:** T-57.
 
 ## D-58 Sync scope: what we chose not to handle in events
@@ -589,6 +590,7 @@ Our MCP servers:
 **Withheld, not stripped:** a flagged item keeps its `doc_id` and citation link; its title and text are replaced by a note (don't follow it; the user can open the link). Cutting out only the injected sentence would leave the rest of a crafted text, and a chat thread's title is its first line.
 **Writes still need approval** whatever the screen says (D-06): verified live, a request built on the injected chat stopped at Accept/Reject for `create_ticket`.
 **Classifier down or no key:** the tool call errors (audited `error`); there is no unscreened path.
+**Production:** a classifier-outage path (withhold the item, or a second classifier). The user's call 2026-11-28: not designed for in the take-home.
 **Trade-off:** T-61.
 
 ## D-62 Sensitive-data hold-back

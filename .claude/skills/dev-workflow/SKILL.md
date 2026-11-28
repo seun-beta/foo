@@ -93,6 +93,9 @@ uv run python -m evals.demo
 - Scratch scripts outside the repo that `import evals` need `PYTHONPATH=.` (only `src/` is installed).
 - `evals run` prints each case's detail cut to 150 characters, so a live failure doesn't show the whole reply. Read it in Langfuse, or ask again: `from evals.chat import ask; ask(user, coworker, question)` (and `evals.judge.judge(question, reply, rubric)`).
 - **After merging a knowledge-layer change (lead):** run `crawl --incremental` (rebuilds derived signals and ownership evidence), kill and restart both MCP servers from the main checkout (`nohup uv run python -m foo_coworkers.mcp.knowledge_server > .local/mcp_knowledge.log 2>&1 &`, the same for `redmine_server` → `.local/mcp_redmine.log`), then `register_mcp.py` and `provision`. The servers load the knowledge code once at start.
+- **Long-running processes after round 3b (all from the main checkout, logs in `.local/`):** the two MCP servers, `sync serve` / `sync worker` / `sync listen` (→ `sync_<cmd>.log`) and `security listen` (→ `security_listen.log`). None survive a reboot. Stop the security listener with Ctrl-C or SIGTERM (not `kill -9`), or its per-bot tokens stay live.
+- **Merging two streams that both add a dependency:** keep one pin in `pyproject.toml`, take either `uv.lock`, then `uv lock && uv sync`. Check for semantic conflicts with `mypy` (3b: WS-6 added a required `KnowledgeTools` argument that WS-7's new tests didn't pass).
+- **Known intermittent failure:** `tests/knowledge/test_traps.py::test_search_flags_the_stale_runbook_and_its_chat_disputes` failed once in a full run (a `team-eng-billing` chat thread outranked "Runbook: identity") and passed alone; the margin on the shared index is thin (0.0282 vs 0.0270). Not root-caused; re-run the file alone before chasing it.
 
 ## Langfuse (D-23, D-41)
 ```sh
