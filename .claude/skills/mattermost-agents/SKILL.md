@@ -14,6 +14,7 @@ Plugin id `mattermost-ai`, **v2.9.0, running our patched build `2.9.0+foo.1`** (
 - Agent `@d19-probe` (id `rnih6gcfnjbfxnpxfmjdf1bm9o`, bot user `b5ryh86cfjnwf83bj7do9tgtwy`, `gpt-5.4-nano`), granted only `whereami`.
 - `enableChannelMentionToolCalling: true` (needed for channel tool tests).
 - Test channel `d19-identity-test` (team `foo`, created by lee.kowalski; archive when done).
+- **WS-2 (2026-11-28):** MCP servers `foo-knowledge` (id `yrkrxgt5a7fn7fdtfffoi96uoo`, `http://host.docker.internal:8790/mcp`) and `foo-redmine` (id `pt7uckboobfxmmgmjrpnd1t5he`, `:8791/mcp`), both with the `X-Foo-Mcp-Key` shared-secret header; registered by `scripts/register_mcp.py`. Test agent `@ws2-probe` (id `pugdifbtzjggdpysmx9szxgcny`, bot user `j7st64k1m7nm5n47dc6xst861w`, `gpt-5.4-nano`, all channels and users), granted the five foo-knowledge tools and `create_ticket`.
 - Mattermost `ServiceSettings.AllowedUntrustedInternalConnections = "host.docker.internal"` (was empty). `EnableOAuthServiceProvider = true` (Mattermost can be the OAuth IdP for our MCP servers). `EnableBotAccountCreation` and `EnableUserAccessTokens` are false, and the plugin needs neither.
 
 ## API (verified)
@@ -21,8 +22,8 @@ Helper: `scripts/plugin_api.py` (`pcall(method, path, body, user)`; CLI `plugin_
 
 | Route | Notes |
 |---|---|
-| `GET/PUT /admin/config` | Full replace. Keys: `services, bots, mcp, enableChannelMentionToolCalling, openTelemetryEndpoint, telemetryOutput, ...`. **IDs:** leave `id: ""` on new services/servers and the plugin mints one; a dashed UUID is rejected (400, "legacy UUID"). Keep existing ids on every PUT (they key OAuth grants and ABAC). Errors come back as a bare 400 with no body; read `api/api_config.go` `handleSaveConfig` for the cause. |
-| `GET /admin/mcp/tools` | Connects to every server **as the calling admin** and lists tools plus a per-server `error` string. Good connectivity test that costs no LLM tokens. |
+| `GET/PUT /admin/config` | Full replace. GET returns secrets unredacted (API keys, MCP `headers`), so a read-modify-write keeps them; never print it whole. Keys: `services, bots, mcp, enableChannelMentionToolCalling, openTelemetryEndpoint, telemetryOutput, ...`. **IDs:** leave `id: ""` on new services/servers and the plugin mints one; a dashed UUID is rejected (400, "legacy UUID"). Keep existing ids on every PUT (they key OAuth grants and ABAC). Errors come back as a bare 400 with no body; read `api/api_config.go` `handleSaveConfig` for the cause. |
+| `GET /admin/mcp/tools` | Connects to every server **as the calling admin** and lists tools plus a per-server `error` string. Good connectivity test that costs no LLM tokens. Response: `{"servers": [{"name", "url", "tools": [...], "error", "enabled", "id", ...}]}`. |
 | `POST /admin/mcp/tools/cache/clear` | **Empty body** (any JSON body → 400). Clears the shared tool cache, but users' open MCP sessions keep their old tool list: also turn the server off and on again (`enabled` false → true in the config). `GET /mcp/tools` as a user shows what that user sees. |
 | `POST /agents/models/fetch` `{"serviceID"}` | Lists the provider's models; also validates the API key. |
 | `POST /agents` | `{username, displayName, serviceID, model, customInstructions, channelAccessLevel, userAccessLevel, enabledMCPTools:[{server_origin: <server baseURL>, tool_name}], autoEnableNewMCPTools, mcpDynamicToolLoading, maxToolTurns, ...}` (`api/api_agents.go` `AgentRequestFields`). Creates the bot user itself, **even with `EnableBotAccountCreation=false`**. `GET/PUT/DELETE /agents/:id`. |

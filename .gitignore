@@ -5,3 +5,4 @@ __pycache__/
 .env
 notes.md
 need_to_remember.md
+.claude/worktrees/

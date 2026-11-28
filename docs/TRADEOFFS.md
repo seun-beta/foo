@@ -230,6 +230,36 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gained:** guarantees that can be tested and explained; the model can be fooled without causing a breach.
 - **Gave up:** AI layers add latency and cost and produce false positives; some risks (subtle leaks, novel injections) are only partly covered.
 
+### T-35 Server-computed write keys 🟡 (D-35)
+- **Chose / over:** a hash of (coworker, requester, channel, tool, arguments) **over** a model-supplied key or the plugin's tool-call id.
+- **Gained:** retries and repeated calls can't file a second ticket, with no trust in the model; works with the stock tool-call shape.
+- **Gave up:** two genuinely identical requests in the same conversation are treated as one (the user has to change the wording).
+- **Revisit when:** the plugin patch can send the LLM tool-call id in `_meta`; use that as the key.
+
+### T-36 A thin Redmine write server instead of reusing redmine-mcp-server 🟡 (D-36)
+- **Chose / over:** our own one-tool `foo-redmine` **over** `jztan/redmine-mcp-server` (works on Redmine 7, per user) behind a proxy.
+- **Gained:** the same guard as foo-knowledge (context, scope, denylist, audit, write keys) in about 100 lines; only the tool the templates need.
+- **Gave up:** the 57 ready-made Redmine tools; each new Redmine tool is ours to write.
+- **Revisit when:** a template needs more than a few Redmine tools; then wrap the reused server with an id-to-login proxy running our guard.
+
+### T-37 Refuse calls from denylisted channels 🟡 (D-37)
+- **Chose / over:** a hard refusal in our servers **over** relying on each agent's channel block list.
+- **Gained:** no coworker can process a restricted channel, whatever its owner configures.
+- **Gave up:** a Mattermost lookup per call (cached), and teams like security can't use a coworker in their own channel.
+- **Revisit when:** the policy gets an owner and allows audited, dedicated coworkers for those teams.
+
+### T-38 Servers on host loopback for now 🟡 (D-38)
+- **Chose / over:** `127.0.0.1` on the host **over** `0.0.0.0` (the spike) or containers.
+- **Gained:** nothing on the LAN can reach the servers; quick dev loop.
+- **Gave up:** any local process can still call them (the shared secret is the guard).
+- **Revisit when:** production: compose services with no published port.
+
+### T-39 Pre-context refusals are logged, not audited 🟡 (D-39)
+- **Chose / over:** server log lines **over** widening `AuditEntry` to allow a missing context.
+- **Gained:** the audit table only holds rows with a known requester and coworker.
+- **Gave up:** probing with a bad secret isn't in the audit table.
+- **Revisit when:** production alerting; or make `AuditEntry.ctx` optional.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).
