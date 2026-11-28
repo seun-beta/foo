@@ -90,22 +90,29 @@ class KnowledgeTools:
 
     def who_owns(self, headers: Headers, meta: Meta, entity: str) -> str:
         with self._guard.call("who_owns", headers, meta, {"entity": entity}) as call:
-            claims = self._graph.who_owns(entity, ctx=call.ctx)
-            call.detail = f"claims={len(claims)}"
+            claims, held_back = self._guard.visible_claims(call, self._graph.who_owns(entity, ctx=call.ctx))
+            call.detail = f"claims={len(claims)} held_back={held_back}"
             return _dumps(
-                {"entity": entity, "claims": [_claim(c) for c in claims], "disputed": len(claims) > 1}
+                {
+                    "entity": entity,
+                    "claims": [_claim(c) for c in claims],
+                    "disputed": len(claims) > 1,
+                    "held_back": held_back,
+                    "note": audience_note(call.ctx, held_back),
+                }
             )
 
     def route_request(self, headers: Headers, meta: Meta, entity: str) -> str:
         with self._guard.call("route_request", headers, meta, {"entity": entity}) as call:
-            claims = self._graph.who_owns(entity, ctx=call.ctx)
+            claims, held_back = self._guard.visible_claims(call, self._graph.who_owns(entity, ctx=call.ctx))
+            note = audience_note(call.ctx, held_back)
             if not claims:
-                call.detail = "no owner"
+                call.detail = f"no owner held_back={held_back}"
                 return _dumps(
-                    {"entity": entity, "route_to": None, "note": f"No owner is known for {entity!r}."}
+                    {"entity": entity, "route_to": None, "note": note or f"No owner is known for {entity!r}."}
                 )
             best = claims[0]
-            call.detail = f"route_to={best.who}"
+            call.detail = f"route_to={best.who} held_back={held_back}"
             return _dumps(
                 {
                     "entity": entity,
@@ -115,6 +122,8 @@ class KnowledgeTools:
                     "stale": best.stale,
                     "evidence": [e.url for e in best.evidence],
                     "other_claims": [c.who for c in claims[1:]],
+                    "held_back": held_back,
+                    "note": note,
                 }
             )
 
@@ -143,7 +152,14 @@ def _claim(claim: OwnerClaim) -> dict[str, Any]:
         "confidence": claim.confidence,
         "stale": claim.stale,
         "evidence": [
-            {"kind": e.kind, "citation": e.url, "detail": e.detail, "stale": e.stale} for e in claim.evidence
+            {
+                "kind": e.kind,
+                "citation": e.url,
+                "detail": e.detail,
+                "visible_to": sorted(e.visibility),
+                "stale": e.stale,
+            }
+            for e in claim.evidence
         ],
     }
 

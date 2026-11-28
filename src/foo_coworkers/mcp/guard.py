@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -26,6 +26,7 @@ from foo_coworkers.contracts import (
     ContextError,
     CoworkerConfig,
     CoworkerRegistry,
+    OwnerClaim,
     SearchHit,
 )
 from foo_coworkers.mcp.denylist import Denylist
@@ -123,6 +124,19 @@ class Guard:
                 shown.append(hit)
             else:
                 held_back += 1
+        return shown, held_back
+
+    def visible_claims(self, call: Call, claims: list[OwnerClaim]) -> tuple[list[OwnerClaim], int]:
+        """Each claim with only the evidence the whole audience may see (D-18), and how many
+        evidence items were held back. A claim left with no evidence is dropped."""
+        readers = self._access.readers(call.ctx)
+        shown: list[OwnerClaim] = []
+        held_back = 0
+        for claim in claims:
+            evidence = tuple(e for e in claim.evidence if self._access.all_can_read(readers, e.visibility))
+            held_back += len(claim.evidence) - len(evidence)
+            if evidence:
+                shown.append(replace(claim, evidence=evidence))
         return shown, held_back
 
     def _context(

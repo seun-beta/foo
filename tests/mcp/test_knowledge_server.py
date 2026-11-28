@@ -187,19 +187,29 @@ def test_conflicts_show_only_what_the_audience_may_see(env: Env) -> None:
 
 # --- Ownership and routing -------------------------------------------------------------
 
+ENG_ONLY = frozenset({"redmine:project:eng"})
+EVERYONE = frozenset({PUBLIC})
 CLAIMS = FakeGraph(
     {
         "billing": [
             OwnerClaim(
                 "billing",
                 "team-eng-billing",
-                (Evidence("codeowners", "http://c", "*"),),
+                (
+                    Evidence("codeowners", "http://c", "*", ENG_ONLY),
+                    Evidence("chat", "http://p", "ours", EVERYONE),
+                ),
                 0.9,
                 "team-eng-billing",
             ),
             OwnerClaim(
-                "billing", "team-atlas", (Evidence("catalog", "http://w", "old", True),), 0.2, stale=True
+                "billing",
+                "team-atlas",
+                (Evidence("catalog", "http://w", "old", EVERYONE, True),),
+                0.2,
+                stale=True,
             ),
+            OwnerClaim("billing", "sam.eng", (Evidence("assignee", "http://t", "assignee", ENG_ONLY),), 0.1),
         ]
     }
 )
@@ -207,8 +217,20 @@ CLAIMS = FakeGraph(
 
 def test_who_owns_reports_disagreement(env: Env) -> None:
     result = json.loads(tools(env, FixedIndex([]), CLAIMS).who_owns(headers(), meta(), "billing"))
-    assert [c["who"] for c in result["claims"]] == ["team-eng-billing", "team-atlas"]
+    assert [c["who"] for c in result["claims"]] == ["team-eng-billing", "team-atlas", "sam.eng"]
     assert result["disputed"] is True
+    assert result["held_back"] == 0
+    assert result["claims"][0]["evidence"][0]["visible_to"] == ["redmine:project:eng"]
+
+
+def test_who_owns_applies_the_audience_rule_to_evidence(env: Env) -> None:
+    result = json.loads(tools(env, FixedIndex([]), CLAIMS).who_owns(headers(), meta(HELP_IT, "O"), "billing"))
+    # The eng-only CODEOWNERS evidence is held back; sam.eng's claim had only eng-only evidence, so it goes.
+    assert [c["who"] for c in result["claims"]] == ["team-eng-billing", "team-atlas"]
+    assert [e["citation"] for e in result["claims"][0]["evidence"]] == ["http://p"]
+    assert result["held_back"] == 2
+    assert "public channel" in result["note"]
+    assert env.audit.entries[-1].detail == "claims=2 held_back=2"
 
 
 def test_route_request_names_the_best_owner_and_channel(env: Env) -> None:
@@ -217,9 +239,22 @@ def test_route_request_names_the_best_owner_and_channel(env: Env) -> None:
     assert (route["route_to"], route["channel"], route["other_claims"]) == (
         "team-eng-billing",
         "team-eng-billing",
-        ["team-atlas"],
+        ["team-atlas", "sam.eng"],
     )
+    assert route["evidence"] == ["http://c", "http://p"]
     assert json.loads(t.route_request(headers(), meta(), "nothing"))["route_to"] is None
+
+
+def test_route_request_uses_only_evidence_the_audience_may_see(env: Env) -> None:
+    only_eng = FakeGraph(
+        {"x": [OwnerClaim("x", "sam.eng", (Evidence("assignee", "http://t", "a", ENG_ONLY),), 0.5)]}
+    )
+    t = tools(env, FixedIndex([]), only_eng)
+    route = json.loads(t.route_request(headers(), meta(HELP_IT, "O"), "x"))
+    assert route["route_to"] is None
+    assert "direct message" in route["note"]
+    in_public = json.loads(t.route_request(headers(), meta(HELP_IT, "O"), "nothing"))
+    assert in_public["note"] == "No owner is known for 'nothing'."
 
 
 # --- Audit (D-15) ----------------------------------------------------------------------

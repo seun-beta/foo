@@ -181,7 +181,8 @@ def _doc(
 
 def demo_knowledge() -> tuple[FakeAccess, FakeIndex, FakeGraph]:
     """A handful of documents that show each rule: public, engineering-only, denylisted,
-    and a stale/current conflict. lee.kowalski is in Redmine ``eng``; ada.ali is not.
+    and a stale/current conflict, plus ownership evidence that is partly engineering-only.
+    lee.kowalski is in Redmine ``eng``; ada.ali is not.
     The coworker's scope must include bookstack and redmine to see them."""
     access = FakeAccess(
         principals={
@@ -235,6 +236,8 @@ def demo_knowledge() -> tuple[FakeAccess, FakeIndex, FakeGraph]:
         ),
     ]
     conflicts = [Conflict("data residency", (new, old), "2024 policy says us-east; 2026 update says EU.")]
+    codeowners = "http://localhost:3000/foo/billing/src/branch/main/CODEOWNERS"
+    catalog = "http://localhost:6875/books/engineering-handbook"
     graph = FakeGraph(
         {
             "billing": [
@@ -243,7 +246,16 @@ def demo_knowledge() -> tuple[FakeAccess, FakeIndex, FakeGraph]:
                     "team-eng-billing",
                     (
                         Evidence(
-                            "codeowners", "http://localhost:3000/foo/billing/src/branch/main/CODEOWNERS", "*"
+                            "codeowners",
+                            codeowners,
+                            "* @foo/team-eng-billing",
+                            frozenset({"redmine:project:eng"}),
+                        ),
+                        Evidence(
+                            "chat",
+                            "http://localhost:8065/foo/pl/demo",
+                            "billing is ours now",
+                            frozenset({PUBLIC}),
                         ),
                     ),
                     0.9,
@@ -252,11 +264,7 @@ def demo_knowledge() -> tuple[FakeAccess, FakeIndex, FakeGraph]:
                 OwnerClaim(
                     "billing",
                     "team-atlas",
-                    (
-                        Evidence(
-                            "catalog", "http://localhost:6875/books/engineering-handbook", "catalog", True
-                        ),
-                    ),
+                    (Evidence("catalog", catalog, "catalog", frozenset({PUBLIC}), True),),
                     0.2,
                     stale=True,
                 ),
