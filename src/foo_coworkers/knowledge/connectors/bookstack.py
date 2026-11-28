@@ -1,0 +1,122 @@
+"""BookStack: pages (content) and roles (identity).
+
+Visibility mirrors BookStack's content permissions: for each role, the nearest
+page/chapter/book entry for that role wins, then the nearest non-inheriting
+"everyone else" setting, then the role's own ``page-view-all`` permission. Readers
+are ``bookstack:role:<id>`` principals; users map by the local part of their email.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import datetime
+from functools import cached_property
+from typing import Any
+
+import httpx
+
+from foo_coworkers.contracts import Source
+from foo_coworkers.knowledge.clients import Clients, bookstack_pages, get
+from foo_coworkers.knowledge.connectors.base import Check
+from foo_coworkers.knowledge.denylist import is_denied
+from foo_coworkers.knowledge.model import Doc, Identity
+
+EMAIL_DOMAIN = "@foo.example"
+
+
+class BookStack:
+    source: Source = "bookstack"
+
+    def __init__(self, clients: Clients) -> None:
+        self.http = clients.bookstack
+        self.settings = clients.settings
+        self._permission_cache: dict[tuple[str, int], Any] = {}
+
+    @cached_property
+    def _usernames(self) -> dict[int, str]:
+        return {
+            u["id"]: u["email"].removesuffix(EMAIL_DOMAIN)
+            for u in bookstack_pages(self.http, "/users")
+            if u["email"].endswith(EMAIL_DOMAIN)
+        }
+
+    @cached_property
+    def _roles(self) -> list[Any]:
+        return [get(self.http, f"/roles/{r['id']}") for r in bookstack_pages(self.http, "/roles")]
+
+    def identity(self) -> Identity:
+        identity = Identity()
+        for role in self._roles:
+            for user in role["users"]:
+                username = self._usernames.get(user["id"])
+                if username:
+                    identity.memberships.add((username, f"bookstack:role:{role['id']}"))
+        return identity
+
+    def documents(self, since: datetime | None) -> Iterator[Doc]:
+        for page in bookstack_pages(self.http, "/pages"):
+            if page["draft"] or is_denied(self.settings, "bookstack", page["book_slug"]):
+                continue
+            if since and datetime.fromisoformat(page["updated_at"]) <= since:
+                continue
+            yield self._doc(get(self.http, f"/pages/{page['id']}"), page["book_slug"])
+
+    def _doc(self, page: Any, book_slug: str) -> Doc:
+        owner = self._usernames.get(page["owned_by"]["id"])
+        return Doc(
+            doc_id=f"bookstack:page:{page['id']}",
+            source="bookstack",
+            container=book_slug,
+            url=f"{self.settings.bookstack_url}/books/{book_slug}/page/{page['slug']}",
+            title=page["name"],
+            body=page["markdown"] or page["html"],
+            updated_at=datetime.fromisoformat(page["updated_at"]),
+            owner=owner,
+            visibility=self.visibility(page, self._permission_cache),
+        )
+
+    def visibility(self, page: Any, cache: dict[tuple[str, int], Any]) -> frozenset[str]:
+        levels = [("page", page["id"]), ("chapter", page["chapter_id"]), ("book", page["book_id"])]
+        entries = [self._permissions(kind, id_, cache) for kind, id_ in levels if id_]
+        return frozenset(
+            f"bookstack:role:{role['id']}" for role in self._roles if _role_can_view(role, entries)
+        )
+
+    def _permissions(self, kind: str, id_: int, cache: dict[tuple[str, int], Any]) -> Any:
+        if (kind, id_) not in cache:
+            cache[(kind, id_)] = get(self.http, f"/content-permissions/{kind}/{id_}")
+        return cache[(kind, id_)]
+
+    def check(self, doc_id: str, username: str | None) -> Check:
+        page_id = int(doc_id.rsplit(":", 1)[1])
+        response = self.http.get(f"/pages/{page_id}")
+        if response.status_code == 404:
+            return "gone"
+        response.raise_for_status()
+        page = response.json()
+        book = get(self.http, f"/books/{page['book_id']}")
+        if is_denied(self.settings, "bookstack", book["slug"]):
+            return "gone"
+        if username is None:
+            return "ok"
+        roles = _user_roles(self.http, username)
+        return "ok" if roles & self.visibility(page, {}) else "denied"
+
+
+def _role_can_view(role: Any, entries: list[Any]) -> bool:
+    for entry in entries:
+        for permission in entry["role_permissions"]:
+            if permission["role_id"] == role["id"]:
+                return bool(permission["view"])
+        fallback = entry["fallback_permissions"]
+        if not fallback["inheriting"]:
+            return bool(fallback["view"])
+    return "page-view-all" in role["permissions"]
+
+
+def _user_roles(http: httpx.Client, username: str) -> set[str]:
+    found = get(http, "/users", **{"filter[email]": username + EMAIL_DOMAIN})["data"]
+    if not found:
+        return set()
+    user = get(http, f"/users/{found[0]['id']}")
+    return {f"bookstack:role:{r['id']}" for r in user["roles"]}

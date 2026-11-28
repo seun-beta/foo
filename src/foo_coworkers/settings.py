@@ -52,6 +52,24 @@ class Settings(BaseSettings):
     openai_api_key: str = Field(validation_alias="OPENAI_API_KEY")
 
     # --- WS-1 knowledge settings ---
+    # Restricted resources that are never indexed or returned (D-05). Names are
+    # fnmatch patterns: Mattermost channel names, BookStack book slugs, Redmine
+    # project identifiers, Gitea "<owner>/<repo>". Admin-owned; teams can't override.
+    deny_mattermost_channels: tuple[str, ...] = (
+        "payroll",
+        "hr-cases",
+        "security-private",
+        "exec-private",
+        "team-exec-*",
+        "team-fin-payroll",
+        "team-people-employee-relations",
+    )
+    deny_bookstack_books: tuple[str, ...] = ("people-ops-confidential",)
+    deny_redmine_projects: tuple[str, ...] = ("security", "people")
+    deny_gitea_repos: tuple[str, ...] = ()
+    # Local embedding model (fastembed) and where its files are cached.
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_cache: Path = LOCAL / "fastembed"
 
     # --- WS-2 MCP settings ---
 
