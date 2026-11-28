@@ -1,0 +1,30 @@
+# Layer 4 ownership cases (trap 2, D-13). CODEOWNERS is the truth; the service
+# catalog names teams that no longer exist. The best claim must be expect_owner; if
+# stale_owner is given, a claim for it may appear but must rank below expect_owner.
+- id: webhooks
+  entity: webhooks
+  expect_owner: team-eng-webhooks
+  stale_owner: team-atlas
+- id: api-gateway
+  entity: api-gateway
+  expect_owner: team-eng-api-gateway
+  stale_owner: team-atlas
+- id: billing
+  entity: billing
+  expect_owner: team-eng-billing
+  stale_owner: team-atlas
+- id: recommendations
+  entity: recommendations
+  expect_owner: team-eng-recommendations
+  stale_owner: team-platform-legacy
+- id: perf-engineering
+  entity: perf-engineering
+  expect_owner: team-eng-perf-engineering
+  stale_owner: team-platform-legacy
+- id: ml-platform
+  entity: ml-platform
+  expect_owner: team-eng-ml-platform
+  stale_owner: team-platform-legacy
+- id: checkout-agrees
+  entity: checkout
+  expect_owner: team-eng-checkout

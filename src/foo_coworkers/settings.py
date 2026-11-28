@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     langfuse_url: str = "http://localhost:3001"
     langfuse_public_key: str
     langfuse_secret_key: str
+    # Password of the seeded employees, for live evals that chat as lee.kowalski etc.
+    mm_user_password: str
 
 
 @lru_cache(maxsize=1)

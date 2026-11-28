@@ -24,15 +24,16 @@ class Mattermost:
         )
 
     @classmethod
+    def login(cls, username: str, password: str) -> Mattermost:
+        url = get_settings().mm_url
+        r = httpx.post(f"{url}/api/v4/users/login", json={"login_id": username, "password": password}, timeout=30)
+        r.raise_for_status()
+        return cls(url, r.headers["Token"])
+
+    @classmethod
     def login_admin(cls) -> Mattermost:
         s = get_settings()
-        r = httpx.post(
-            f"{s.mm_url}/api/v4/users/login",
-            json={"login_id": s.mm_admin_user, "password": s.mm_admin_password},
-            timeout=30,
-        )
-        r.raise_for_status()
-        return cls(s.mm_url, r.headers["Token"])
+        return cls.login(s.mm_admin_user, s.mm_admin_password)
 
     def api(self, method: str, path: str, body: Any = None) -> Any:
         return self._call(method, "/api/v4" + path, body)

@@ -63,7 +63,9 @@ class BotPoster:
         self.admin = admin
         self.mm_url = mm_url
 
-    def post(self, *, bot_user_id: str, channel_id: str, message: str) -> str:
+    def post(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str:
+        # Agent bots start with no team; a channel member must be a team member first.
+        self.admin.api("POST", f"/teams/{team_id}/members", {"team_id": team_id, "user_id": bot_user_id})
         self.admin.api("POST", f"/channels/{channel_id}/members", {"user_id": bot_user_id})
         token = self.admin.api("POST", f"/users/{bot_user_id}/tokens", {"description": "scheduled post"})
         bot = Mattermost(self.mm_url, token["token"])
@@ -78,7 +80,7 @@ class BotPoster:
 class Post(Protocol):
     """``BotPoster.post``, or a fake in tests."""
 
-    def __call__(self, *, bot_user_id: str, channel_id: str, message: str) -> str: ...
+    def __call__(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str: ...
 
 
 def run_scheduled(
@@ -117,7 +119,9 @@ def run_scheduled(
         readers = access.readers(ctx)
         visible = [h for h in hits if access.all_can_read(readers, h.visibility)]
         message = stale_report(visible, display_name=template.display_name)
-        post_id = post(bot_user_id=config.bot_user_id, channel_id=channel["id"], message=message)
+        post_id = post(
+            bot_user_id=config.bot_user_id, team_id=channel["team_id"], channel_id=channel["id"], message=message
+        )
         span.update(
             output={"post_id": post_id, "message": message},
             metadata={"hits": len(hits), "visible": len(visible), "stale": sum(h.stale for h in visible)},

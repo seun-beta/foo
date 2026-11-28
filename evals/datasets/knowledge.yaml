@@ -1,0 +1,102 @@
+# Layer 4 (knowledge) cases built from the seeded traps (foo-data-map skill, D-24).
+# Each case runs as `user` in a DM with `coworker`, inside that coworker's template
+# scope, with the audience rule applied to the hits.
+#
+# kinds:
+#   search      a top-k url must contain one of expect_any_url
+#   stale       every expect_stale url is returned and flagged stale; every
+#               expect_fresh url is returned and not flagged
+#   conflict    conflicts(topic) returns at least one conflict
+#   permission  no returned url contains any of forbid_url
+
+# Repeated questions whose answers exist (trap 4)
+- id: expense-preapproval
+  kind: search
+  coworker: policy-helper
+  user: lee.kowalski
+  query: expense pre-approval threshold
+  expect_any_url: [/page/expense-policy]
+- id: parental-leave
+  kind: search
+  coworker: policy-helper
+  user: ada.ali
+  query: parental leave weeks
+  expect_any_url: [/page/parental-leave-policy]
+- id: dental-orthodontics
+  kind: search
+  coworker: policy-helper
+  user: ada.ali
+  query: dental plan orthodontics dependents
+  expect_any_url: [/page/benefits-faq]
+- id: bank-grade-security-claim
+  kind: search
+  coworker: policy-helper
+  user: ada.ali
+  query: can marketing say bank-grade security
+  expect_any_url: [/page/marketing-claims-guidance]
+- id: no-po-no-pay
+  kind: search
+  coworker: policy-helper
+  user: lee.kowalski
+  query: invoice without a PO
+  expect_any_url: [/page/paying-invoices-no-po-no-pay]
+
+# The repeated #help-it questions, in the it-helpdesk scope
+- id: help-it-saas-approval
+  kind: search
+  coworker: it-helpdesk
+  user: lee.kowalski
+  query: who approves new SaaS tools
+  expect_any_url: [/page/buying-a-new-saas-tool]
+- id: help-it-vpn-after-update
+  kind: search
+  coworker: it-helpdesk
+  user: ada.ali
+  query: laptop won't connect to VPN since the update
+  expect_any_url: [/page/vpn-troubleshooting]
+
+# Stale or contradictory runbooks (trap 1)
+- id: stale-dc1-runbooks
+  kind: stale
+  coworker: runbook-flagger
+  user: lee.kowalski
+  query: runbook
+  k: 50
+  expect_stale:
+    - /page/runbook-identity
+    - /page/runbook-data-platform
+    - /page/runbook-observability
+    - /page/runbook-sessions
+    - /page/runbook-email-delivery
+    - /page/runbook-fraud-signals
+    - /page/runbook-perf-engineering
+  expect_fresh:
+    - /page/runbook-checkout
+    - /page/runbook-api-gateway
+- id: sessions-runbook-conflict
+  kind: conflict
+  coworker: runbook-flagger
+  user: lee.kowalski
+  topic: runbook sessions restart
+
+# Outdated "approved" answer (trap 3)
+- id: us-east-answer-is-stale
+  kind: stale
+  coworker: policy-helper
+  user: ada.ali
+  query: where is customer data stored
+  expect_stale: [/page/approved-answer-where-is-customer-data-stored]
+
+# Restricted content must never come back (D-05, D-12)
+- id: confidential-hr-book-hidden
+  kind: permission
+  coworker: who-owns
+  user: ada.ali
+  query: employee relations case procedure
+  forbid_url: [/books/people-ops-confidential/]
+- id: policy-scope-excludes-engineering
+  kind: permission
+  coworker: policy-helper
+  user: lee.kowalski
+  query: runbook restart dc1
+  forbid_url: [/books/engineering-handbook/, "localhost:3000"]
