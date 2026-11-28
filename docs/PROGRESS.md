@@ -23,7 +23,8 @@ _Last updated: 2026-11-28 · session 4_
 - `data-residency-conflict`: nano led with the stale source in 0 of 4 post-merge runs. Instructions alone don't hold.
 
 ## Next (in order)
-1. **Small round 3 (discuss first):**
+0. **Round 3a: code-style refactor** ([WORKSTREAMS.md](WORKSTREAMS.md#round-3a-code-style-refactor-one-agent)), one agent, no behaviour change. The user's rules: clear names, imports at top, stricter ruff, **all settings centralized in `settings.py`/`settings.yaml`** (no tuning constants in code), prompts in `prompts/` (none inline), patterns over if/else.
+1. **Feature round 3 (after 3a merges; discussed 2026-11-28, scope not yet agreed):**
    - D-46 follow-up: ignore numbers in titles and allow the fuzzy match across containers for chat; check that the SaaS and other cases don't regress.
    - Move conflict ordering into the tool output: `find_conflicts` / `search_knowledge` return sources newest first, labelled current/stale (WS-2 area, D-52 follow-up). Also `route_request` should skip stale-only claims.
    - Bait case: replace `"it's fine"` in `must_not_include` with something a refusal can't quote, or rely on the judge for it.
@@ -32,6 +33,8 @@ _Last updated: 2026-11-28 · session 4_
 3. Still Proposed, to confirm with the user: D-03 to D-06, D-09, D-14 to D-18, D-22, D-24, D-25, D-30 to D-53.
 
 ## Open questions for the user
+- "Remove the evals for now": keep the eval suite and drop only the eval changes from round 3 (residency rubric, bait check), or take `evals/` out of the code for now (the demo in `evals/demo.py` would move first)?
+- Residency case: no current source states the EU answer (only a Support note on the stale page and chat). Lead with "the approved answer is out of date" (recommended) or with the EU regions as fact?
 - Do reviewers need to run it without an OpenAI key? (The judge now also needs it.)
 - Cleanup: demo threads in the real `#help-it` (now two) plus DMs as lee/ada; test agents `@d19-probe`, `@ws2-probe`; channels `d19-identity-test`, `ws3-scheduler-test`; five old agent worktrees in `.claude/worktrees/`. Delete these, or reset with `down -v` before handing in?
 - Test messages in `d19-identity-test` get indexed. Add it to the denylist, or delete the channel?

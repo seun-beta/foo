@@ -139,3 +139,43 @@ The **Rules for every workstream** above still apply (own your files only, `cont
 
 ## After the two report back (lead)
 Merge WS-4 → WS-5, restart the MCP servers from the main checkout (they load the knowledge code), re-run `register_mcp.py` and `provision`, run `evals run`, `evals run --live` and `evals.demo`, then update PROGRESS, DECISIONS, TRADEOFFS and the skills.
+
+---
+
+# Round 3a: code-style refactor (one agent)
+
+The user's code style rules, applied to the whole codebase. **One agent, not parallel:** it touches nearly every file. **Behaviour must not change:** no new features, no ranking or prompt-wording changes. Feature round 3 (cross-channel near-duplicates, conflict summary order, `route_request` "ownership unclear"; see PROGRESS) starts only after this merges.
+
+The **Rules for every workstream** above still apply (simple verified code, no Claude attribution in commits, don't push, don't edit PROGRESS/notes/need_to_remember). For this round the agent may change **any** file under `src/`, `evals/`, `scripts/`, `tests/`, `templates/`, plus `pyproject.toml`, the new `prompts/` and `settings.yaml`, and `contracts.py` (lead-only otherwise; no field renames that change behaviour). Shared live services as before: the stack, foo-db and the lead's MCP servers on :8790/:8791 are running; **don't restart them**, test on 8792–8799.
+
+## The user's code style rules (apply to all code)
+1. **Clear variable names.** No single letters or cryptic names (`r`, `d`, `h`, `a`, `b`, `filt`); no positional row access (`row[4]`, `page[10]`): use named fields.
+2. **Imports at the top** of every module. No imports inside functions; no `# noqa` to silence import rules.
+3. **Follow ruff rules.** `ruff check` and `ruff format --check` clean under the stricter config below.
+4. **Centralized settings.** Every setting lives in `src/foo_coworkers/settings.py`; no tuning constants left in modules. (The user's words: centralized settings, not some config staying in code when it should be in settings. Don't split "config" from "settings".)
+5. **Prompts in separate files.** No inline prompts in Python: LLM and MCP server instructions, tool descriptions, judge prompts, model-facing notes.
+6. **Good design patterns over if/else chains.** Lookup tables, dispatch dicts, one small function per case. Still the plainest pattern that removes the branching (D-26), no abstraction for its own sake.
+
+## Build (in order, one commit per step, tests green after each)
+1. **Ruff config** (`pyproject.toml`): add `PLC0415` (import outside top level), `N` (naming), `C90` with `max-complexity = 8`, `RET`, `PIE` to `select`. Fix what they report. Move the `scratch_db` fixture from `tests/test_db.py` into a root `tests/conftest.py` so the `# noqa: F401/F811` lines in `tests/mcp/test_audit_store.py` and `tests/coworkers/conftest.py` go away.
+2. **Prompts into `prompts/`**, loaded by a small `src/foo_coworkers/prompts.py` (read once at start-up; a missing file or key raises):
+   - `prompts/mcp/knowledge.yaml`, `prompts/mcp/redmine.yaml`: `instructions` plus one `description` per tool. Register tools with `@server.tool(description=...)` (verified: `MCPServer.tool` in `mcp` 2.3 takes `description`); the Python docstrings become plain developer docstrings.
+   - `prompts/messages.yaml`: the held-back audience note (`guard.audience_note`) and any other text the model reads (refusal messages in the guard and servers).
+   - `prompts/coworkers/<name>.md`: each coworker's instructions, moved out of `templates/<name>.yaml` (the template references it, e.g. `instructions_file: policy-helper.md`, or by the same name). Text unchanged.
+   - `prompts/evals/judge.md`: the judge system prompt (`evals/judge.py` `SYSTEM`) and its user-message layout.
+   - Eval `rubric`s stay in `evals/datasets/*.yaml` (data files already, not code).
+3. **Centralized settings.** One `Settings` class with **nested sections** (pydantic models), e.g. `settings.knowledge` (RRF_K, CANDIDATES, AUTHORITY, STALE, DISPUTED, MAX_LIVE_CHECKS, MAX_DISPUTES_SHOWN, SNIPPET_CHARS, MAX_SIMILAR, SIMILAR_TITLE, CHUNK_CHARS, embedding model and cache, client TIMEOUT, signals MAX_AGE, the scope `ALL`), `settings.ownership` (WEIGHTS, HALF_LIFE_DAYS, MAX_PERSON_CLAIMS), `settings.mcp` (hosts, ports), `settings.coworkers` (scheduler POLL_SECONDS, templates dir), `settings.denylist` (today `denylist.DEFAULT_DENYLIST`), and the existing URLs and credentials.
+   - Non-secret values and defaults go in a committed **`settings.yaml`** at the repo root (pydantic-settings 2.16 `YamlConfigSettingsSource`, verified installed). Secrets stay in `.local/settings.env` / `.env` (gitignored), env vars still override.
+   - Code reads values from `get_settings()` (pass the section in, don't call `get_settings()` deep inside pure functions). Keep in code: regexes, SQL, protocol constants (`MCP_SECRET_HEADER`, `META_PREFIX`), and dimensions tied to a migration (`DIMENSIONS = 384`, but check it against the embedding model at start-up).
+   - Update `.local/settings.env` handling and the `dev-workflow` skill (where each setting lives).
+4. **Named rows.** psycopg `class_row(<dataclass>)` or `dict_row` instead of tuples, in `knowledge/index.py`, `ownership.py`, `signals.py`, `store.py`, `access.py`, `mcp/audit.py`, `coworkers/registry.py`, `db.py`. Rename every single-letter or cryptic variable (`for r in`, `d`, `h`, `c`, `e`, `a, b`, `filt`, `w`).
+5. **Patterns over branching.**
+   - `ownership.build_evidence`: one function per evidence kind (codeowners, readme, catalog, assignee, chat, team channel) and a list that runs them; no `if/elif` on document type.
+   - `index.runbook_services`, `index.title_words` (per-source prefix), the CLIs' command dispatch (`knowledge/__main__.py`, `coworkers/__main__.py`): dicts.
+   - Anything `C90` flags.
+6. **Docs and skills:** update `dev-workflow` (settings.yaml, prompts/, ruff rules), `mcp-servers` (tool descriptions live in `prompts/mcp/`), `mattermost-agents` / templates notes (instructions in `prompts/coworkers/`). Add a Proposed decision **D-54** (settings and prompts layout) with **T-54**. Re-run `provision` once at the end (instructions now come from `prompts/`) and check the four agents' instructions are byte-identical to before (`GET` the agents before and after).
+
+**Done when:** `ruff check`, `ruff format --check`, `mypy` (strict) and the full `uv run pytest` (139+) green; `uv run python -m evals run` still **24/25** (only `expense-policy-for-conference-ticket` failing); `grep` finds no `noqa` for imports, no imports inside functions, no tuning constants outside `settings.py`/`settings.yaml`, no prompt text in `.py` files; provisioned agent instructions unchanged. Report: branch and final commit, what moved where, anything you left in code and why, and any behaviour you think changed.
+
+## After it reports back (lead)
+Merge, restart both MCP servers from the main checkout (`dev-workflow` skill: "After merging a knowledge-layer change"), `register_mcp.py`, `provision`, `evals run` and `evals.demo`; update PROGRESS; then discuss and build feature round 3.
