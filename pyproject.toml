@@ -36,7 +36,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "evals"]
 
 [[tool.mypy.overrides]]
 module = ["fastembed.*", "pgvector.*", "langfuse.*"]

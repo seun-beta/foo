@@ -1,0 +1,150 @@
+# Self-hosted Langfuse (D-23, D-41): traces of coworker runs stay on this machine.
+# Trimmed from upstream langfuse/docker-compose.yml (v4): no AI gateway, no host ports
+# except the UI (127.0.0.1:3001) and the OTLP gRPC receiver for the Agents plugin
+# (127.0.0.1:4317). Its own compose project ("langfuse"), so
+# `docker compose -p takehome down -v` never touches it.
+#
+#   docker compose -f docker-compose.langfuse.yml up -d --wait
+#   open http://localhost:3001   (login: LANGFUSE_INIT_USER_* in .local/langfuse.env)
+#
+# Secrets: every service reads .local/langfuse.env (gitignored; no compose
+# interpolation). The project keys in it must match FOO_LANGFUSE_PUBLIC_KEY /
+# FOO_LANGFUSE_SECRET_KEY in .local/settings.env. See the dev-workflow skill, "Langfuse".
+name: langfuse
+
+x-langfuse-env: &langfuse-env
+  NEXTAUTH_URL: http://localhost:3001
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  TELEMETRY_ENABLED: "false" # no usage telemetry to Langfuse Inc.
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://minio:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+
+services:
+  langfuse-worker:
+    image: docker.langfuse.com/langfuse/langfuse-worker:4.88.0
+    restart: unless-stopped
+    depends_on: &depends
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+    env_file: .local/langfuse.env
+    environment: *langfuse-env
+
+  langfuse-web:
+    image: docker.langfuse.com/langfuse/langfuse:4.88.0
+    restart: unless-stopped
+    depends_on: *depends
+    ports:
+      - 127.0.0.1:3001:3000
+    env_file: .local/langfuse.env
+    environment: *langfuse-env
+    healthcheck:
+      # The image has no wget/curl/hostname, and Next.js listens on $HOSTNAME only.
+      test: ["CMD", "node", "-e", "fetch('http://'+process.env.HOSTNAME+':3000/api/public/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # The Agents plugin exports OTLP over gRPC with no auth headers; Langfuse only
+  # accepts OTLP over HTTP with Basic auth. The collector bridges the two and maps the
+  # plugin's agents.* attributes to names Langfuse understands.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.140.0
+    restart: unless-stopped
+    depends_on:
+      langfuse-web: { condition: service_healthy }
+    command: ["--config=/etc/otelcol/config.yaml"]
+    env_file: .local/langfuse.env # LANGFUSE_OTLP_AUTH
+    volumes:
+      - ./src/foo_coworkers/observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - 127.0.0.1:4317:4317
+
+  clickhouse:
+    image: docker.io/clickhouse/clickhouse-server:26.3.62.3
+    restart: unless-stopped
+    user: "101:101"
+    env_file: .local/langfuse.env # CLICKHOUSE_PASSWORD
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - clickhouse_logs:/var/log/clickhouse-server
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 1s
+
+  minio:
+    image: cgr.dev/chainguard/minio
+    restart: unless-stopped
+    env_file: .local/langfuse.env # MINIO_ROOT_PASSWORD
+    environment:
+      MINIO_ROOT_USER: minio
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 1s
+      timeout: 5s
+      retries: 5
+      start_period: 1s
+
+  redis:
+    image: docker.io/redis:7
+    restart: unless-stopped
+    env_file: .local/langfuse.env # REDIS_AUTH
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_AUTH\" --maxmemory-policy noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_AUTH\" ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+
+  postgres:
+    image: docker.io/postgres:17
+    restart: unless-stopped
+    env_file: .local/langfuse.env # POSTGRES_PASSWORD
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:
+  clickhouse_data:
+  clickhouse_logs:
+  minio_data:
+  redis_data:

@@ -63,6 +63,12 @@ class Settings(BaseSettings):
     mcp_redmine_port: int = 8791
 
     # --- WS-3 coworkers and observability settings ---
+    # Self-hosted Langfuse (D-23, docker-compose.langfuse.yml); keys in .local/settings.env
+    langfuse_url: str = "http://localhost:3001"
+    langfuse_public_key: str
+    langfuse_secret_key: str
+    # Password of the seeded employees, for live evals that chat as lee.kowalski etc.
+    mm_user_password: str
 
 
 @lru_cache(maxsize=1)

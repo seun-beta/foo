@@ -260,6 +260,36 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** probing with a bad secret isn't in the audit table.
 - **Revisit when:** production alerting; or make `AuditEntry.ctx` optional.
 
+### T-40 The scheduler writes the report itself instead of asking the plugin for an agent turn 🟡 (D-40)
+- **Chose / over:** our code queries the knowledge layer and posts as the coworker's bot **over** a bot post with `activate_ai` that starts a plugin turn.
+- **Gained:** the run really is the coworker's (`CallContext.scheduled`), so only its scope and the channel audience apply; a deterministic report that tests can check exactly; no LLM cost; no extra "trigger" bot whose identity the MCP servers would have to special-case.
+- **Gave up:** no LLM-written summary, and the plugin doesn't trace the scheduled part (our own Langfuse span does).
+- **Revisit when:** a scheduled job needs reasoning (e.g. "summarise this week's incidents"): then a server plugin that runs a turn as the coworker, or upstream cron support in the plugin.
+
+### T-41 An OTel Collector in front of Langfuse for the plugin's spans 🟡 (D-41)
+- **Chose / over:** a collector that turns the plugin's OTLP/gRPC into OTLP/HTTP with auth and renames attributes **over** patching the plugin's exporter (more Go to carry, T-26) or going without plugin traces.
+- **Gained:** model, tokens, latency and tool calls of every plugin turn in Langfuse, with config only.
+- **Gave up:** one more container; plugin spans have no prompt or response text and are split across traces per turn, so they're for cost and latency, not for debugging answers.
+- **Revisit when:** the plugin emits GenAI semantic conventions or supports OTLP/HTTP headers; then point it at Langfuse directly.
+
+### T-42 Templates in git, pushed with `provision` 🟡 (D-42)
+- **Chose / over:** YAML templates and an idempotent provisioner **over** clicking agents together in the System Console or the plugin's export/import JSON.
+- **Gained:** reviewable, versioned coworkers (scope, owner, tool grants together), reproducible after a reset, and the registry the MCP servers need for scope.
+- **Gave up:** console edits are overwritten on the next run; self-service team setup still needs a PR or an admin.
+- **Revisit when:** ~300 teams self-serve: a small "create coworker from template" form that writes the template and runs `provision` with approval (D-15).
+
+### T-43 Short-lived bot tokens for scheduled posts 🟡 (D-43)
+- **Chose / over:** mint, post, revoke per run **over** storing a long-lived token per coworker bot.
+- **Gained:** no bot secrets at rest; a leaked token is useless within seconds.
+- **Gave up:** the scheduler holds admin credentials, which is broader than it needs.
+- **Revisit when:** production: a dedicated service account with only "create token for agent bots", or a server plugin.
+
+### T-44 Deterministic eval checks first 🟡 (D-44)
+- **Chose / over:** substring and URL checks on datasets built from the seed **over** starting with an LLM judge.
+- **Gained:** cheap, repeatable, explainable; runs in CI; scores tracked in Langfuse.
+- **Gave up:** weak on free-text answers (a refusal can pass a bait case); against the snapshot fakes a pass only proves the harness.
+- **Revisit when:** WS-1 merges (run against the real index) and answers matter: add an LLM judge with human-checked labels.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).

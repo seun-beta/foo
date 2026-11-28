@@ -32,7 +32,7 @@ Shared channels: `incidents`, `deploys`, `eng-all`, `support-escalations`, `prod
 
 From the wiki page *Acceptable Use of AI Tools (DRAFT)* (**not in TASK.md**; status "DRAFT, not approved", owner unassigned): "Restricted channels (payroll, HR cases, security, exec) must not be processed by AI tools", and "any AI tool that can take actions needs an owner and an approval path". **The draft names channels only.** The BookStack and Redmine items below are our extension (D-05 recommended extras).
 
-- MM private channels: `payroll`, `hr`, `security`, `exec-private`, `team-exec-*` (17 private channels in total; list them with `/teams/{id}/channels/private`).
+- MM private channels: `payroll`, `hr-cases`, `security-private`, `exec-private`, `team-exec-*` (the **actual channel names**, checked 2026-11-28; there is no `hr` or `security` channel). 17 private channels in total (list them with `/teams/{id}/channels/private`): also `team-fin-payroll` and `team-people-employee-relations`, which hold the same kinds of data but aren't on the denylist yet, plus the private `team-legal-*` channels.
 - BookStack book **People Ops - Confidential** (only the "People Ops" role can see it; entity_permissions).
 - Redmine `security` and `people` projects (private). Treat them as restricted by default.
 - Data Retention Policy: bots inherit the retention of the data they process (chat 2y, tickets 5y, HR 7y). Legal hasn't decided whether it covers bots that summarise chat.

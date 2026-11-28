@@ -64,6 +64,15 @@ Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... -
 - **Semantic search:** posts only, from channels the user belongs to. Needs pgvector and an OpenAI-compatible embedding provider. Experimental.
 - **LLM Bridge:** for other Go plugins only (requires the `Mattermost-Plugin-ID` header). Not usable from Python.
 
+## Coworker agents, scheduled posts and tracing (WS-3, verified 2026-11-28)
+- Our four coworkers come from `templates/*.yaml` via `python -m foo_coworkers.coworkers provision` (D-42). Bots: `policy-helper` `ss544q4d3pb4bqjqyxbo5jcfgw`, `who-owns` `ze7ytyff73ga7cx44f3wot483c`, `it-helpdesk` `oour9bu4ofn8uqz8t8dzet8yky` (channel `help-it` only), `runbook-flagger` `fxhorh3hztyguj7ncaezi56ibo` (channel `ws3-scheduler-test` only). Registry: foo-db `coworkers.coworkers`.
+- `channelAccessLevel` (0 all, 1 allow selected, 2 block selected, 3 none) is checked for **DMs too**: an "allow selected" agent can't be DMed unless the DM channel id is listed.
+- `PUT /agents/:id` is a full replace of the agent document (username can't change). The create/update response includes `botUserID`.
+- **`activate_ai` can't make an agent trigger itself or another agent:** `handleMessages` drops every post by any agent bot (`IsAnyBot`) before it looks at `activate_ai`. Only a non-agent bot (or a `from_bot` integration post) can trigger, and that bot becomes the requester. Verified live: a `runbook-flagger` post with `activate_ai` mentioning `@d19-probe` got no reply. Our scheduler posts itself (D-40).
+- **Bot tokens work with `EnableUserAccessTokens=false`:** admin `POST /users/{bot_id}/tokens` (and `mmctl --local token generate`) mint a working token for an agent bot. We mint one per scheduled post and revoke it (D-43).
+- **Agent bots have no team.** Before adding one to a channel: `POST /teams/{team_id}/members {"team_id","user_id"}` (otherwise 404 `app.team.get_member.missing.app_error`).
+- **OpenTelemetry:** `telemetryOutput` `off|logs|otlp`; `otlp` sends OTLP/**gRPC**, insecure, no headers, to `openTelemetryEndpoint` (host:port). Langfuse needs OTLP/HTTP with Basic auth, so it goes through the collector in `docker-compose.langfuse.yml`: set `telemetryOutput: "otlp"`, `openTelemetryEndpoint: "host.docker.internal:4317"` (set 2026-11-28). Spans use `agents.*` attributes (model, tokens, tool, MCP server, user, channel, post), **no prompt or response text**, and a turn is split over several traces.
+
 ## Known gaps (why we still build things)
 No knowledge beyond Mattermost posts; approval isn't per coworker; **no channel context to remote MCP servers in the stock build** (our patch adds it, D-27); channel tool-calling is off by default; no scheduled or content triggers; templates lose access and model on export.
 

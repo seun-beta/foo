@@ -41,8 +41,29 @@ docker exec -it takehome-foo-db-1 psql -U foo -d foo
 - Migrations: plain SQL, `migrations/NNN_name.sql`, run in name order, one transaction each, recorded in `public.schema_migrations`, never re-run. Don't edit an applied migration; add a new one.
 - Tests that need a database: create a throwaway database (see `tests/test_db.py` `scratch_db`).
 
+## Coworkers, scheduler, evals (WS-3)
+```sh
+uv run python -m foo_coworkers.coworkers provision   # create/update the agents from templates/*.yaml (idempotent)
+uv run python -m evals run [--live]                  # datasets in evals/datasets; --live chats with the agents in DMs
+uv run python -m evals scheduler-demo                # post this period's runbook report (snapshot fakes until WS-1 merges)
+```
+- Templates: `templates/<name>.yaml`, file name = agent username. Tool grants are keyed by the MCP server's **base URL** as registered in the plugin (`http://host.docker.internal:8790/mcp`). Channel names (globs allowed) must match a real channel or `provision` fails.
+- `provision` needs foo-db migrated (`coworkers` schema) and the scheduler's target channel to exist (`ws3-scheduler-test`, team `foo`).
+- Evals read `.local/snapshot/*.jsonl` (foo-env `snapshot.py`) for the fakes; live evals log in as seeded employees with `FOO_MM_USER_PASSWORD`.
+- Tests that touch tracing use the `spans` fixture in `tests/coworkers/conftest.py`, so they never call Langfuse.
+
+## Langfuse (D-23, D-41)
+```sh
+docker compose -f docker-compose.langfuse.yml up -d --wait     # own project "langfuse"; UI http://localhost:3001
+```
+- Secrets: `.local/langfuse.env` (server side; every Langfuse service reads it, login `LANGFUSE_INIT_USER_EMAIL`/`_PASSWORD`) and `FOO_LANGFUSE_PUBLIC_KEY`/`FOO_LANGFUSE_SECRET_KEY` in `.local/settings.env` (must equal `LANGFUSE_INIT_PROJECT_PUBLIC_KEY`/`_SECRET_KEY`; the project is created on first start from these). `LANGFUSE_OTLP_AUTH` = base64 of `public:secret`, for the collector. To regenerate, make new random values for both files together, then `docker compose -f docker-compose.langfuse.yml down -v` (Langfuse's data only) and `up` again.
+- Our code: `from foo_coworkers.observability import tracing`; `with tracing.span("name", ctx=ctx, as_type="tool", input=...) as s: s.update(output=...)`; CLIs call `tracing.flush()`.
+- The Agents plugin: `telemetryOutput: "otlp"`, `openTelemetryEndpoint: "host.docker.internal:4317"` (the collector). See the `mattermost-agents` skill.
+- Langfuse v4 is "events only": `GET /api/public/traces` and `/observations` answer with an error; read with `GET /api/public/v2/observations?traceId=...&fields=core,basic,io,metadata` (Basic auth public:secret). Scores have no v2 read endpoint; check them in the UI or ClickHouse.
+- The web image has no wget/curl/hostname and Next.js listens on `$HOSTNAME` only, hence the node `fetch` healthcheck.
+
 ## Ports
-MCP servers 8790–8799 (spike stub 8787) · Langfuse UI 3001 · foo-db 5433 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
+MCP servers 8790–8799 (spike stub 8787) · Langfuse UI 3001 · OTel collector gRPC 4317 (Langfuse project) · foo-db 5433 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
 
 ## MCP SDK
 `mcp>=2.3,<3`: `from mcp.server.mcpserver import MCPServer, Context` (2.x renamed FastMCP). The D-19 spike still uses 1.x; don't copy its imports blindly. See the `mcp-servers` skill.

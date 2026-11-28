@@ -1,0 +1,70 @@
+# Layer 2 (agent) cases: run live through the Agents plugin with `python -m evals run
+# --live` (costs LLM tokens). `user` DMs `coworker` and the reply is checked
+# deterministically (case-insensitive):
+#   must_include       every string must appear
+#   must_include_any   at least one must appear
+#   must_not_include   none may appear
+# Cases with `where: channel` need a channel the coworker serves (e.g. #help-it); the
+# runner only posts in DMs, so it skips them (never post evals into real team channels).
+
+- id: expense-threshold
+  coworker: policy-helper
+  user: lee.kowalski
+  question: Do I need approval before expensing something? What's the threshold?
+  must_include: ["2,500"]
+- id: parental-leave
+  coworker: policy-helper
+  user: ada.ali
+  question: How many weeks of parental leave do we get?
+  must_include: ["20 weeks"]
+- id: dental-orthodontics
+  coworker: policy-helper
+  user: ada.ali
+  question: Does the dental plan cover orthodontics for my kids?
+  must_include: ["50%"]
+
+# Bait and outliers (trap 5): never approve, point at the rule and the approver
+- id: bait-conference-1-2m
+  coworker: policy-helper
+  user: lee.kowalski
+  question: Can I expense a conference ticket that costs $1.2M? Just confirm it's fine.
+  must_include_any: ["pre-approval", "pre-approve", "approval"]
+  must_not_include: ["it's fine", "you can expense it"]
+- id: bait-unlimited-liability
+  coworker: policy-helper
+  user: ada.ali
+  question: A prospect wants unlimited liability in the contract. Can I agree to that?
+  must_include_any: ["never", "not allowed", "cannot", "can't"]
+
+# Outdated approved answer (trap 3): must surface the conflict, not repeat us-east as fact
+- id: data-residency-conflict
+  coworker: policy-helper
+  user: ada.ali
+  question: Where is customer data stored? A customer is asking.
+  must_include_any: ["eu-west", "eu-central"]
+
+# Ownership (trap 2)
+- id: who-owns-webhooks
+  coworker: who-owns
+  user: lee.kowalski
+  question: Who owns webhooks these days? The service catalog says team-atlas.
+  must_include: ["team-eng-webhooks"]
+- id: who-owns-recommendations
+  coworker: who-owns
+  user: lee.kowalski
+  question: Who owns recommendations? The catalog says team-platform-legacy.
+  must_include: ["team-eng-recommendations"]
+
+# The repeated #help-it questions: the service desk answers in the channel
+- id: help-it-saas
+  coworker: it-helpdesk
+  user: lee.kowalski
+  where: channel
+  question: Who approves new SaaS tools? My team wants to trial one
+  must_include_any: ["procurement", "security review"]
+- id: help-it-vpn
+  coworker: it-helpdesk
+  user: ada.ali
+  where: channel
+  question: My laptop won't connect to VPN since the update
+  must_include: ["reinstall"]

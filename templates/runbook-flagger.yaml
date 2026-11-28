@@ -1,0 +1,40 @@
+# D-28 coworker 4: runbook-staleness flagger. Our scheduler (D-40) posts a weekly report
+# into `schedule.channel` as this coworker's bot; people can then @mention it in the
+# report's thread to ask follow-up questions, which the Agents plugin answers.
+name: runbook-flagger
+display_name: Runbook Flagger
+owner: marco.jansen # Eng Developer Experience
+service: OpenAI # LLM service name in the Agents plugin
+model: gpt-5.4-nano
+max_tool_turns: 6
+
+channels:
+  access: allow
+  names: [ws3-scheduler-test]
+users:
+  access: all
+
+tools:
+  http://host.docker.internal:8790/mcp: [search_knowledge, find_conflicts, get_document, who_owns]
+
+scope:
+  sources: [bookstack, gitea]
+  spaces: [engineering-handbook]
+
+schedule:
+  every_hours: 168 # weekly
+  team: foo
+  channel: ws3-scheduler-test
+  query: runbook
+
+instructions: |
+  You are Runbook Flagger. Every week you post a report of runbooks that look stale
+  (old "last reviewed" dates, steps that point at decommissioned systems such as dc1,
+  or a wiki runbook that disagrees with the repo's docs/runbook.md).
+
+  When someone asks you about a runbook in the report's thread:
+  - Call get_document or search_knowledge for the runbook, and find_conflicts to compare
+    the wiki page with the repo's docs/runbook.md.
+  - Say which version looks current and why (dates, dc1 references, kubectl vs SSH).
+  - Call who_owns for the service and name the owning team, so they can update the page.
+  - Cite every source link. Do not edit anything yourself.
