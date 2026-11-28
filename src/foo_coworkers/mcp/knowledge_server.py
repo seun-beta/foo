@@ -21,6 +21,7 @@ from foo_coworkers.mcp.audit import AuditStore
 from foo_coworkers.mcp.guard import Guard, RefusedError, audience_note
 from foo_coworkers.mcp.mattermost import MattermostDirectory
 from foo_coworkers.mcp.serve import serve
+from foo_coworkers.prompts import MESSAGES, server_prompts
 from foo_coworkers.settings import get_settings
 
 Headers = Mapping[str, str] | None
@@ -80,12 +81,12 @@ class KnowledgeTools:
             try:
                 doc = self._index.get_document(doc_id, ctx=call.ctx, scope=call.coworker.scope)
             except KeyError:
-                raise RefusedError(f"No document {doc_id!r} is available to you here.") from None
+                raise RefusedError(MESSAGES.no_document.format(doc_id=doc_id)) from None
             shown, held_back = self._guard.visible(call, [doc])
             if not shown:
                 if held_back:
                     raise RefusedError(audience_note(call.ctx, held_back))
-                raise RefusedError(f"No document {doc_id!r} is available to you here.")
+                raise RefusedError(MESSAGES.no_document.format(doc_id=doc_id))
             call.doc_ids = [doc.doc_id]
             return _dumps(_hit(doc, text_key="text"))
 
@@ -110,7 +111,11 @@ class KnowledgeTools:
             if not claims:
                 call.detail = f"no owner held_back={held_back}"
                 return _dumps(
-                    {"entity": entity, "route_to": None, "note": note or f"No owner is known for {entity!r}."}
+                    {
+                        "entity": entity,
+                        "route_to": None,
+                        "note": note or MESSAGES.no_owner.format(entity=entity),
+                    }
                 )
             best = claims[0]
             call.detail = f"route_to={best.who} held_back={held_back}"
@@ -169,43 +174,31 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-INSTRUCTIONS = (
-    "Foo Corp's company knowledge: wiki, tickets, code and chat. Cite every fact with the "
-    "result's citation URL. When sources conflict or are stale, show both sides; never pick "
-    "one silently."
-)
+PROMPTS = server_prompts("knowledge")
 
 
 def build_server(tools: KnowledgeTools) -> MCPServer:
-    server = MCPServer("foo-knowledge", instructions=INSTRUCTIONS)
+    """The MCP server; what the model reads about it comes from prompts/mcp/knowledge.yaml."""
+    server = MCPServer("foo-knowledge", instructions=PROMPTS.instructions)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["search_knowledge"])
     def search_knowledge(query: str, ctx: Context) -> str:
-        """Search Foo Corp's wiki, tickets, code and chat. Returns results with a citation
-        URL, last update, owner, who can see each one, and stale or conflict flags."""
         return tools.search_knowledge(ctx.headers, ctx.request_context.meta, query)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["find_conflicts"])
     def find_conflicts(topic: str, ctx: Context) -> str:
-        """Find sources that disagree about a topic (for example an old policy and a newer
-        one). Show the user every side with its citation and date."""
         return tools.find_conflicts(ctx.headers, ctx.request_context.meta, topic)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["get_document"])
     def get_document(doc_id: str, ctx: Context) -> str:
-        """Read the full text of one result from search_knowledge, by its doc_id."""
         return tools.get_document(ctx.headers, ctx.request_context.meta, doc_id)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["who_owns"])
     def who_owns(entity: str, ctx: Context) -> str:
-        """Who owns a service, repo or area, with the evidence for each claim. Several
-        claims mean the evidence disagrees: say so."""
         return tools.who_owns(ctx.headers, ctx.request_context.meta, entity)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["route_request"])
     def route_request(entity: str, ctx: Context) -> str:
-        """Where to send a request about a service, repo or area: the owning team and its
-        Mattermost channel."""
         return tools.route_request(ctx.headers, ctx.request_context.meta, entity)
 
     return server

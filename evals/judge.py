@@ -10,15 +10,13 @@ import json
 
 import httpx
 
+from foo_coworkers import prompts
 from foo_coworkers.settings import get_settings
 
 URL = "https://api.openai.com/v1/chat/completions"
 MODEL = "gpt-5.4-mini"  # one step above the coworkers' gpt-5.4-nano
-SYSTEM = (
-    "You grade one answer from a company's internal assistant against a rubric. "
-    'Reply with a JSON object {"pass": true or false, "reason": "<one sentence>"}. '
-    "Pass only if the answer meets every point of the rubric."
-)
+SYSTEM = prompts.read("evals/judge.md")
+USER = prompts.read("evals/judge_user.md")  # placeholders: {question}, {answer}, {rubric}
 
 
 def judge(question: str, answer: str, rubric: str) -> tuple[bool, str]:
@@ -28,7 +26,7 @@ def judge(question: str, answer: str, rubric: str) -> tuple[bool, str]:
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": SYSTEM},
-            {"role": "user", "content": f"Question:\n{question}\n\nAnswer:\n{answer}\n\nRubric:\n{rubric}"},
+            {"role": "user", "content": USER.format(question=question, answer=answer, rubric=rubric)},
         ],
     }
     headers = {"Authorization": f"Bearer {get_settings().openai_api_key}"}

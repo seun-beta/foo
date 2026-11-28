@@ -16,7 +16,7 @@ def minimal(**overrides: Any) -> dict[str, Any]:
         "service": "OpenAI",
         "model": "gpt-5.4-nano",
         "max_tool_turns": 3,
-        "instructions": "  be helpful  ",
+        "instructions_file": "who-owns.md",
         "channels": {"access": "all"},
         "users": {"access": "all"},
         "tools": {"http://h:1/mcp": ["search_knowledge"]},
@@ -45,7 +45,7 @@ def test_restricted_channels_are_blocked_for_open_coworkers() -> None:
 
 
 def test_parse_builds_scope_and_strips_instructions() -> None:
-    t = templates.parse(minimal())
+    t = templates.parse(minimal(), "  be helpful  ")
     assert t.scope == Scope(sources=frozenset({"bookstack"}), spaces=frozenset({"it"}))
     assert t.instructions == "be helpful"
     assert t.tools == {"http://h:1/mcp": ("search_knowledge",)}
@@ -76,7 +76,7 @@ def test_scope_round_trips() -> None:
 )
 def test_invalid_templates_are_rejected(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
-        templates.parse(minimal(**overrides))
+        templates.parse(minimal(**overrides), "be helpful")
 
 
 def test_file_name_must_match_name(tmp_path: Path) -> None:

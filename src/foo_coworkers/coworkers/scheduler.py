@@ -23,6 +23,7 @@ from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.coworkers.templates import Schedule, Template
 from foo_coworkers.observability import tracing
+from foo_coworkers.prompts import MESSAGES
 
 POLL_SECONDS = 60
 
@@ -35,23 +36,21 @@ def run_key(schedule: Schedule, now: datetime) -> str:
 
 def stale_report(hits: list[SearchHit], *, display_name: str) -> str:
     """The message the coworker posts: stale items, oldest first."""
-    stale = sorted((h for h in hits if h.stale), key=lambda h: h.updated_at)
+    stale = sorted((hit for hit in hits if hit.stale), key=lambda hit: hit.updated_at)
     if not stale:
-        return f"**{display_name}: weekly runbook check.** No stale runbooks found."
-    lines = [
-        f"**{display_name}: weekly runbook check.** {len(stale)} runbook(s) look stale. "
-        "Owners, please review and update them. Reply in this thread and @mention me "
-        "to compare a page with the repo's docs/runbook.md.",
-        "",
-        "| Runbook | Owner | Last updated | Why it looks stale |",
-        "|---|---|---|---|",
-    ]
-    for h in stale:
-        reason = (h.stale_reason or "").replace("|", "/")
-        lines.append(
-            f"| [{h.title}]({h.url}) | {h.owner or 'unknown'} | {h.updated_at:%Y-%m-%d} | {reason} |"
+        return MESSAGES.stale_report_none.format(display_name=display_name)
+    rows = [
+        MESSAGES.stale_report_row.format(
+            title=hit.title,
+            url=hit.url,
+            owner=hit.owner or MESSAGES.stale_report_unknown_owner,
+            updated_at=hit.updated_at,
+            reason=(hit.stale_reason or "").replace("|", "/"),
         )
-    return "\n".join(lines)
+        for hit in stale
+    ]
+    intro = MESSAGES.stale_report_intro.format(display_name=display_name, count=len(stale))
+    return "\n".join([intro, "", MESSAGES.stale_report_table, *rows])
 
 
 class BotPoster:

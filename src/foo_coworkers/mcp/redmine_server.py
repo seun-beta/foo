@@ -24,6 +24,7 @@ from foo_coworkers.mcp.audit import AuditStore, WriteClaim
 from foo_coworkers.mcp.guard import Call, Guard, RefusedError
 from foo_coworkers.mcp.mattermost import MattermostDirectory
 from foo_coworkers.mcp.serve import serve
+from foo_coworkers.prompts import MESSAGES, server_prompts
 from foo_coworkers.settings import get_settings
 
 Headers = Mapping[str, str] | None
@@ -50,7 +51,9 @@ class Redmine:
             json={"issue": {"project_id": project, "subject": subject, "description": description}},
         )
         if response.status_code in (403, 404, 422):
-            raise RedmineError(f"Redmine said {response.status_code}: {response.text[:300]}")
+            raise RedmineError(
+                MESSAGES.redmine_said.format(status=response.status_code, body=response.text[:300])
+            )
         response.raise_for_status()
         issue_id: int = response.json()["issue"]["id"]
         return issue_id
@@ -89,40 +92,42 @@ class RedmineTools:
         arguments = {"project": project, "subject": subject, "description": description}
         with self._guard.call("create_ticket", headers, meta, arguments) as call:
             if not call.coworker.scope.allows("redmine", project):
-                raise RefusedError(f"Refused: this coworker may not file tickets in {project!r}.")
+                raise RefusedError(MESSAGES.ticket_project_out_of_scope.format(project=project))
             if self._denylist.blocks("redmine", project):
-                raise RefusedError(f"Refused: {project!r} is a restricted project.")
+                raise RefusedError(MESSAGES.ticket_project_restricted.format(project=project))
             key = write_key(call)
             state, previous = self._keys.claim_write(key, call.tool, call.ctx.user_id)
             if state == "done":
                 call.detail = "repeat of an earlier write"
-                return f"Already filed: {previous} (this exact request was filed before, so not filed again)."
+                return MESSAGES.ticket_already_filed.format(previous=previous)
             if state == "running":
-                raise RefusedError("Refused: the same ticket is being filed right now.")
+                raise RefusedError(MESSAGES.ticket_in_progress)
             try:
                 issue_id = self._redmine.create_issue(
                     as_user=call.ctx.username, project=project, subject=subject, description=description
                 )
             except RedmineError as e:
                 self._keys.release_write(key)
-                raise RefusedError(f"Refused by Redmine: {e}") from None
+                raise RefusedError(MESSAGES.ticket_refused_by_redmine.format(error=e)) from None
             except Exception:
                 self._keys.release_write(key)
                 raise
-            result = f"Ticket #{issue_id}: {self._redmine.url}/issues/{issue_id}"
+            result = MESSAGES.ticket.format(issue_id=issue_id, url=self._redmine.url)
             self._keys.finish_write(key, result)
             call.detail = f"created #{issue_id}"
             call.doc_ids = [f"redmine:issue:{issue_id}"]
-            return f"Filed {result}"
+            return MESSAGES.ticket_filed.format(ticket=result)
+
+
+PROMPTS = server_prompts("redmine")
 
 
 def build_server(tools: RedmineTools) -> MCPServer:
-    server = MCPServer("foo-redmine", instructions="File Redmine tickets on behalf of the user who asked.")
+    """The MCP server; what the model reads about it comes from prompts/mcp/redmine.yaml."""
+    server = MCPServer("foo-redmine", instructions=PROMPTS.instructions)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["create_ticket"])
     def create_ticket(project: str, subject: str, description: str, ctx: Context) -> str:
-        """File a Redmine ticket as the user who asked. ``project`` is the Redmine project
-        identifier (for example ``it``). The user must approve the call first."""
         return tools.create_ticket(ctx.headers, ctx.request_context.meta, project, subject, description)
 
     return server
