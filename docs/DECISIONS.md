@@ -44,6 +44,11 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-27 | Get the channel in code: small plugin patch sends it in `_meta` | Accepted (built, verified) |
 | D-28 | First build: four coworker templates | Accepted |
 | D-29 | Our index in its own pgvector container | Accepted |
+| D-40 | Scheduled runs: our scheduler queries the knowledge layer and posts as the coworker (not `activate_ai`) | Proposed (WS-3) |
+| D-41 | Tracing: Langfuse v4 self-hosted; plugin spans through an OTel Collector; Langfuse SDK for our code | Proposed (WS-3) |
+| D-42 | Coworker templates as YAML in git, provisioned through the plugin API, registry in foo-db | Proposed (WS-3) |
+| D-43 | Scheduled posts use a bot token minted per post and revoked straight after | Proposed (WS-3) |
+| D-44 | Evals: YAML datasets, deterministic checks, scores in Langfuse | Proposed (WS-3) |
 
 ---
 
@@ -322,3 +327,36 @@ Our MCP servers:
 **Decision:** a separate `pgvector/pgvector:pg16` service in compose holds our data (index, ACL principals, graph, event queue, governance). The customer's Postgres (Mattermost, Gitea, Redmine) stays untouched.
 **Alternative:** swapping the shared Postgres to a pgvector image: one container fewer, but it changes the customer's database server.
 **Trade-off:** one more container and a second DB connection; in exchange, clean separation and safe resets of our data alone.
+
+## D-40 Scheduled runs: our scheduler queries the knowledge layer and posts as the coworker
+**Status:** Proposed (WS-3)
+**Context:** the plugin has no cron (D-19 gap) and the runbook-staleness flagger (D-28 #4) is scheduled. Two ways to run it:
+- **A. `activate_ai`:** a bot posts "@runbook-flagger run the weekly check" with `props.activate_ai`, and the plugin runs an agent turn. Read in `conversations/handle_messages.go` (v2.9.0) and tested live: the plugin **ignores every post by any agent bot** (`IsAnyBot` check before the `activate_ai` check), so the coworker can't trigger itself. The poster would have to be a separate, non-agent bot, which then becomes the **requester**: our MCP servers would see that bot's id in `X-Mattermost-UserID`, not a `CallContext.scheduled` (user = the coworker's bot), and it has no rights in Gitea or Redmine (D-17). It also limits the turn to `auto_run_everywhere` tools and makes the report LLM-written, so it can't be tested exactly.
+- **B. Direct:** the scheduler (`coworkers/scheduler.py`) builds `CallContext.scheduled`, calls `KnowledgeIndex.search` in the coworker's scope, applies the audience rule for the target channel (D-18), formats the report and posts it **as the coworker's own bot**.
+**Decision:** B. A run key per period (`168h:<n>`) in `coworkers.scheduled_runs` stops a retry or restart from posting twice. Follow-ups still go through the plugin: people @mention the coworker in the report's thread.
+**Gave up:** no LLM prose in the report and no plugin trace for the scheduled part (we trace it ourselves, D-41). Assumes one scheduler process (the run key guards restarts, not two schedulers racing).
+**Production:** a real job runner (cron, or a queue worker) calling `run_due`; content triggers (a wiki page edited) feed the same function.
+
+## D-41 Tracing: Langfuse v4 self-hosted, an OTel Collector for the plugin, the Langfuse SDK for our code
+**Status:** Proposed (WS-3); builds on D-23
+**Findings:** the plugin's `telemetryOutput: "otlp"` exports OTLP over **gRPC**, insecure, with **no headers** (`telemetry/telemetry.go`), and its own `agents.*` attribute names. Langfuse only accepts OTLP over **HTTP** with Basic auth. So the plugin can't send to Langfuse directly.
+**Decision:** `docker-compose.langfuse.yml` (own compose project `langfuse`, UI on 127.0.0.1:3001, Langfuse 4.88.0) includes an `otel-collector` (contrib 0.140.0) on 127.0.0.1:4317. The plugin points at `host.docker.internal:4317`; the collector renames `agents.llm.model`/`input_tokens`/`output_tokens`/`agents.user.id`/`agents.thread.root_post.id` to `gen_ai.*`/`langfuse.*` and forwards to Langfuse. Verified: plugin LLM calls show up as generations with model and token usage; MCP calls as spans with server and tool name. Our Python code uses `observability/tracing.py` (`tracing.span(name, ctx=...)`, Langfuse SDK 5.x) with user = requester and session = channel.
+**Limits:** plugin spans carry **no prompt or response text** and are split over several traces per turn (its turn-id generator); content-level traces come from our MCP servers. Langfuse v4 is "events only": the v1 `traces`/`observations`/`scores` read APIs are gone; use `/api/public/v2/observations`.
+
+## D-42 Coworker templates as YAML in git, provisioned through the plugin API
+**Status:** Proposed (WS-3); implements D-03, D-15, D-28
+**Decision:** one file per coworker in `templates/` (instructions, model, LLM service, tool grants as `{server base URL: [tools]}`, channel and user access, owner, `contracts.Scope`, optional schedule). `python -m foo_coworkers.coworkers provision` matches agents by username and `POST`s or `PUT`s them (full replace, idempotent), resolves channel names and globs (e.g. `team-exec-*`) to ids and **fails if a name matches nothing**, makes the owner an agent admin, and records `name, agent_id, bot_user_id, owner, scope` in `coworkers.coworkers` (the `CoworkerRegistry` the MCP servers use, D-04).
+**Why not the plugin's export/import JSON:** it drops service, model, access rules and credentials (D-15), and it can't carry our scope or owner.
+**Gave up:** templates edited in the System Console drift until the next `provision` overwrites them; git is the source of truth.
+
+## D-43 Scheduled posts use a bot token minted per post and revoked straight after
+**Status:** Proposed (WS-3)
+**Finding (verified):** with `EnableUserAccessTokens=false`, the admin can still create a token for an agent bot (`POST /users/{bot}/tokens`), and it works. Agent bots start with no team, so the bot must be added to the team before the channel.
+**Decision:** `BotPoster` adds the bot to the team and channel, mints a token, posts, and revokes the token in a `finally`. No bot secret is stored.
+**Gave up:** each post needs admin credentials in the scheduler. **Production:** a scoped service identity, or a small server plugin that posts as the bot.
+
+## D-44 Evals: YAML datasets, deterministic checks, scores in Langfuse
+**Status:** Proposed (WS-3); implements D-24
+**Decision:** `evals/datasets/{knowledge,ownership,agent}.yaml` from the seeded traps (repeated questions incl. `#help-it`, dc1 runbooks, the us-east answer, catalog vs CODEOWNERS, bait questions, restricted content). `python -m evals run` runs knowledge and ownership cases against a `Backends` (index, ownership graph, access checker) in each coworker's template scope with the audience rule applied; `--live` adds agent cases through the plugin in DMs. Each case is a Langfuse `evaluator` observation with a `pass` score.
+**Until WS-1 merges:** `Backends` are crude snapshot fakes (`evals/fakes.py`), so a pass there proves the harness, not retrieval. Channel cases (`#help-it`) are skipped: the runner never posts into real team channels.
+**Next:** LLM judge for answer correctness and citation faithfulness (substring checks are weak: a refusal can pass a bait case), audience-rule cases in channels, prompt-injection cases.
