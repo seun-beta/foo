@@ -18,7 +18,7 @@ Plugin id `mattermost-ai`, **v2.9.0, running our patched build `2.9.0+foo.1`** (
 - Mattermost `ServiceSettings.AllowedUntrustedInternalConnections = "host.docker.internal"` (was empty). `EnableOAuthServiceProvider = true` (Mattermost can be the OAuth IdP for our MCP servers). `EnableBotAccountCreation` and `EnableUserAccessTokens` are false, and the plugin needs neither.
 
 ## API (verified)
-Helper: `scripts/plugin_api.py` (`pcall(method, path, body, user)`; CLI `plugin_api.py GET /admin/config`). Plugin routes need `X-Requested-With: XMLHttpRequest` plus the bearer token (the helper does both).
+Helper: `scripts/plugin_api.py` (`pcall(method, path, body, user)`; CLI `plugin_api.py GET /admin/config`). Plugin routes need `X-Requested-With: XMLHttpRequest` plus the bearer token (the helper does both). The CLI prints the HTTP status on its first line, then the JSON: `plugin_api.py GET /agents | sed 1d > agents.json` before parsing. To check a change to agents left them as they were, save `GET /agents` before and after and compare every field except `updateAt`.
 
 | Route | Notes |
 |---|---|
