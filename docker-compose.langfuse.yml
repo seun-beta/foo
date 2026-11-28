@@ -55,7 +55,8 @@ services:
     env_file: .local/langfuse.env
     environment: *langfuse-env
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://$$(hostname -i):3000/api/public/health || exit 1"]
+      # The image has no wget/curl/hostname, and Next.js listens on $HOSTNAME only.
+      test: ["CMD", "node", "-e", "fetch('http://'+process.env.HOSTNAME+':3000/api/public/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 5s
       timeout: 5s
       retries: 30
