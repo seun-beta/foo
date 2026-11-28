@@ -1,8 +1,13 @@
 # Progress
-_Last updated: 2026-11-28 · session 4_
+_Last updated: 2026-11-28 · session 5 (in progress: round 3b running)_
 
 ## Current state
 **Round 2 is merged and live.** WS-4 (knowledge fixes) and WS-5 (templates, stricter evals, LLM judge) are in `main`; the MCP servers were restarted from the main checkout on the new code, re-registered, and all four agents re-provisioned. 139 tests pass. Evals: **32 passed, 3 failed, 2 skipped** with `--live` (deterministic part 24/25). Two root causes are left, both diagnosed (see Next). Repo: github.com/seun-beta/foo (public; `notes.md` and `need_to_remember.md` are gitignored).
+
+## Done (session 5, so far)
+- **Round 3a merged** (`a4aa158`, D-54): stricter ruff (`PLC0415`, `N`, `C90` ≤ 8, `RET`, `PIE`); prompts in `prompts/` (`foo_coworkers.prompts`); one `Settings` with sections, values in `settings.yaml`; named rows (`db.fetch_rows`); dispatch tables. Contract: `RefusedError`, `search(limit=...)`, `EvidenceKind`. Lead checks on main: ruff, mypy (74 files), **141 tests** green; servers restarted, `register_mcp.py`, `provision`; the four agents byte-identical to `.local/agents_before_3a.json`; `evals run` **24/25** (same failure); demo unchanged (`.local/demo_run_3a.txt`).
+- User accepted 3a's five small behaviour changes and its leftovers in code (API page sizes, folder paths, data naming conventions, demo questions); the data-built texts (conflict summaries, evidence details, stale reasons) go to WS-6 → `prompts/knowledge.yaml`.
+- **Round 3b spawned:** WS-6 and WS-7 in parallel worktrees from `6dbd292`.
 
 ## Done (session 4)
 - **WS-4** (D-46 to D-49): near-duplicate cap in search (SaaS page 33rd → 5th, lee and ada); deterministic wiki-vs-repo runbook conflicts ([claims.py](../src/foo_coworkers/knowledge/claims.py)), ACL-filtered on both sides; `team-eng-<service>` channel as weak ownership evidence anyone can see; stale-only claims never rank first.
