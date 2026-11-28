@@ -55,12 +55,17 @@ class Settings(BaseSettings):
     # Restricted resources that are never indexed or returned (D-05). Names are
     # fnmatch patterns: Mattermost channel names, BookStack book slugs, Redmine
     # project identifiers, Gitea "<owner>/<repo>". Admin-owned; teams can't override.
+    # The draft policy's channel names (payroll, hr, security, exec-private,
+    # team-exec-*) plus the channels that actually hold that data in the seed:
+    # hr-cases, security-private, team-fin-payroll, team-people-employee-relations.
     deny_mattermost_channels: tuple[str, ...] = (
         "payroll",
-        "hr-cases",
-        "security-private",
+        "hr",
+        "security",
         "exec-private",
         "team-exec-*",
+        "hr-cases",
+        "security-private",
         "team-fin-payroll",
         "team-people-employee-relations",
     )

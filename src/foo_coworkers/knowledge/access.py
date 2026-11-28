@@ -26,7 +26,7 @@ class PgAccessChecker:
     def readers(self, ctx: CallContext) -> set[str]:
         if ctx.channel_type == "D":
             return {ctx.username}
-        if ctx.channel_type in ("P", "G"):
+        if ctx.channel_type in ("P", "G"):  # G has no team id; members come from the channel
             users = mm_pages(self.mm, "/users", in_channel=ctx.channel_id, active="true")
         else:
             users = mm_pages(self.mm, "/users", in_team=ctx.team_id, active="true")

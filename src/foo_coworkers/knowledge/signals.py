@@ -4,7 +4,10 @@ after every crawl:
 - links: chat threads that link an indexed item, and whether the thread disputes it
   ("dc1 is gone", "that runbook is from 2024", "is this still right?");
 - inbound link counts (the activity signal);
-- staleness of wiki pages and repo files, from "Last reviewed" markers or age.
+- staleness of wiki pages and repo files, from "Last reviewed" markers; wiki pages
+  without a marker also go stale after a year untouched. Repo files don't age out:
+  they change with the code (the dc1 trap is a 2024 wiki runbook vs a repo runbook
+  last committed in 2025 that is still right).
 """
 
 from __future__ import annotations
@@ -35,9 +38,9 @@ def dispute_line(text: str) -> str | None:
     return next((line for line in text.splitlines() if DISPUTE.search(line)), None)
 
 
-def staleness(body: str, updated_at: datetime, now: datetime) -> str | None:
+def staleness(body: str, updated_at: datetime, now: datetime, *, ages: bool) -> str | None:
     """Why a page or file is stale, or None. A "Last reviewed" marker decides when
-    present; otherwise the item is stale if not updated for over a year."""
+    present; otherwise, if ``ages``, the item is stale when not updated for a year."""
     marker = REVIEW.search(body)
     if marker:
         when = marker.group(1).strip()
@@ -47,7 +50,7 @@ def staleness(body: str, updated_at: datetime, now: datetime) -> str | None:
         if "year ago" in when or "years ago" in when:
             return f"last reviewed {when}"
         return None
-    if now - updated_at > MAX_AGE:
+    if ages and now - updated_at > MAX_AGE:
         return f"not updated since {updated_at:%Y-%m-%d}"
     return None
 
@@ -58,7 +61,8 @@ def refresh(conn: Conn, now: datetime) -> dict[str, int]:
     stale = {
         d[0]: reason
         for d in docs
-        if (d[1] == "bookstack" or d[0].startswith("gitea:file:")) and (reason := staleness(d[3], d[4], now))
+        if (d[1] == "bookstack" or d[0].startswith("gitea:file:"))
+        and (reason := staleness(d[3], d[4], now, ages=d[1] == "bookstack"))
     }
     with conn.transaction():
         conn.execute("delete from knowledge.links")

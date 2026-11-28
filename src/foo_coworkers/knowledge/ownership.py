@@ -218,7 +218,7 @@ class PgOwnershipGraph:
         if resolved is None:
             return []
         sql = (
-            "select who, kind, url, detail, weight, stale, disputes"
+            "select who, kind, url, detail, weight, stale, disputes, visibility"
             " from knowledge.ownership_evidence where entity = %s"
         )
         params: list[Any] = [resolved]
@@ -252,7 +252,10 @@ def _claim(entity: str, who: str, rows: list[Any], channels: set[str]) -> OwnerC
     return OwnerClaim(
         entity=entity,
         who=who,
-        evidence=tuple(Evidence(kind=r[1], url=r[2], detail=r[3], stale=r[5] or r[6]) for r in rows),
+        evidence=tuple(
+            Evidence(kind=r[1], url=r[2], detail=r[3], visibility=frozenset(r[7]), stale=r[5] or r[6])
+            for r in rows
+        ),
         confidence=round(confidence, 3),
         channel=who if who in channels else None,
         stale=stale,
