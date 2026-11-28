@@ -17,6 +17,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from foo_coworkers.knowledge.store import Conn
+from foo_coworkers.settings import KnowledgeSettings
 
 URL = re.compile(r"https?://[^\s)\]>|]+")
 DISPUTE = re.compile(
@@ -26,7 +27,6 @@ DISPUTE = re.compile(
 )
 REVIEW = re.compile(r"last (?:full )?review(?:ed)?:?\s*([^.\n*]+)", re.IGNORECASE)
 YEAR = re.compile(r"\b(20\d\d)\b")
-MAX_AGE = timedelta(days=365)
 
 
 def urls(text: str) -> set[str]:
@@ -38,31 +38,34 @@ def dispute_line(text: str) -> str | None:
     return next((line for line in text.splitlines() if DISPUTE.search(line)), None)
 
 
-def staleness(body: str, updated_at: datetime, now: datetime, *, ages: bool) -> str | None:
+def staleness(
+    body: str, updated_at: datetime, now: datetime, *, ages: bool, max_age: timedelta
+) -> str | None:
     """Why a page or file is stale, or None. A "Last reviewed" marker decides when
-    present; otherwise, if ``ages``, the item is stale when not updated for a year."""
+    present; otherwise, if ``ages``, the item is stale when not updated for ``max_age``."""
     marker = REVIEW.search(body)
     if marker:
         when = marker.group(1).strip()
         year = YEAR.search(when)
-        if year and date(int(year.group(1)), 12, 31) < now.date() - MAX_AGE:
+        if year and date(int(year.group(1)), 12, 31) < now.date() - max_age:
             return f"last reviewed {when}"
         if "year ago" in when or "years ago" in when:
             return f"last reviewed {when}"
         return None
-    if ages and now - updated_at > MAX_AGE:
+    if ages and now - updated_at > max_age:
         return f"not updated since {updated_at:%Y-%m-%d}"
     return None
 
 
-def refresh(conn: Conn, now: datetime) -> dict[str, int]:
+def refresh(conn: Conn, now: datetime, settings: KnowledgeSettings) -> dict[str, int]:
     docs = conn.execute("select doc_id, source, url, body, updated_at from knowledge.documents").fetchall()
     links = _links(docs)
+    max_age = timedelta(days=settings.stale_after_days)
     stale = {
         d[0]: reason
         for d in docs
         if (d[1] == "bookstack" or d[0].startswith("gitea:file:"))
-        and (reason := staleness(d[3], d[4], now, ages=d[1] == "bookstack"))
+        and (reason := staleness(d[3], d[4], now, ages=d[1] == "bookstack", max_age=max_age))
     }
     with conn.transaction():
         conn.execute("delete from knowledge.links")

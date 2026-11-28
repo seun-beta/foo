@@ -9,9 +9,9 @@ from typing import Any
 import pytest
 
 from foo_coworkers.contracts import PUBLIC, CoworkerConfig, Principal, Scope, SearchHit, Source
-from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.mcp.fakes import FakeAccess, MemoryAudit, StaticRegistry
 from foo_coworkers.mcp.guard import Guard
+from foo_coworkers.settings import get_settings
 
 SECRET = "test-secret"
 LEE, ADA, BOT, OTHER_BOT = "u" * 26, "a" * 26, "b" * 26, "o" * 26
@@ -93,7 +93,7 @@ def env() -> Env:
         secret=SECRET,
         registry=StaticRegistry({BOT: COWORKER}),
         access=access,
-        denylist=DEFAULT_DENYLIST,
+        denylist=get_settings().denylist,
         directory=FakeDirectory(),
         audit=audit,
     )

@@ -29,9 +29,10 @@ def run(live: bool) -> int:
 
 
 def report(results: list[Result]) -> int:
+    detail_chars = get_settings().evals.detail_chars
     for r in results:
         mark = "SKIP" if r.passed is None else ("PASS" if r.passed else "FAIL")
-        print(f"{mark}  {r.dataset:<10} {r.case_id:<36} {r.detail[:150]}")
+        print(f"{mark}  {r.dataset:<10} {r.case_id:<36} {r.detail[:detail_chars]}")
     passed = sum(r.passed is True for r in results)
     failed = sum(r.passed is False for r in results)
     skipped = sum(r.passed is None for r in results)

@@ -1,14 +1,9 @@
 """Restricted resources that are never indexed, returned or acted on (D-05).
 
-One list shared by ingestion (knowledge), the MCP servers and the coworker templates.
-Only the lead changes it. Names may use shell-style wildcards (``team-exec-*``).
-
-Provenance: the draft wiki policy "Acceptable Use of AI Tools (DRAFT)" names
-"payroll, HR cases, security, exec" channels; in the seed those are ``payroll``,
-``hr-cases``, ``security-private``, ``exec-private`` and the ``team-exec-*`` channels.
-The rest are our recommended extras because they hold the same kinds of data:
-``team-fin-payroll``, ``team-people-employee-relations``, the BookStack
-People Ops - Confidential book and the Redmine ``security`` and ``people`` projects.
+One list shared by ingestion (knowledge), the MCP servers and the coworker templates:
+``get_settings().denylist``, from the ``denylist`` section of ``settings.yaml`` (where
+its provenance is noted). Only the lead changes it. Names may use shell-style wildcards
+(``team-exec-*``).
 """
 
 from __future__ import annotations
@@ -34,23 +29,3 @@ class Denylist:
             "gitea": self.repos,
         }[source]
         return any(fnmatchcase(container, pattern) for pattern in patterns)
-
-
-DEFAULT_DENYLIST = Denylist(
-    channels=frozenset(
-        {
-            # named in the draft policy
-            "payroll",
-            "hr-cases",
-            "security-private",
-            "exec-private",
-            "team-exec-*",
-            # our extras
-            "team-fin-payroll",
-            "team-people-employee-relations",
-        }
-    ),
-    books=frozenset({"people-ops-confidential"}),
-    projects=frozenset({"security", "people"}),
-    repos=frozenset(),
-)

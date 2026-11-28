@@ -18,7 +18,7 @@ SAAS_PAGE = "/books/it/page/buying-a-new-saas-tool"
 def test_the_canonical_saas_page_is_not_buried_by_near_duplicates(
     crawled: Knowledge, ctx: CallContext
 ) -> None:
-    hits = crawled.index.search("who approves new SaaS tools", ctx=ctx, scope=ALL)
+    hits = crawled.index.search("who approves new SaaS tools", ctx=ctx, scope=ALL, k=8)
     assert len(hits) == 8
     assert any(h.url.endswith(SAAS_PAGE) for h in hits)
     tickets = [h for h in hits if "SaaS review: new tool for" in h.title]

@@ -33,6 +33,7 @@ Visibility = frozenset[Principal]
 
 Source = Literal["bookstack", "redmine", "gitea", "mattermost"]
 ChannelType = Literal["D", "G", "P", "O"]
+EvidenceKind = Literal["codeowners", "catalog", "readme", "assignee", "chat"]
 
 
 # --- Who is asking, and where (D-17, D-27) ---------------------------------------------
@@ -208,7 +209,7 @@ class Conflict:
 
 @dataclass(frozen=True)
 class Evidence:
-    kind: Literal["codeowners", "catalog", "readme", "assignee", "chat"]
+    kind: EvidenceKind
     url: str
     detail: str
     visibility: Visibility  # who may see this evidence (the audience rule applies, D-18)
@@ -229,9 +230,9 @@ class OwnerClaim:
 
 
 class KnowledgeIndex(Protocol):
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int = 8) -> list[SearchHit]:
-        """Hits inside ``scope`` that the requester can read (for a scheduled ctx, only
-        the scope applies). The audience rule (D-18) is applied by the caller."""
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int) -> list[SearchHit]:
+        """At most ``k`` hits inside ``scope`` that the requester can read (for a scheduled
+        ctx, only the scope applies). The audience rule (D-18) is applied by the caller."""
         ...
 
     def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]: ...

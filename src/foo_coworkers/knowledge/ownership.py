@@ -1,22 +1,22 @@
 """Ownership graph (D-13): who owns a service, weighted by evidence.
 
-Evidence is rebuilt from the indexed documents after every crawl:
+Evidence is rebuilt from the indexed documents after every crawl, strongest first
+(the weights, their half-life and the other numbers: ``ownership`` in settings.yaml):
 
-- CODEOWNERS (weight 0.9): the current truth; ``# was: @org/team (team dissolved)``
-  comments mark dissolved teams;
-- the repo README's "Owned by **team**" line (0.6);
-- the Service Catalog wiki table (0.4);
-- Redmine assignees of issues that name the service (0.15 each: a person who works
-  on it, not an owning team);
-- chat threads that mention the service, an ownership word and a claimed owner
-  (0.2), or that dispute that owner ("I don't think that team exists anymore");
-- the team channel ``team-eng-<service>`` (chat, 0.2): weak, but people without a
-  Gitea account can see it, so they don't end up with only the stale catalog (D-48).
+- CODEOWNERS: the current truth; ``# was: @org/team (team dissolved)`` comments mark
+  dissolved teams;
+- the repo README's "Owned by **team**" line;
+- the Service Catalog wiki table;
+- chat threads that mention the service, an ownership word and a claimed owner, or
+  that dispute that owner ("I don't think that team exists anymore");
+- the team channel ``team-eng-<service>`` (chat): weak, but people without a Gitea
+  account can see it, so they don't end up with only the stale catalog (D-48);
+- Redmine assignees of issues that name the service (each one: a person who works on
+  it, not an owning team).
 
-Weights halve every two years of age. README and catalog evidence is stale when it
-names a team that no longer exists (no Gitea team or channel of that name) or when
-CODEOWNERS says otherwise (the D-13 order: CODEOWNERS > README > catalog); a claim
-resting only on
+Weights halve with age. README and catalog evidence is stale when it names a team
+that no longer exists (no Gitea team or channel of that name) or when CODEOWNERS says
+otherwise (the D-13 order: CODEOWNERS > README > catalog); a claim resting only on
 stale evidence is stale. Evidence keeps its document's visibility, so a requester
 only sees claims backed by what they can read.
 """
@@ -28,17 +28,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from math import prod
-from typing import Any, Literal
+from typing import Any
 
-from foo_coworkers.contracts import CallContext, Evidence, OwnerClaim
+from foo_coworkers.contracts import CallContext, Evidence, EvidenceKind, OwnerClaim
 from foo_coworkers.knowledge.access import principals_of
 from foo_coworkers.knowledge.store import Conn
+from foo_coworkers.settings import OwnershipSettings
 
-Kind = Literal["codeowners", "catalog", "readme", "assignee", "chat"]
-WEIGHTS: dict[Kind, float] = {"codeowners": 0.9, "readme": 0.6, "catalog": 0.4, "assignee": 0.15, "chat": 0.2}
 OWNED_BY = re.compile(r"owned by\s+\**@?([\w./-]+?)\**[\s.]", re.IGNORECASE)
-HALF_LIFE_DAYS = 730
-MAX_PERSON_CLAIMS = 3
 DISSOLVED = re.compile(r"@[\w-]+/([\w-]+)\s*\((?:team )?dissolved\)", re.IGNORECASE)
 OWNERSHIP_WORD = re.compile(r"\bown(?:s|er|ed|ership)?\b", re.IGNORECASE)
 DOUBT = re.compile(
@@ -51,7 +48,7 @@ DOUBT = re.compile(
 class Row:
     entity: str
     who: str
-    kind: Kind
+    kind: EvidenceKind
     url: str
     detail: str
     weight: float
@@ -116,9 +113,16 @@ def catalog_rows(body: str) -> list[tuple[str, str]]:
 
 
 def _row(
-    doc: DocRow, entity: str, who: str, kind: Kind, detail: str, now: datetime, disputes: bool = False
+    doc: DocRow,
+    entity: str,
+    who: str,
+    kind: EvidenceKind,
+    detail: str,
+    now: datetime,
+    settings: OwnershipSettings,
+    disputes: bool = False,
 ) -> Row:
-    weight = WEIGHTS[kind] * 0.5 ** ((now - doc.updated_at).days / HALF_LIFE_DAYS)
+    weight = settings.weights[kind] * 0.5 ** ((now - doc.updated_at).days / settings.half_life_days)
     return Row(entity, who, kind, doc.url, detail, weight, False, disputes, doc.visibility, doc.doc_id)
 
 
@@ -126,72 +130,79 @@ def is_codeowners(doc: DocRow) -> bool:
     return doc.doc_id.startswith("gitea:file:") and doc.title.endswith(": CODEOWNERS")
 
 
-def codeowners_evidence(doc: DocRow, now: datetime) -> list[Row]:
+def codeowners_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings) -> list[Row]:
     """CODEOWNERS: every owner its rules name owns the repo's service."""
     if not is_codeowners(doc):
         return []
     owners, _ = codeowners(doc.body)
     entity = doc.container.split("/")[-1]
     return [
-        _row(doc, entity, owner, "codeowners", f"CODEOWNERS of {doc.container}: @{owner}", now)
+        _row(doc, entity, owner, "codeowners", f"CODEOWNERS of {doc.container}: @{owner}", now, settings)
         for owner in owners
     ]
 
 
-def readme_evidence(doc: DocRow, now: datetime) -> list[Row]:
+def readme_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings) -> list[Row]:
     """The repo README's "Owned by **team**" lines."""
     if not (doc.doc_id.startswith("gitea:file:") and doc.title.endswith(": README.md")):
         return []
     entity = doc.container.split("/")[-1]
     return [
-        _row(doc, entity, who, "readme", f"README of {doc.container}: owned by {who}", now)
+        _row(doc, entity, who, "readme", f"README of {doc.container}: owned by {who}", now, settings)
         for who in OWNED_BY.findall(doc.body)
     ]
 
 
-def catalog_evidence(doc: DocRow, now: datetime) -> list[Row]:
+def catalog_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings) -> list[Row]:
     """Wiki tables with Service and Owner columns (the Service Catalog)."""
     if doc.source != "bookstack":
         return []
     note = f" ({doc.stale_reason})" if doc.stale_reason else ""
     return [
-        _row(doc, service, who, "catalog", f"{doc.title}{note}: {service} owned by {who}", now)
+        _row(doc, service, who, "catalog", f"{doc.title}{note}: {service} owned by {who}", now, settings)
         for service, who in catalog_rows(doc.body)
     ]
 
 
-def assignee_evidence(doc: DocRow, claimed: dict[str, set[str]], now: datetime) -> list[Row]:
+def assignee_evidence(
+    doc: DocRow, claimed: dict[str, set[str]], now: datetime, settings: OwnershipSettings
+) -> list[Row]:
     """The assignee of a Redmine issue whose title names a claimed service."""
     if not (doc.source == "redmine" and doc.owner):
         return []
     return [
-        _row(doc, entity, doc.owner, "assignee", f"assigned {doc.title}", now)
+        _row(doc, entity, doc.owner, "assignee", f"assigned {doc.title}", now, settings)
         for entity in sorted(entity for entity in claimed if mentions(entity, doc.title))
     ]
 
 
-def chat_evidence(doc: DocRow, claimed: dict[str, set[str]], now: datetime) -> list[Row]:
+def chat_evidence(
+    doc: DocRow, claimed: dict[str, set[str]], now: datetime, settings: OwnershipSettings
+) -> list[Row]:
     """A chat thread with an ownership word that names a claimed service and one of its
     claimed owners; it disputes that owner when it sounds doubtful."""
     if not (doc.source == "mattermost" and OWNERSHIP_WORD.search(doc.body)):
         return []
     disputes = DOUBT.search(doc.body) is not None
-    detail = f"chat {'disputes' if disputes else 'says'}: {doc.body.splitlines()[0][:160]}"
+    first_line = doc.body.splitlines()[0][: settings.chat_detail_chars]
+    detail = f"chat {'disputes' if disputes else 'says'}: {first_line}"
     return [
-        _row(doc, entity, who, "chat", detail, now, disputes)
+        _row(doc, entity, who, "chat", detail, now, settings, disputes)
         for entity in sorted(entity for entity in claimed if mentions(entity, doc.body))
         for who in sorted(who for who in claimed[entity] if mentions(who, doc.body))
     ]
 
 
-DOCUMENT_EVIDENCE: tuple[Callable[[DocRow, datetime], list[Row]], ...] = (
+DOCUMENT_EVIDENCE: tuple[Callable[[DocRow, datetime, OwnershipSettings], list[Row]], ...] = (
     codeowners_evidence,
     readme_evidence,
     catalog_evidence,
 )
 """Evidence read from one document alone."""
 
-MENTION_EVIDENCE: tuple[Callable[[DocRow, dict[str, set[str]], datetime], list[Row]], ...] = (
+MENTION_EVIDENCE: tuple[
+    Callable[[DocRow, dict[str, set[str]], datetime, OwnershipSettings], list[Row]], ...
+] = (
     assignee_evidence,
     chat_evidence,
 )
@@ -203,13 +214,17 @@ def dissolved_teams(docs: list[DocRow]) -> set[str]:
     return {team for doc in docs if is_codeowners(doc) for team in codeowners(doc.body)[1]}
 
 
-def build_evidence(docs: list[DocRow], groups: set[str], now: datetime) -> list[Row]:
-    rows = [row for doc in docs for evidence in DOCUMENT_EVIDENCE for row in evidence(doc, now)]
+def build_evidence(
+    docs: list[DocRow], groups: set[str], now: datetime, settings: OwnershipSettings
+) -> list[Row]:
+    rows = [row for doc in docs for evidence in DOCUMENT_EVIDENCE for row in evidence(doc, now, settings)]
     claimed: dict[str, set[str]] = {}
     for row in rows:
         claimed.setdefault(row.entity, set()).add(row.who)
-    rows += team_channel_rows(docs, claimed, now)
-    rows += [row for doc in docs for evidence in MENTION_EVIDENCE for row in evidence(doc, claimed, now)]
+    rows += team_channel_rows(docs, claimed, now, settings)
+    rows += [
+        row for doc in docs for evidence in MENTION_EVIDENCE for row in evidence(doc, claimed, now, settings)
+    ]
     current: dict[str, set[str]] = {}
     for row in rows:
         if row.kind == "codeowners":
@@ -218,7 +233,9 @@ def build_evidence(docs: list[DocRow], groups: set[str], now: datetime) -> list[
     return [_mark_stale(row, current.get(row.entity, set()), groups, dissolved) for row in rows]
 
 
-def team_channel_rows(docs: list[DocRow], claimed: dict[str, set[str]], now: datetime) -> list[Row]:
+def team_channel_rows(
+    docs: list[DocRow], claimed: dict[str, set[str]], now: datetime, settings: OwnershipSettings
+) -> list[Row]:
     """Chat evidence that the service's team channel exists: Foo's engineering teams
     talk in ``team-eng-<service>`` (the same name as the Gitea team and CODEOWNERS).
     The evidence is the channel's newest indexed thread, so it carries that channel's
@@ -238,7 +255,7 @@ def team_channel_rows(docs: list[DocRow], claimed: dict[str, set[str]], now: dat
         d = newest[team]
         detail = f"team channel ~{team} exists (last active {d.updated_at:%Y-%m-%d})"
         url = d.url.split("/pl/")[0] + f"/channels/{team}"
-        rows.append(replace(_row(d, entity, team, "chat", detail, now), url=url))
+        rows.append(replace(_row(d, entity, team, "chat", detail, now, settings), url=url))
     return rows
 
 
@@ -260,10 +277,10 @@ def _mark_stale(row: Row, current: set[str], groups: set[str], dissolved: set[st
     return replace(row, detail=f"{row.detail} [stale: {'; '.join(reasons)}]", stale=True)
 
 
-def rebuild(conn: Conn, now: datetime) -> int:
+def rebuild(conn: Conn, now: datetime, settings: OwnershipSettings) -> int:
     docs = [DocRow(*r) for r in conn.execute(f"select {DOC_COLUMNS} from knowledge.documents")]
     groups = {r[0] for r in conn.execute("select name from knowledge.groups")}
-    rows = build_evidence(docs, groups, now)
+    rows = build_evidence(docs, groups, now, settings)
     with conn.transaction():
         conn.execute("delete from knowledge.ownership_evidence")
         with conn.cursor().copy(
@@ -289,8 +306,9 @@ def rebuild(conn: Conn, now: datetime) -> int:
 
 
 class PgOwnershipGraph:
-    def __init__(self, conn: Conn) -> None:
+    def __init__(self, conn: Conn, settings: OwnershipSettings) -> None:
         self.conn = conn
+        self.settings = settings
 
     def resolve(self, text: str) -> str | None:
         """The known entity that ``text`` names: an exact name ("billing",
@@ -324,23 +342,25 @@ class PgOwnershipGraph:
         }
         # A claim resting only on stale evidence never ranks above a current one (D-49).
         claims = sorted(
-            (_claim(resolved, who, rows, channels) for who, rows in by_who.items()),
+            (_claim(resolved, who, rows, channels, self.settings) for who, rows in by_who.items()),
             key=lambda c: (not c.stale, c.confidence),
             reverse=True,
         )
         teams = [c for c in claims if any(e.kind != "assignee" for e in c.evidence)]
         people = [c for c in claims if all(e.kind == "assignee" for e in c.evidence)]
-        return teams + people[:MAX_PERSON_CLAIMS]
+        return teams + people[: self.settings.max_person_claims]
 
 
-def _claim(entity: str, who: str, rows: list[Any], channels: set[str]) -> OwnerClaim:
+def _claim(
+    entity: str, who: str, rows: list[Any], channels: set[str], settings: OwnershipSettings
+) -> OwnerClaim:
     support = [r for r in rows if not r[6]]
     confidence = 1 - prod(1 - r[4] for r in support)
     stale = all(r[5] for r in support)
     if stale:
-        confidence *= 0.5
+        confidence *= settings.stale_factor
     if any(r[6] for r in rows):
-        confidence *= 0.5
+        confidence *= settings.disputed_factor
     return OwnerClaim(
         entity=entity,
         who=who,
@@ -348,7 +368,7 @@ def _claim(entity: str, who: str, rows: list[Any], channels: set[str]) -> OwnerC
             Evidence(kind=r[1], url=r[2], detail=r[3], visibility=frozenset(r[7]), stale=r[5] or r[6])
             for r in rows
         ),
-        confidence=round(confidence, 3),
+        confidence=round(confidence, settings.confidence_digits),
         channel=who if who in channels else None,
         stale=stale,
     )

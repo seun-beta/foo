@@ -25,8 +25,6 @@ from foo_coworkers.coworkers.templates import Schedule, Template
 from foo_coworkers.observability import tracing
 from foo_coworkers.prompts import MESSAGES
 
-POLL_SECONDS = 60
-
 
 def run_key(schedule: Schedule, now: datetime) -> str:
     """The schedule period ``now`` falls in, e.g. ``168h:2954``. One report per period."""
@@ -57,16 +55,15 @@ class BotPoster:
     """Posts as a coworker's bot with a token that lives for one post: the admin mints
     it, the post is made, the token is revoked. No bot secret is stored anywhere."""
 
-    def __init__(self, admin: Mattermost, mm_url: str) -> None:
+    def __init__(self, admin: Mattermost) -> None:
         self.admin = admin
-        self.mm_url = mm_url
 
     def post(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str:
         # Agent bots start with no team; a channel member must be a team member first.
         self.admin.api("POST", f"/teams/{team_id}/members", {"team_id": team_id, "user_id": bot_user_id})
         self.admin.api("POST", f"/channels/{channel_id}/members", {"user_id": bot_user_id})
         token = self.admin.api("POST", f"/users/{bot_user_id}/tokens", {"description": "scheduled post"})
-        bot = Mattermost(self.mm_url, token["token"])
+        bot = self.admin.with_token(token["token"])
         try:
             post = bot.api("POST", "/posts", {"channel_id": channel_id, "message": message})
         finally:
@@ -161,10 +158,10 @@ def run_due(
     return posted
 
 
-def loop(run: Callable[[], list[str]]) -> None:
-    """Call ``run`` every minute, forever. One scheduler process at a time: the run key
-    stops repeats after a restart, not two schedulers racing."""
+def loop(run: Callable[[], list[str]], poll_seconds: int) -> None:
+    """Call ``run`` every ``poll_seconds``, forever. One scheduler process at a time: the
+    run key stops repeats after a restart, not two schedulers racing."""
     while True:
         for post_id in run():
             print("posted", post_id, flush=True)
-        time.sleep(POLL_SECONDS)
+        time.sleep(poll_seconds)

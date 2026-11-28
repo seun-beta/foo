@@ -2,9 +2,9 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.mcp.guard import RefusedError
 from foo_coworkers.mcp.redmine_server import RedmineError, RedmineTools
+from foo_coworkers.settings import get_settings
 from tests.mcp.conftest import HELP_IT, Env, headers, meta
 
 
@@ -24,7 +24,7 @@ class FakeRedmine:
 
 def make(env: Env) -> tuple[RedmineTools, FakeRedmine]:
     redmine = FakeRedmine()
-    return RedmineTools(env.guard, DEFAULT_DENYLIST, redmine, env.audit), redmine
+    return RedmineTools(env.guard, get_settings().denylist, redmine, env.audit), redmine
 
 
 def test_files_as_the_requesting_user_and_audits(env: Env) -> None:

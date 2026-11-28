@@ -35,17 +35,8 @@ from foo_coworkers.knowledge.embed import Embedder
 from foo_coworkers.knowledge.ownership import PgOwnershipGraph
 from foo_coworkers.knowledge.signals import dispute_line
 from foo_coworkers.knowledge.store import Conn, delete_document
+from foo_coworkers.settings import KnowledgeSettings
 
-RRF_K = 60
-CANDIDATES = 50
-AUTHORITY: dict[str, float] = {"bookstack": 1.0, "gitea": 1.0, "redmine": 0.98, "mattermost": 0.96}
-STALE = 0.9
-DISPUTED = 0.95
-MAX_LIVE_CHECKS = 30
-MAX_DISPUTES_SHOWN = 5
-SNIPPET_CHARS = 400
-MAX_SIMILAR = 2  # near-duplicates kept in one result list (D-46)
-SIMILAR_TITLE = 0.7  # word overlap (Jaccard) that makes two titles "mostly the same"
 WORD = re.compile(r"[\w./-]+")
 
 DOC_FIELDS = (
@@ -80,14 +71,16 @@ def scope_filter(scope: Scope, principals: set[str] | None) -> Filter:
     return Filter(sql, params)
 
 
-def freshness(updated_at: datetime, now: datetime) -> float:
-    """1.0 for new items, falling linearly to 0.95 at four years."""
-    return 0.95 + 0.05 * max(0.0, 1 - (now - updated_at).days / 1460)
+def freshness(updated_at: datetime, now: datetime, settings: KnowledgeSettings) -> float:
+    """1.0 for new items, falling linearly by ``freshness_drop`` over ``freshness_days``
+    (0.95 at four years)."""
+    drop = settings.freshness_drop
+    return (1 - drop) + drop * max(0.0, 1 - (now - updated_at).days / settings.freshness_days)
 
 
-def activity(inbound_links: int) -> float:
+def activity(inbound_links: int, settings: KnowledgeSettings) -> float:
     """A little more for items that chat links to often."""
-    return 1 + 0.02 * log1p(inbound_links)
+    return 1 + settings.activity * log1p(inbound_links)
 
 
 def title_words(source: str, title: str) -> set[str]:
@@ -100,7 +93,7 @@ def title_words(source: str, title: str) -> set[str]:
     return set(WORD.findall(title.lower()))
 
 
-def near_duplicate(source: str, container: str, title: str, hit: SearchHit) -> bool:
+def near_duplicate(source: str, container: str, title: str, hit: SearchHit, similar_title: float) -> bool:
     """Same source, and the same title words, or (in the same container) mostly the
     same: "SaaS review: new tool for eu-central team" and "... for us-east team"."""
     if source != hit.source:
@@ -108,21 +101,28 @@ def near_duplicate(source: str, container: str, title: str, hit: SearchHit) -> b
     a, b = title_words(source, title), title_words(hit.source, hit.title)
     if a == b:
         return True
-    return container == hit.container and len(a & b) / len(a | b) >= SIMILAR_TITLE
+    return container == hit.container and len(a & b) / len(a | b) >= similar_title
 
 
 class PgKnowledgeIndex:
     def __init__(
-        self, conn: Conn, embedder: Embedder, connectors: dict[Source, Connector], graph: PgOwnershipGraph
+        self,
+        conn: Conn,
+        embedder: Embedder,
+        connectors: dict[Source, Connector],
+        graph: PgOwnershipGraph,
+        settings: KnowledgeSettings,
     ) -> None:
         self.conn = conn
         self.embedder = embedder
         self.connectors = connectors
         self.graph = graph
+        self.settings = settings
 
     # --- KnowledgeIndex -----------------------------------------------------------
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int = 8) -> list[SearchHit]:
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int) -> list[SearchHit]:
+        settings = self.settings
         filt = self._filter(ctx, scope)
         candidates = self._candidates(query, filt)
         rows = {r[0]: r for r in self._rows(list(candidates), filt)}
@@ -131,17 +131,24 @@ class PgKnowledgeIndex:
         scored = []
         for doc_id, (rrf, snippet) in candidates.items():
             row = rows[doc_id]
-            trust = (STALE if row[9] else 1.0) * (DISPUTED if disputes.get(doc_id) else 1.0)
-            score = rrf * AUTHORITY[row[1]] * freshness(row[6], now) * activity(row[11]) * trust
+            trust = (settings.stale if row[9] else 1.0) * (settings.disputed if disputes.get(doc_id) else 1.0)
+            score = (
+                rrf
+                * settings.authority[row[1]]
+                * freshness(row[6], now, settings)
+                * activity(row[11], settings)
+                * trust
+            )
             scored.append((score, doc_id, snippet))
         scored.sort(reverse=True)
         hits: list[SearchHit] = []
         checks = 0
         for score, doc_id, snippet in scored:
-            if len(hits) == k or checks == MAX_LIVE_CHECKS:
+            if len(hits) == k or checks == settings.max_live_checks:
                 break
             row = rows[doc_id]
-            if sum(near_duplicate(row[1], row[2], row[4], h) for h in hits) >= MAX_SIMILAR:
+            similar = sum(near_duplicate(row[1], row[2], row[4], h, settings.similar_title) for h in hits)
+            if similar >= settings.max_similar:
                 continue
             checks += 1
             if self._live_ok(row, ctx):
@@ -152,7 +159,7 @@ class PgKnowledgeIndex:
         """Items on ``topic`` that chat disputes, each with its disputing threads; wiki
         runbooks on ``topic`` that their repo's docs contradict; and an ownership
         conflict when the evidence names more than one owning team."""
-        hits = self.search(topic, ctx=ctx, scope=scope, k=10)
+        hits = self.search(topic, ctx=ctx, scope=scope, k=self.settings.conflict_search_results)
         found = [self._dispute_conflict(topic, hit, ctx, scope) for hit in hits]
         found += [self._runbook_conflict(topic, service, ctx, scope) for service in runbook_services(hits)]
         found.append(self._ownership_conflict(topic, ctx, scope))
@@ -167,7 +174,9 @@ class PgKnowledgeIndex:
         ).fetchall()
         disputes = self._disputes([r[0] for r in rows], filt)
         return [
-            _hit(r, r[5][:SNIPPET_CHARS], 0.0, disputes.get(r[0], ())) for r in rows if self._live_ok(r, ctx)
+            _hit(r, r[5][: self.settings.snippet_chars], 0.0, disputes.get(r[0], ()))
+            for r in rows
+            if self._live_ok(r, ctx)
         ]
 
     def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
@@ -188,13 +197,17 @@ class PgKnowledgeIndex:
         lexical = self.conn.execute(
             "with q as (select replace(plainto_tsquery('english', %(query)s)::text, '&', '|')::tsquery as q)"
             " select c.doc_id, c.text from knowledge.chunks c join knowledge.documents d using (doc_id), q"
-            f" where c.tsv @@ q.q and {filt.sql} order by ts_rank_cd(c.tsv, q.q) desc limit {CANDIDATES}",
-            {"query": query, **filt.params},
+            f" where c.tsv @@ q.q and {filt.sql} order by ts_rank_cd(c.tsv, q.q) desc limit %(candidates)s",
+            {"query": query, "candidates": self.settings.candidates, **filt.params},
         ).fetchall()
         vector = self.conn.execute(
             "select c.doc_id, c.text from knowledge.chunks c join knowledge.documents d using (doc_id)"
-            f" where {filt.sql} order by c.embedding <=> %(embedding)s::vector limit {CANDIDATES}",
-            {"embedding": _vector(self.embedder.query(query)), **filt.params},
+            f" where {filt.sql} order by c.embedding <=> %(embedding)s::vector limit %(candidates)s",
+            {
+                "embedding": _vector(self.embedder.query(query)),
+                "candidates": self.settings.candidates,
+                **filt.params,
+            },
         ).fetchall()
         fused: dict[str, tuple[float, str]] = {}
         for ranking in (lexical, vector):
@@ -204,7 +217,7 @@ class PgKnowledgeIndex:
                     continue  # a document counts once per ranking, at its best chunk
                 seen.add(doc_id)
                 score, snippet = fused.get(doc_id, (0.0, text))
-                fused[doc_id] = (score + 1 / (RRF_K + rank + 1), snippet)
+                fused[doc_id] = (score + 1 / (self.settings.rrf_k + rank + 1), snippet)
         return fused
 
     def _rows(self, doc_ids: list[str], filt: Filter) -> list[Any]:
@@ -239,14 +252,16 @@ class PgKnowledgeIndex:
     def _readable_hits(self, doc_ids: list[str], ctx: CallContext, scope: Scope) -> list[SearchHit]:
         filt = self._filter(ctx, scope)
         rows = [r for r in self._rows(doc_ids, filt) if self._live_ok(r, ctx)]
-        return [_hit(r, r[5][:SNIPPET_CHARS], 0.0, ()) for r in rows]
+        return [_hit(r, r[5][: self.settings.snippet_chars], 0.0, ()) for r in rows]
 
     def _dispute_conflict(
         self, topic: str, hit: SearchHit, ctx: CallContext, scope: Scope
     ) -> Conflict | None:
         if not hit.conflicts_with:
             return None
-        threads = self._readable_hits(list(hit.conflicts_with[:MAX_DISPUTES_SHOWN]), ctx, scope)
+        threads = self._readable_hits(
+            list(hit.conflicts_with[: self.settings.max_disputes_shown]), ctx, scope
+        )
         if not threads:
             return None
         threads.sort(key=lambda h: h.updated_at, reverse=True)
@@ -289,8 +304,9 @@ class PgKnowledgeIndex:
             f'Wiki "{page[4]}" (updated {page[6]:%Y-%m-%d}{state}) disagrees with the repo {files[0][0][2]}: '
             + "; ".join(parts)
         )
-        repo = [_hit(r, r[5][:SNIPPET_CHARS], 0.0, (page[0],)) for r, _ in files]
-        wiki = _hit(page, page[5][:SNIPPET_CHARS], 0.0, tuple(h.doc_id for h in repo))
+        snippet_chars = self.settings.snippet_chars
+        repo = [_hit(r, r[5][:snippet_chars], 0.0, (page[0],)) for r, _ in files]
+        wiki = _hit(page, page[5][:snippet_chars], 0.0, tuple(h.doc_id for h in repo))
         hits = sorted([wiki, *repo], key=lambda h: h.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
 

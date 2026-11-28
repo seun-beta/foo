@@ -15,7 +15,6 @@ from mcp.server.mcpserver import Context, MCPServer
 from foo_coworkers.contracts import KnowledgeIndex, OwnerClaim, OwnershipGraph, SearchHit
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
-from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge import build
 from foo_coworkers.mcp.audit import AuditStore
 from foo_coworkers.mcp.guard import Guard, RefusedError, audience_note
@@ -31,14 +30,17 @@ Meta = Mapping[str, Any] | None
 class KnowledgeTools:
     """The tools, independent of the MCP transport. Each returns JSON text for the model."""
 
-    def __init__(self, guard: Guard, index: KnowledgeIndex, graph: OwnershipGraph) -> None:
+    def __init__(
+        self, guard: Guard, index: KnowledgeIndex, graph: OwnershipGraph, search_results: int
+    ) -> None:
         self._guard = guard
         self._index = index
         self._graph = graph
+        self._search_results = search_results
 
     def search_knowledge(self, headers: Headers, meta: Meta, query: str) -> str:
         with self._guard.call("search_knowledge", headers, meta, {"query": query}) as call:
-            hits = self._index.search(query, ctx=call.ctx, scope=call.coworker.scope)
+            hits = self._index.search(query, ctx=call.ctx, scope=call.coworker.scope, k=self._search_results)
             shown, held_back = self._guard.visible(call, hits)
             call.doc_ids = [h.doc_id for h in shown]
             call.detail = f"shown={len(shown)} held_back={held_back}"
@@ -211,11 +213,17 @@ def main() -> None:
         secret=settings.mcp_shared_secret,
         registry=DbCoworkerRegistry(knowledge.conn),
         access=knowledge.access,
-        denylist=DEFAULT_DENYLIST,
-        directory=MattermostDirectory(settings.mm_url, settings.mm_admin_user, settings.mm_admin_password),
+        denylist=settings.denylist,
+        directory=MattermostDirectory(
+            settings.mm_url,
+            settings.mm_admin_user,
+            settings.mm_admin_password,
+            settings.mcp.directory_timeout,
+        ),
         audit=AuditStore(connect),
     )
-    serve(build_server(KnowledgeTools(guard, knowledge.index, knowledge.graph)), settings.mcp_knowledge_port)
+    tools = KnowledgeTools(guard, knowledge.index, knowledge.graph, settings.knowledge.search_results)
+    serve(build_server(tools), settings.mcp.knowledge_port, settings.mcp)
 
 
 if __name__ == "__main__":

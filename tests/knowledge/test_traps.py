@@ -30,7 +30,7 @@ def test_every_dc1_runbook_is_stale_and_no_current_one_is(crawled: Knowledge) ->
 
 
 def test_search_flags_the_stale_runbook_and_its_chat_disputes(crawled: Knowledge) -> None:
-    hits = crawled.index.search("how do I restart the identity service", ctx=LEE, scope=ALL)
+    hits = crawled.index.search("how do I restart the identity service", ctx=LEE, scope=ALL, k=8)
     runbook = next(h for h in hits if h.title == "Runbook: identity")
     assert runbook is hits[0]
     assert runbook.stale and runbook.stale_reason == "last reviewed 2024"
@@ -47,7 +47,7 @@ def test_conflicts_show_the_runbook_against_chat(crawled: Knowledge) -> None:
 
 
 def test_the_us_east_answer_is_stale_and_disputed(crawled: Knowledge) -> None:
-    hits = crawled.index.search("where is customer data stored?", ctx=dm("ada.ali"), scope=ALL)
+    hits = crawled.index.search("where is customer data stored?", ctx=dm("ada.ali"), scope=ALL, k=8)
     answer = next(h for h in hits if h.title.startswith("Approved answer"))
     assert answer.stale and "two years ago" in (answer.stale_reason or "")
     assert "us-east" in answer.snippet

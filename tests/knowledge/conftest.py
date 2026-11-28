@@ -58,7 +58,7 @@ def scratch_settings() -> Iterator[Settings]:
 @pytest.fixture(scope="session")
 def crawl_report(scratch_settings: Settings, knowledge: Knowledge) -> dict[str, Any]:
     index = knowledge.index
-    return crawl(knowledge.conn, index.connectors, index.embedder, full=True)
+    return crawl(knowledge.conn, index.connectors, index.embedder, scratch_settings, full=True)
 
 
 @pytest.fixture(scope="session")

@@ -1,7 +1,9 @@
 import pytest
 
 from foo_coworkers.contracts import Source
-from foo_coworkers.denylist import DEFAULT_DENYLIST
+from foo_coworkers.settings import get_settings
+
+DENYLIST = get_settings().denylist
 
 
 @pytest.mark.parametrize(
@@ -20,7 +22,7 @@ from foo_coworkers.denylist import DEFAULT_DENYLIST
     ],
 )
 def test_blocks_restricted(source: Source, container: str) -> None:
-    assert DEFAULT_DENYLIST.blocks(source, container)
+    assert DENYLIST.blocks(source, container)
 
 
 @pytest.mark.parametrize(
@@ -35,4 +37,4 @@ def test_blocks_restricted(source: Source, container: str) -> None:
     ],
 )
 def test_allows_the_rest(source: Source, container: str) -> None:
-    assert not DEFAULT_DENYLIST.blocks(source, container)
+    assert not DENYLIST.blocks(source, container)

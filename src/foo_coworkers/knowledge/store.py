@@ -33,7 +33,11 @@ def upsert_documents(conn: Conn, docs: list[Doc], embedder: Embedder) -> int:
     ).fetchall()
     existing = {r[0]: (r[1], r[2]) for r in rows}
     changed = [d for d in docs if existing.get(d.doc_id) != (d.title, d.body)]
-    pieces = [(d.doc_id, n, text) for d in changed for n, text in enumerate(chunk(d.title, d.body))]
+    pieces = [
+        (d.doc_id, n, text)
+        for d in changed
+        for n, text in enumerate(chunk(d.title, d.body, embedder.chunk_chars))
+    ]
     vectors = embedder.passages([text for _, _, text in pieces])
     with conn.transaction():
         for d in docs:

@@ -42,7 +42,7 @@ class FakeIndex:
     def __init__(self, conflicts: list[Conflict]) -> None:
         self._conflicts = conflicts
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int = 8) -> list[SearchHit]:
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int) -> list[SearchHit]:
         return []
 
     def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:

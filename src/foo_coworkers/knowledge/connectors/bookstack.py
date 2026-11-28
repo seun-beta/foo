@@ -16,12 +16,9 @@ from typing import Any
 import httpx
 
 from foo_coworkers.contracts import Source
-from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge.clients import Clients, bookstack_pages, get
 from foo_coworkers.knowledge.connectors.base import Check
 from foo_coworkers.knowledge.model import Doc, Identity
-
-EMAIL_DOMAIN = "@foo.example"
 
 
 class BookStack:
@@ -30,14 +27,16 @@ class BookStack:
     def __init__(self, clients: Clients) -> None:
         self.http = clients.bookstack
         self.settings = clients.settings
+        self.denylist = clients.settings.denylist
+        self.email_domain = clients.settings.knowledge.bookstack_email_domain
         self._permission_cache: dict[tuple[str, int], Any] = {}
 
     @cached_property
     def _usernames(self) -> dict[int, str]:
         return {
-            u["id"]: u["email"].removesuffix(EMAIL_DOMAIN)
+            u["id"]: u["email"].removesuffix(self.email_domain)
             for u in bookstack_pages(self.http, "/users")
-            if u["email"].endswith(EMAIL_DOMAIN)
+            if u["email"].endswith(self.email_domain)
         }
 
     @cached_property
@@ -55,7 +54,7 @@ class BookStack:
 
     def documents(self, since: datetime | None) -> Iterator[Doc]:
         for page in bookstack_pages(self.http, "/pages"):
-            if page["draft"] or DEFAULT_DENYLIST.blocks("bookstack", page["book_slug"]):
+            if page["draft"] or self.denylist.blocks("bookstack", page["book_slug"]):
                 continue
             if since and datetime.fromisoformat(page["updated_at"]) <= since:
                 continue
@@ -95,11 +94,11 @@ class BookStack:
         response.raise_for_status()
         page = response.json()
         book = get(self.http, f"/books/{page['book_id']}")
-        if DEFAULT_DENYLIST.blocks("bookstack", book["slug"]):
+        if self.denylist.blocks("bookstack", book["slug"]):
             return "gone"
         if username is None:
             return "ok"
-        roles = _user_roles(self.http, username)
+        roles = _user_roles(self.http, username + self.email_domain)
         return "ok" if roles & self.visibility(page, {}) else "denied"
 
 
@@ -114,8 +113,8 @@ def _role_can_view(role: Any, entries: list[Any]) -> bool:
     return "page-view-all" in role["permissions"]
 
 
-def _user_roles(http: httpx.Client, username: str) -> set[str]:
-    found = get(http, "/users", **{"filter[email]": username + EMAIL_DOMAIN})["data"]
+def _user_roles(http: httpx.Client, email: str) -> set[str]:
+    found = get(http, "/users", **{"filter[email]": email})["data"]
     if not found:
         return set()
     user = get(http, f"/users/{found[0]['id']}")

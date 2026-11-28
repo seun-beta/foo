@@ -38,7 +38,7 @@ class FixedIndex:
     scopes: list[Scope] = field(default_factory=list)
     fail: bool = False
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int = 8) -> list[SearchHit]:
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int) -> list[SearchHit]:
         if self.fail:
             raise RuntimeError("index down")
         self.scopes.append(scope)
@@ -58,7 +58,7 @@ class FixedIndex:
 
 
 def tools(env: Env, index: FixedIndex, graph: FakeGraph | None = None) -> KnowledgeTools:
-    return KnowledgeTools(env.guard, index, graph or FakeGraph({}))
+    return KnowledgeTools(env.guard, index, graph or FakeGraph({}), search_results=8)
 
 
 def search(env: Env, index: FixedIndex, m: dict[str, Any], user: str = LEE) -> dict[str, Any]:

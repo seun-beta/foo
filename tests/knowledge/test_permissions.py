@@ -49,8 +49,8 @@ def test_neither_sees_the_others_restricted_content(crawled: Knowledge) -> None:
 
 def test_search_and_get_document_respect_acls(crawled: Knowledge) -> None:
     query = "flaky integration test infra-storage"
-    lee_hits = crawled.index.search(query, ctx=dm(LEE), scope=ALL)
-    ada_hits = crawled.index.search(query, ctx=dm(ADA), scope=ALL)
+    lee_hits = crawled.index.search(query, ctx=dm(LEE), scope=ALL, k=8)
+    ada_hits = crawled.index.search(query, ctx=dm(ADA), scope=ALL, k=8)
     assert any(h.source == "redmine" and h.container == "eng" for h in lee_hits)
     assert not [h for h in ada_hits if h.source == "gitea" or h.container == "eng"]
     eng_issue = next(h.doc_id for h in lee_hits if h.container == "eng")

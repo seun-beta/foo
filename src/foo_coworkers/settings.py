@@ -1,48 +1,153 @@
-"""Configuration from the environment, `.env` and `.local/settings.env` (gitignored).
+"""Every setting, in one place (D-54).
 
-Every variable is prefixed ``FOO_`` except ``OPENAI_API_KEY``. Workstreams add their
-own fields in their marked section below.
+This module only declares the settings and their types. The values live in
+``settings.yaml`` at the repo root (committed, no secrets); the secrets come from
+``.env`` and ``.local/settings.env`` (both gitignored). Environment variables override
+both: ``FOO_<NAME>`` for a top-level setting, ``FOO_<SECTION>__<NAME>`` inside a
+section (``FOO_KNOWLEDGE__RRF_K=70``), and ``OPENAI_API_KEY``. A setting missing from
+every source stops the program at start-up.
+
+Code reads ``get_settings()`` at its entry points and passes the section it needs down
+(``settings.knowledge``, ``settings.ownership``, ...), so the functions below stay
+plain functions of their arguments.
 """
 
 from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    YamlConfigSettingsSource,
+)
+
+from foo_coworkers.contracts import EvidenceKind, Source
+from foo_coworkers.denylist import Denylist
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / ".local"
+
+RepoPath = Annotated[Path, AfterValidator(lambda path: ROOT / path)]
+"""A path in settings.yaml, relative to the repo root."""
+
+
+class Section(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelt key in settings.yaml is an error
+
+
+class KnowledgeSettings(Section):
+    """The knowledge layer (WS-1): crawling, the index, ranking (D-31) and conflicts."""
+
+    embedding_model: str
+    embedding_cache: RepoPath
+    chunk_chars: int
+    client_timeout: float
+    bookstack_email_domain: str
+    chat_title_chars: int
+    cli_sources: frozenset[Source]
+    search_results: int
+    conflict_search_results: int
+    rrf_k: int
+    candidates: int
+    authority: dict[Source, float]
+    stale: float
+    disputed: float
+    freshness_drop: float
+    freshness_days: int
+    activity: float
+    max_live_checks: int
+    max_disputes_shown: int
+    snippet_chars: int
+    max_similar: int
+    similar_title: float
+    stale_after_days: int
+
+
+class OwnershipSettings(Section):
+    """The ownership graph (D-13, D-33)."""
+
+    weights: dict[EvidenceKind, float]
+    half_life_days: int
+    max_person_claims: int
+    stale_factor: float
+    disputed_factor: float
+    confidence_digits: int
+    chat_detail_chars: int
+
+
+class McpSettings(Section):
+    """Our MCP servers (WS-2) and their registration in the Agents plugin."""
+
+    bind_host: str
+    public_host: str
+    knowledge_port: int
+    redmine_port: int
+    directory_timeout: float
+    redmine_timeout: float
+    redmine_error_chars: int
+    register_timeout: float
+
+
+class CoworkersSettings(Section):
+    """Coworker templates, provisioning and the scheduler (WS-3)."""
+
+    templates_dir: RepoPath
+    poll_seconds: int
+    mattermost_timeout: float
+    error_chars: int
+
+
+class EvalsSettings(Section):
+    """The eval runner, the LLM judge (D-53) and the demo."""
+
+    judge_url: str
+    judge_model: str
+    judge_timeout: float
+    chat_poll_seconds: int
+    chat_timeout_seconds: int
+    demo_team: str
+    default_user: str
+    detail_chars: int
+    top_urls_shown: int
+    reply_chars: int
+    score_comment_chars: int
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="FOO_",
+        env_nested_delimiter="__",
         env_file=(ROOT / ".env", LOCAL / "settings.env"),
+        yaml_file=ROOT / "settings.yaml",
         extra="ignore",
     )
 
     # Our own database (D-29)
-    db_url: str = "postgresql://foo:foopass@localhost:5433/foo"
+    db_url: str
 
     # Mattermost
-    mm_url: str = "http://localhost:8065"
-    mm_admin_user: str = "admin"
+    mm_url: str
+    mm_admin_user: str
     mm_admin_password: str
+    mm_user_password: str  # the seeded employees', for live evals and the demo
 
     # Gitea (admin basic auth + Sudo header, D-17)
-    gitea_url: str = "http://localhost:3000"
-    gitea_admin_user: str = "foo-admin"
+    gitea_url: str
+    gitea_admin_user: str
     gitea_admin_password: str
 
     # BookStack (admin API token)
-    bookstack_url: str = "http://localhost:6875"
+    bookstack_url: str
     bookstack_token_id: str
     bookstack_token_secret: str
 
     # Redmine (admin API key + X-Redmine-Switch-User, D-17)
-    redmine_url: str = "http://localhost:3080"
+    redmine_url: str
     redmine_admin_api_key: str
 
     # Shared secret the Agents plugin sends to our MCP servers (D-17)
@@ -51,26 +156,31 @@ class Settings(BaseSettings):
     # LLM
     openai_api_key: str = Field(validation_alias="OPENAI_API_KEY")
 
-    # --- WS-1 knowledge settings ---
-    # Local embedding model (fastembed) and where its files are cached.
-    embedding_model: str = "BAAI/bge-small-en-v1.5"
-    embedding_cache: Path = LOCAL / "fastembed"
-
-    # --- WS-2 MCP settings ---
-    mcp_bind_host: str = "127.0.0.1"  # our MCP servers listen here
-    mcp_public_host: str = "host.docker.internal"  # how Mattermost (in Docker) reaches them
-    mcp_knowledge_port: int = 8790
-    mcp_redmine_port: int = 8791
-
-    # --- WS-3 coworkers and observability settings ---
-    # Self-hosted Langfuse (D-23, docker-compose.langfuse.yml); keys in .local/settings.env
-    langfuse_url: str = "http://localhost:3001"
+    # Self-hosted Langfuse (D-23, docker-compose.langfuse.yml)
+    langfuse_url: str
     langfuse_public_key: str
     langfuse_secret_key: str
-    # Password of the seeded employees, for live evals that chat as lee.kowalski etc.
-    mm_user_password: str
+
+    knowledge: KnowledgeSettings
+    ownership: OwnershipSettings
+    mcp: McpSettings
+    coworkers: CoworkersSettings
+    evals: EvalsSettings
+    denylist: Denylist  # restricted resources (D-05), see denylist.py
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Highest priority first: arguments, environment, the secrets files, settings.yaml."""
+        return (init_settings, env_settings, dotenv_settings, YamlConfigSettingsSource(settings_cls))
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()  # type: ignore[call-arg]  # required fields come from the environment
+    return Settings()  # type: ignore[call-arg]  # values come from settings.yaml and the environment

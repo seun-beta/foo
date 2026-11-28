@@ -56,7 +56,7 @@ class FakeIndex:
         readable = ctx.is_scheduled or self.access.can_read(ctx.username, hit.visibility)
         return readable and scope.allows(hit.source, hit.container)
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int = 8) -> list[SearchHit]:
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int) -> list[SearchHit]:
         words = query.lower().split()
         found = [
             d

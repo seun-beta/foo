@@ -17,8 +17,6 @@ from evals.chat import wait_for_reply
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.settings import get_settings
 
-TEAM = "foo"
-
 
 @dataclass(frozen=True)
 class Scenario:
@@ -69,7 +67,8 @@ def ask(s: Scenario) -> str:
             channel_id = mm.api("POST", "/channels/direct", [me, bot])["id"]
             message = s.question
         else:
-            channel_id = mm.api("GET", f"/teams/name/{TEAM}/channels/name/{s.channel}")["id"]
+            team = get_settings().evals.demo_team
+            channel_id = mm.api("GET", f"/teams/name/{team}/channels/name/{s.channel}")["id"]
             message = f"@{s.coworker} {s.question}"
         post = mm.api("POST", "/posts", {"channel_id": channel_id, "message": message})
         return wait_for_reply(mm, post["id"], bot)

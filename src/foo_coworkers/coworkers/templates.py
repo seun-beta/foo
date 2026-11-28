@@ -16,9 +16,6 @@ import yaml
 
 from foo_coworkers import prompts
 from foo_coworkers.contracts import Scope, Source
-from foo_coworkers.settings import ROOT
-
-TEMPLATES = ROOT / "templates"
 
 Access = Literal["all", "allow", "block", "none"]
 SOURCES: tuple[Source, ...] = ("bookstack", "redmine", "gitea", "mattermost")
@@ -58,7 +55,8 @@ class Template:
     schedule: Schedule | None = None
 
 
-def load_all(directory: Path = TEMPLATES) -> list[Template]:
+def load_all(directory: Path) -> list[Template]:
+    """Every template in ``directory`` (``settings.coworkers.templates_dir``)."""
     return [load(path) for path in sorted(directory.glob("*.yaml"))]
 
 

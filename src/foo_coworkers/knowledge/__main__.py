@@ -20,15 +20,13 @@ from foo_coworkers.contracts import CallContext, Scope
 from foo_coworkers.knowledge import Knowledge, build
 from foo_coworkers.knowledge.clients import get
 from foo_coworkers.knowledge.crawl import crawl
-from foo_coworkers.settings import get_settings
-
-ALL = Scope(sources=frozenset({"bookstack", "redmine", "gitea", "mattermost"}))
+from foo_coworkers.settings import Settings, get_settings
 
 
-def run_crawl(knowledge: Knowledge, args: argparse.Namespace) -> None:
+def run_crawl(knowledge: Knowledge, args: argparse.Namespace, settings: Settings) -> None:
     started = time.monotonic()
     index = knowledge.index
-    report = crawl(knowledge.conn, index.connectors, index.embedder, full=args.full)
+    report = crawl(knowledge.conn, index.connectors, index.embedder, settings, full=args.full)
     report["chunks"] = knowledge.conn.execute("select count(*) from knowledge.chunks").fetchone()
     report["seconds"] = round(time.monotonic() - started, 1)
     print(json.dumps(report, indent=2, default=str))
@@ -47,21 +45,25 @@ def dm_as(knowledge: Knowledge, username: str) -> CallContext:
     )
 
 
-def run_search(knowledge: Knowledge, args: argparse.Namespace) -> None:
-    for hit in knowledge.index.search(args.text, ctx=dm_as(knowledge, args.username), scope=ALL):
+def run_search(knowledge: Knowledge, args: argparse.Namespace, settings: Settings) -> None:
+    ctx = dm_as(knowledge, args.username)
+    scope = Scope(sources=settings.knowledge.cli_sources)
+    for hit in knowledge.index.search(args.text, ctx=ctx, scope=scope, k=settings.knowledge.search_results):
         flags = f" STALE({hit.stale_reason})" if hit.stale else ""
         flags += f" DISPUTED x{len(hit.conflicts_with)}" if hit.conflicts_with else ""
         print(f"{hit.score:.4f} {hit.updated_at:%Y-%m-%d} {hit.title}{flags}\n        {hit.url}")
 
 
-def run_conflicts(knowledge: Knowledge, args: argparse.Namespace) -> None:
-    for conflict in knowledge.index.conflicts(args.text, ctx=dm_as(knowledge, args.username), scope=ALL):
+def run_conflicts(knowledge: Knowledge, args: argparse.Namespace, settings: Settings) -> None:
+    ctx = dm_as(knowledge, args.username)
+    scope = Scope(sources=settings.knowledge.cli_sources)
+    for conflict in knowledge.index.conflicts(args.text, ctx=ctx, scope=scope):
         print(conflict.summary)
         for hit in conflict.hits:
             print(f"    {hit.updated_at:%Y-%m-%d} {hit.title} {hit.url}")
 
 
-def run_who_owns(knowledge: Knowledge, args: argparse.Namespace) -> None:
+def run_who_owns(knowledge: Knowledge, args: argparse.Namespace, settings: Settings) -> None:
     for claim in knowledge.graph.who_owns(args.text, ctx=dm_as(knowledge, args.username)):
         stale = " STALE" if claim.stale else ""
         print(f"{claim.confidence:.2f} {claim.who} channel={claim.channel}{stale}")
@@ -70,7 +72,7 @@ def run_who_owns(knowledge: Knowledge, args: argparse.Namespace) -> None:
             print(f"    {evidence.kind}{flag}: {evidence.detail} {evidence.url}")
 
 
-COMMANDS: dict[str, Callable[[Knowledge, argparse.Namespace], None]] = {
+COMMANDS: dict[str, Callable[[Knowledge, argparse.Namespace, Settings], None]] = {
     "crawl": run_crawl,
     "search": run_search,
     "conflicts": run_conflicts,
@@ -94,9 +96,10 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    knowledge = build(get_settings())
+    settings = get_settings()
+    knowledge = build(settings)
     try:
-        COMMANDS[args.command](knowledge, args)
+        COMMANDS[args.command](knowledge, args, settings)
     finally:
         knowledge.close()
 

@@ -19,7 +19,7 @@ from mcp.server.mcpserver import Context, MCPServer
 
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
-from foo_coworkers.denylist import DEFAULT_DENYLIST, Denylist
+from foo_coworkers.denylist import Denylist
 from foo_coworkers.mcp.audit import AuditStore, WriteClaim
 from foo_coworkers.mcp.guard import Call, Guard, RefusedError
 from foo_coworkers.mcp.mattermost import MattermostDirectory
@@ -38,11 +38,12 @@ class RedmineError(Exception):
 class Redmine:
     """Redmine's REST API with the admin key, acting as one user per request."""
 
-    def __init__(self, url: str, admin_api_key: str) -> None:
+    def __init__(self, url: str, admin_api_key: str, timeout: float, error_chars: int) -> None:
         self.url = url.rstrip("/")
         self._client = httpx.Client(
-            base_url=self.url, headers={"X-Redmine-API-Key": admin_api_key}, timeout=20
+            base_url=self.url, headers={"X-Redmine-API-Key": admin_api_key}, timeout=timeout
         )
+        self._error_chars = error_chars
 
     def create_issue(self, *, as_user: str, project: str, subject: str, description: str) -> int:
         response = self._client.post(
@@ -52,7 +53,9 @@ class Redmine:
         )
         if response.status_code in (403, 404, 422):
             raise RedmineError(
-                MESSAGES.redmine_said.format(status=response.status_code, body=response.text[:300])
+                MESSAGES.redmine_said.format(
+                    status=response.status_code, body=response.text[: self._error_chars]
+                )
             )
         response.raise_for_status()
         issue_id: int = response.json()["issue"]["id"]
@@ -140,12 +143,26 @@ def main() -> None:
         secret=settings.mcp_shared_secret,
         registry=DbCoworkerRegistry(psycopg.connect(settings.db_url, autocommit=True)),
         access=_NoReads(),
-        denylist=DEFAULT_DENYLIST,
-        directory=MattermostDirectory(settings.mm_url, settings.mm_admin_user, settings.mm_admin_password),
+        denylist=settings.denylist,
+        directory=MattermostDirectory(
+            settings.mm_url,
+            settings.mm_admin_user,
+            settings.mm_admin_password,
+            settings.mcp.directory_timeout,
+        ),
         audit=audit,
     )
-    redmine = Redmine(settings.redmine_url, settings.redmine_admin_api_key)
-    serve(build_server(RedmineTools(guard, DEFAULT_DENYLIST, redmine, audit)), settings.mcp_redmine_port)
+    redmine = Redmine(
+        settings.redmine_url,
+        settings.redmine_admin_api_key,
+        settings.mcp.redmine_timeout,
+        settings.mcp.redmine_error_chars,
+    )
+    serve(
+        build_server(RedmineTools(guard, settings.denylist, redmine, audit)),
+        settings.mcp.redmine_port,
+        settings.mcp,
+    )
 
 
 class _NoReads:

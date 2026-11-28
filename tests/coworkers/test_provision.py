@@ -7,6 +7,9 @@ from foo_coworkers.coworkers import templates
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.provision import Provisioner, agent_body, match_channels
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
+from foo_coworkers.settings import get_settings
+
+TEMPLATES = get_settings().coworkers.templates_dir
 
 CHANNELS = [
     {"id": "c1", "name": "payroll"},
@@ -26,7 +29,7 @@ def test_match_channels_refuses_a_name_that_matches_nothing() -> None:
 
 
 def test_agent_body_maps_template_to_plugin_fields() -> None:
-    t = templates.load(templates.TEMPLATES / "it-helpdesk.yaml")
+    t = templates.load(TEMPLATES / "it-helpdesk.yaml")
     body = agent_body(t, service_id="svc", channel_ids=["c4"], user_ids=[], owner_id="u-owner")
     assert body["username"] == "it-helpdesk"
     assert body["channelAccessLevel"] == 1  # allow selected
@@ -77,7 +80,7 @@ def test_provision_creates_then_updates_and_records_the_bot(
 ) -> None:
     mm = FakeMattermost()
     registry = DbCoworkerRegistry(db)
-    t = templates.load(templates.TEMPLATES / "it-helpdesk.yaml")
+    t = templates.load(TEMPLATES / "it-helpdesk.yaml")
     first = Provisioner(mm, registry).provision(t)
     second = Provisioner(mm, registry).provision(t)
     assert (first.created, second.created) == (True, False)

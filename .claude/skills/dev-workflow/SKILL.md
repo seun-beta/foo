@@ -9,7 +9,7 @@ description: How to set up, lint, type-check, test and run our Python code (src/
 | Path | What | Owner |
 |---|---|---|
 | `src/foo_coworkers/contracts.py` | shared types and Protocols | **lead only** |
-| `src/foo_coworkers/settings.py` | settings (pydantic-settings); each WS adds fields in its marked section | lead + marked sections |
+| `src/foo_coworkers/settings.py`, `settings.yaml` | every setting: types and sections in `settings.py`, values in `settings.yaml` (D-54) | lead + each WS's own section |
 | `src/foo_coworkers/db.py` | foo-db connection + migrations runner | lead |
 | `src/foo_coworkers/knowledge/`, `migrations/1xx_*`, `tests/knowledge/` | knowledge layer | WS-1 |
 | `src/foo_coworkers/mcp/`, `migrations/2xx_*`, `tests/mcp/`, `scripts/register_mcp.py` | MCP servers | WS-2 |
@@ -27,13 +27,17 @@ docker exec -it takehome-foo-db-1 psql -U foo -d foo
 ```
 - **Knowledge layer (WS-1):** `uv run python -m foo_coworkers.knowledge crawl --full` (~2 min first time, ~1 min after: unchanged items aren't re-embedded) or `--incremental` (~15s). Try it: `... search "<q>" --as lee.kowalski`, `... conflicts "<topic>" --as ...`, `... who-owns billing --as ada.ali`. `tests/knowledge` runs one real full crawl into a throwaway database per session (~2.5 min); it needs the stack up.
 
-- Ownership evidence and signals are derived at the end of a crawl. After changing `ownership.py` or `signals.py`, the shared index only shows the change after a crawl (or `ownership.rebuild(conn, now)` / `signals.refresh(conn, now)`); `tests/knowledge` always crawls fresh, so it sees it at once. Search, conflicts and claim sorting run at query time and need nothing.
+- Ownership evidence and signals are derived at the end of a crawl. After changing `ownership.py` or `signals.py` (or their settings), the shared index only shows the change after a crawl (or `ownership.rebuild(conn, now, settings.ownership)` / `signals.refresh(conn, now, settings.knowledge)`); `tests/knowledge` always crawls fresh, so it sees it at once. Search, conflicts and claim sorting run at query time and need nothing.
 - In a worktree agent, some compound shell commands (heredocs piped into an interpreter, shell functions) may be refused by the isolation check: run plain commands, and write scratch scripts with the Write tool.
 - If your shell has `VIRTUAL_ENV` set (pyenv), uv prints a warning and ignores it; harmless. `unset VIRTUAL_ENV` silences it.
 - New dependency: `uv add <pkg>` (or `uv add --dev`). Mention it in your report; the lead re-locks `uv.lock` on merge.
 
-## Settings and secrets
-- `Settings` reads `FOO_*` env vars, `.env` (holds `OPENAI_API_KEY`) and **`.local/settings.env`** (gitignored; admin passwords, BookStack token, Redmine admin API key, `FOO_MCP_SHARED_SECRET`). Use `get_settings()`.
+## Settings and secrets (D-54)
+- **Every setting lives in `src/foo_coworkers/settings.py`** (names, types, sections) **with its value in `settings.yaml`** at the repo root (committed, no secrets). No tuning constants in modules: a number or name someone might change (weights, limits, timeouts, model names, ports, the denylist) goes in `settings.yaml` with a comment. What stays in code: regexes, SQL, protocol constants (`MCP_SECRET_HEADER`, `META_PREFIX`, the APIs' page-size limits in `knowledge/clients.py`) and `embed.DIMENSIONS` (tied to a migration; `Embedder` refuses a model of another size at start-up).
+- Sections: top level (URLs, admin usernames, `db_url`, secrets), `knowledge` (embedding, chunking, ranking, conflicts), `ownership` (weights, half-life, factors), `mcp` (hosts, ports, timeouts), `coworkers` (templates dir, scheduler poll), `evals` (judge model, chat polling, report widths), `denylist` (D-05; provenance in the comments).
+- Code calls `get_settings()` at entry points (`main()`, `build()`, CLIs) and passes the section down: `PgKnowledgeIndex(..., settings.knowledge)`, `PgOwnershipGraph(conn, settings.ownership)`, `crawl(..., settings, full=...)`, `templates.load_all(settings.coworkers.templates_dir)`. Pure functions take the values they need as arguments.
+- Secrets come from `.env` (`OPENAI_API_KEY`) and **`.local/settings.env`** (gitignored; admin passwords, BookStack token, Redmine admin API key, `FOO_MCP_SHARED_SECRET`, Langfuse keys, `FOO_MM_USER_PASSWORD`); nothing else belongs there.
+- Priority: environment > `.env` / `.local/settings.env` > `settings.yaml`. Override one value with `FOO_<NAME>` (top level) or `FOO_<SECTION>__<NAME>` (`FOO_KNOWLEDGE__RRF_K=70`, `FOO_MCP__KNOWLEDGE_PORT=8792` for a test server). A misspelt key in a section of `settings.yaml` is an error; a value missing from every source stops start-up.
 - A fresh git worktree has **no `.local/` or `.env`**: copy them from the main checkout (`cp -R ../../.local ../../.env .` or the absolute path of the main repo).
 - Redmine admin API key: created on first read of `GET /my/account.json` as admin (there was none in the seed).
 
@@ -41,7 +45,7 @@ docker exec -it takehome-foo-db-1 psql -U foo -d foo
 - `pgvector/pgvector:pg16`, `localhost:5433`, db/user/password `foo`/`foo`/`foopass`, volume `foodb`. Resetting our data alone: `docker compose -p takehome rm -sf foo-db && docker volume rm takehome_foodb` (never `down -v`, which wipes the customer's systems too).
 - Schemas: `knowledge` (WS-1, `1xx`), `audit` (WS-2, `2xx`), `coworkers` (WS-3, `3xx`). Each stream's first migration creates its schema. `000_extensions.sql` enables `vector`.
 - Migrations: plain SQL, `migrations/NNN_name.sql`, run in name order, one transaction each, recorded in `public.schema_migrations`, never re-run. Don't edit an applied migration; add a new one.
-- Tests that need a database: create a throwaway database (see `tests/test_db.py` `scratch_db`).
+- Tests that need a database: the `scratch_db` fixture in `tests/conftest.py` (a throwaway database, dropped afterwards); `tests/coworkers` adds `db` (migrated).
 
 ## Coworkers, scheduler, evals (WS-3)
 ```sh

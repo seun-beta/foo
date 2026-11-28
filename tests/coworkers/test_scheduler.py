@@ -16,11 +16,13 @@ from foo_coworkers.contracts import (
 from foo_coworkers.coworkers import templates
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.coworkers.scheduler import run_key, run_scheduled, stale_report
+from foo_coworkers.settings import get_settings
 
 Conn = psycopg.Connection[tuple[object, ...]]
 NOW = datetime(2026, 11, 28, 12, tzinfo=UTC)
 CHANNEL = {"id": "c1", "type": "O", "team_id": "t1"}
-FLAGGER = templates.load(templates.TEMPLATES / "runbook-flagger.yaml")
+TEMPLATES = get_settings().coworkers.templates_dir
+FLAGGER = templates.load(TEMPLATES / "runbook-flagger.yaml")
 
 
 def hit(slug: str, *, stale: bool, updated: str, visibility: Visibility = frozenset({PUBLIC})) -> SearchHit:
@@ -52,7 +54,7 @@ class FakeIndex:
     def __init__(self) -> None:
         self.calls: list[tuple[CallContext, Scope]] = []
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int = 8) -> list[SearchHit]:
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int) -> list[SearchHit]:
         raise AssertionError("the scheduler lists stale items, it doesn't search")
 
     def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:

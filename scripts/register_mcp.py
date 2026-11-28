@@ -25,10 +25,10 @@ from foo_coworkers.settings import get_settings
 READ = "auto_run_everywhere"
 WRITE = "ask"
 
-# name -> (port setting, {tool: policy})
+# name -> (its port's name in settings.mcp, {tool: policy})
 SERVERS: dict[str, tuple[str, dict[str, str]]] = {
     "foo-knowledge": (
-        "mcp_knowledge_port",
+        "knowledge_port",
         {
             "search_knowledge": READ,
             "find_conflicts": READ,
@@ -37,16 +37,16 @@ SERVERS: dict[str, tuple[str, dict[str, str]]] = {
             "route_request": READ,
         },
     ),
-    "foo-redmine": ("mcp_redmine_port", {"create_ticket": WRITE}),
+    "foo-redmine": ("redmine_port", {"create_ticket": WRITE}),
 }
 
 SECRET_HEADER = "X-Foo-Mcp-Key"
 
 
 def server_url(name: str) -> str:
-    settings = get_settings()
-    port = getattr(settings, SERVERS[name][0])
-    return f"http://{settings.mcp_public_host}:{port}/mcp"
+    mcp = get_settings().mcp
+    port = getattr(mcp, SERVERS[name][0])
+    return f"http://{mcp.public_host}:{port}/mcp"
 
 
 def our_entry(name: str, existing: dict[str, Any] | None, secret: str, enabled: bool) -> dict[str, Any]:
@@ -80,7 +80,7 @@ def plugin_client() -> httpx.Client:
     return httpx.Client(
         base_url=settings.mm_url + "/plugins/mattermost-ai",
         headers={"Authorization": "Bearer " + login.headers["Token"], "X-Requested-With": "XMLHttpRequest"},
-        timeout=60,
+        timeout=settings.mcp.register_timeout,
     )
 
 

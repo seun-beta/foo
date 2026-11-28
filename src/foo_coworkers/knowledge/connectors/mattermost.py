@@ -15,8 +15,7 @@ from functools import cached_property
 from typing import Any
 
 from foo_coworkers.contracts import Source
-from foo_coworkers.denylist import DEFAULT_DENYLIST
-from foo_coworkers.knowledge.clients import Clients, get, mm_pages
+from foo_coworkers.knowledge.clients import MM_PAGE_SIZE, Clients, get, mm_pages
 from foo_coworkers.knowledge.connectors.base import Check
 from foo_coworkers.knowledge.model import Doc, Identity
 
@@ -37,6 +36,7 @@ class Mattermost:
     def __init__(self, clients: Clients) -> None:
         self.http = clients.mm
         self.settings = clients.settings
+        self.denylist = clients.settings.denylist
 
     @cached_property
     def _teams(self) -> dict[str, str]:
@@ -48,7 +48,7 @@ class Mattermost:
         return [
             c
             for c in mm_pages(self.http, "/channels")
-            if c["type"] in ("O", "P") and not DEFAULT_DENYLIST.blocks("mattermost", c["name"])
+            if c["type"] in ("O", "P") and not self.denylist.blocks("mattermost", c["name"])
         ]
 
     @cached_property
@@ -82,7 +82,7 @@ class Mattermost:
         posts: list[Any] = []
         page = 0
         while True:
-            body = get(self.http, f"/channels/{channel_id}/posts", page=page, per_page=200)
+            body = get(self.http, f"/channels/{channel_id}/posts", page=page, per_page=MM_PAGE_SIZE)
             if not body["order"]:
                 return posts
             posts.extend(body["posts"][i] for i in body["order"])
@@ -110,12 +110,13 @@ class Mattermost:
         lines = [f"{self._usernames.get(p['user_id'], p['user_id'])}: {p['message']}" for p in posts]
         updated = max(max(p["create_at"], p["edit_at"]) for p in posts)
         team = self._teams[channel["team_id"]]
+        first_line = posts[0]["message"].splitlines()[0]
         return Doc(
             doc_id=f"mattermost:thread:{root_id}",
             source="mattermost",
             container=channel["name"],
             url=f"{self.settings.mm_url}/{team}/pl/{root_id}",
-            title=f"~{channel['name']}: {posts[0]['message'].splitlines()[0][:80]}",
+            title=f"~{channel['name']}: {first_line[: self.settings.knowledge.chat_title_chars]}",
             body="\n".join(lines),
             updated_at=_time(updated),
             owner=self._usernames.get(posts[0]["user_id"]),
@@ -128,7 +129,7 @@ class Mattermost:
             return "gone"
         response.raise_for_status()
         channel = get(self.http, f"/channels/{response.json()['channel_id']}")
-        if DEFAULT_DENYLIST.blocks("mattermost", channel["name"]):
+        if self.denylist.blocks("mattermost", channel["name"]):
             return "gone"
         if username is None:
             return "ok"

@@ -6,6 +6,9 @@ import yaml
 
 from foo_coworkers.contracts import Scope
 from foo_coworkers.coworkers import templates
+from foo_coworkers.settings import get_settings
+
+TEMPLATES = get_settings().coworkers.templates_dir
 
 
 def minimal(**overrides: Any) -> dict[str, Any]:
@@ -27,7 +30,7 @@ def minimal(**overrides: Any) -> dict[str, Any]:
 
 
 def test_the_four_d28_templates_load() -> None:
-    loaded = {t.name: t for t in templates.load_all()}
+    loaded = {t.name: t for t in templates.load_all(TEMPLATES)}
     assert set(loaded) == {"policy-helper", "who-owns", "it-helpdesk", "runbook-flagger"}
     assert [n for n, t in loaded.items() if t.schedule] == ["runbook-flagger"]
     assert loaded["it-helpdesk"].channels == templates.AccessRule("allow", ("help-it",))
@@ -37,7 +40,7 @@ def test_the_four_d28_templates_load() -> None:
 
 def test_restricted_channels_are_blocked_for_open_coworkers() -> None:
     for name in ("policy-helper", "who-owns"):
-        t = templates.load(templates.TEMPLATES / f"{name}.yaml")
+        t = templates.load(TEMPLATES / f"{name}.yaml")
         assert t.channels.access == "block"
         assert {"payroll", "hr-cases", "security-private", "exec-private", "team-exec-*"} <= set(
             t.channels.names
@@ -54,7 +57,7 @@ def test_parse_builds_scope_and_strips_instructions() -> None:
 
 def test_flagger_scope_includes_chat_so_runbook_disputes_count() -> None:
     # The "dc1 is gone" threads are what makes the sessions runbook a conflict (D-50).
-    flagger = templates.load(templates.TEMPLATES / "runbook-flagger.yaml")
+    flagger = templates.load(TEMPLATES / "runbook-flagger.yaml")
     assert flagger.scope.sources == {"bookstack", "gitea", "mattermost"}
     assert flagger.scope.allows("mattermost", "team-eng-subscriptions")
 

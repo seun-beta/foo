@@ -14,7 +14,6 @@ from functools import cached_property
 from typing import Any
 
 from foo_coworkers.contracts import Source
-from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge.clients import Clients, get, redmine_pages
 from foo_coworkers.knowledge.connectors.base import Check
 from foo_coworkers.knowledge.model import Doc, Identity
@@ -26,6 +25,7 @@ class Redmine:
     def __init__(self, clients: Clients) -> None:
         self.http = clients.redmine
         self.settings = clients.settings
+        self.denylist = clients.settings.denylist
 
     @cached_property
     def _logins(self) -> dict[int, str]:
@@ -37,7 +37,7 @@ class Redmine:
         return {
             p["id"]: p
             for p in redmine_pages(self.http, "/projects.json", "projects")
-            if not DEFAULT_DENYLIST.blocks("redmine", p["identifier"])
+            if not self.denylist.blocks("redmine", p["identifier"])
         }
 
     def identity(self) -> Identity:
@@ -107,4 +107,4 @@ class Redmine:
 
     def _project_ids_now(self) -> set[int]:
         projects = redmine_pages(self.http, "/projects.json", "projects")
-        return {p["id"] for p in projects if not DEFAULT_DENYLIST.blocks("redmine", p["identifier"])}
+        return {p["id"] for p in projects if not self.denylist.blocks("redmine", p["identifier"])}
