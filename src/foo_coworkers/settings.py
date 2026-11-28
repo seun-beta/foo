@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     # --- WS-2 MCP settings ---
 
     # --- WS-3 coworkers and observability settings ---
+    # Self-hosted Langfuse (D-23, docker-compose.langfuse.yml); keys in .local/settings.env
+    langfuse_url: str = "http://localhost:3001"
+    langfuse_public_key: str
+    langfuse_secret_key: str
 
 
 @lru_cache(maxsize=1)

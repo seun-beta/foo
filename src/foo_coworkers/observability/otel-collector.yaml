@@ -1,0 +1,38 @@
+# OpenTelemetry Collector between the Agents plugin and Langfuse (D-41).
+# The plugin (telemetryOutput "otlp") sends OTLP/gRPC with no auth to
+# host.docker.internal:4317. Langfuse takes OTLP/HTTP at /api/public/otel with Basic
+# auth (base64 "public_key:secret_key", LANGFUSE_OTLP_AUTH in .local/langfuse.env).
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  # The plugin uses its own agents.* attribute names; copy the ones Langfuse reads
+  # (model and token usage on LLM spans, user and session on the trace).
+  transform/agents-to-langfuse:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["gen_ai.request.model"], attributes["agents.llm.model"]) where attributes["agents.llm.model"] != nil
+          - set(attributes["gen_ai.system"], attributes["agents.llm.provider"]) where attributes["agents.llm.provider"] != nil
+          - set(attributes["gen_ai.usage.input_tokens"], attributes["agents.llm.input_tokens"]) where attributes["agents.llm.input_tokens"] != nil
+          - set(attributes["gen_ai.usage.output_tokens"], attributes["agents.llm.output_tokens"]) where attributes["agents.llm.output_tokens"] != nil
+          - set(attributes["langfuse.user.id"], attributes["agents.user.id"]) where attributes["agents.user.id"] != nil
+          - set(attributes["langfuse.session.id"], attributes["agents.thread.root_post.id"]) where attributes["agents.thread.root_post.id"] != nil
+  batch: {}
+
+exporters:
+  otlphttp/langfuse:
+    endpoint: http://langfuse-web:3000/api/public/otel
+    headers:
+      Authorization: "Basic ${env:LANGFUSE_OTLP_AUTH}"
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [transform/agents-to-langfuse, batch]
+      exporters: [otlphttp/langfuse]
