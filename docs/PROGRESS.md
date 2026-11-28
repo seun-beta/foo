@@ -2,7 +2,7 @@
 _Last updated: 2026-11-28 · session 7_
 
 ## Current state
-Branch **`async-stack`** (not committed yet): the whole codebase moved to the user's framework stack (D-64): one async **FastAPI** app (`app.py`) mounts both MCP servers built with **fastmcp** (`/knowledge/mcp`, `/redmine/mcp`), serves the webhooks (`/hooks/{source}`) and runs the Mattermost sync listener and the citation listener in its lifespan; a **Celery** worker with beat on **Redis** runs per-item sync tasks, the Mattermost catch-up, scheduled reports and crawls; **SQLAlchemy 2** models (`models.py`) are the schema (SQL migrations deleted, `sync.events` dropped); dependencies through FastAPI/fastmcp **`Depends`**. Verified live: crawl counts identical, `evals run` 25/25, six demo scenarios through the plugin, Mattermost post indexed/removed in ~1s, signed webhook → Celery sync. **197 tests pass; mypy (104 files) and ruff clean.** Running now: the app (`.local/app.log`) and the Celery worker (`.local/celery.log`).
+**Merged to `main` (`57e5146`) and pushed:** the whole codebase moved to the user's framework stack (D-64): one async **FastAPI** app (`app.py`) mounts both MCP servers built with **fastmcp** (`/knowledge/mcp`, `/redmine/mcp`), serves the webhooks (`/hooks/{source}`) and runs the Mattermost sync listener and the citation listener in its lifespan; a **Celery** worker with beat on **Redis** runs per-item sync tasks, the Mattermost catch-up, scheduled reports and crawls; **SQLAlchemy 2** models (`models.py`) are the schema (SQL migrations deleted, `sync.events` dropped); dependencies through FastAPI/fastmcp **`Depends`**. Verified live: crawl counts identical, `evals run` 25/25, six demo scenarios through the plugin, Mattermost post indexed/removed in ~1s, signed webhook → Celery sync. **197 tests pass; mypy (104 files) and ruff clean.** Running now: the app (`.local/app.log`) and the Celery worker (`.local/celery.log`).
 
 ## Done (session 7)
 - **Write-up:** `DESIGN.md` (architecture, sequence diagram, key decisions, security model, trade-offs, limits, production list, proposed 10-step demo) and a new `README.md` (what it is, diagram, how to run, how a team adds a coworker from a template). Both updated for the new stack.
@@ -12,19 +12,13 @@ Branch **`async-stack`** (not committed yet): the whole codebase moved to the us
 - Skills updated: `dev-workflow`, `mcp-servers`, `mattermost-agents`, `foo-env`.
 
 ## Next (in order)
-1. **User review** of the `async-stack` branch (diff is large) and of `DESIGN.md`/`README.md`; then commit and merge to `main`.
-2. Agree the demo order (DESIGN §9); script demo steps 6–7 (live wiki edit, injection post, made-up link).
-3. Decide: add each coworker's bot to its allowed channels at `provision`, so the citation check sees channel replies (see Gotchas).
-4. Containerise the app and the Celery worker (Compose services, no published ports, T-38); then the `/coworker` slash-command form (discussed, not started).
-5. Upstream PR from `plugin-patch/` (+ a pre-post hook, T-60).
-6. Still Proposed, to confirm with the user: D-03 to D-06, D-09, D-14 to D-18, D-22, D-24, D-25, D-30 to D-62.
+1. **Round 4**, one agent, brief in `docs/ROUND4_BRIEF.md`: demo steps 6–7, citation check for channel replies, containerise the app and worker, Flower, the `/coworker` slash command, cleanup for hand-in (no `down -v`).
+2. Upstream PR from `plugin-patch/` (+ a pre-post hook, T-60).
+3. Still Proposed, to confirm with the user: D-03 to D-06, D-09, D-14 to D-18, D-22, D-24, D-25, D-30 to D-62.
 
 ## Open questions for the user
-- Citation-check gap: OK to have `provision` add each coworker's bot to its allowed channels?
-- Celery visibility: without `sync.events` there is no table of failed items. Add Flower or a results backend?
 - "Remove the evals for now": keep the suite and only pause changes (current reading), or take `evals/` out?
 - Reviewers without an OpenAI key: the judge and the screen classifier need one.
-- Cleanup before hand-in (demo threads, test agents and channels, the `d19-stub` MCP entry, webhooks, Redmine `webhooks_enabled`, the scheduler's reports in `ws3-scheduler-test`): delete, or `down -v`?
 - Label ~20 replies by hand before quoting judge numbers?
 
 ## Gotchas found
