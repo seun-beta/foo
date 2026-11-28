@@ -195,7 +195,7 @@ class Conflict:
 
 @dataclass(frozen=True)
 class Evidence:
-    kind: Literal["codeowners", "catalog", "assignee", "chat"]
+    kind: Literal["codeowners", "catalog", "readme", "assignee", "chat"]
     url: str
     detail: str
     visibility: Visibility  # who may see this evidence (the audience rule applies, D-18)

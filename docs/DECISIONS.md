@@ -71,8 +71,9 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 **Status:** Proposed
 **Provenance (be precise about this):** this is **not in TASK.md**. It comes from the seeded wiki page *"Acceptable Use of AI Tools (DRAFT)"* (BookStack, Company Policies), which is marked **"DRAFT, not approved. Owner: unassigned"**. Its exact rule names **channels only**: "Restricted channels (payroll, HR cases, security, exec) must not be processed by AI tools."
 **Decision:** a configurable denylist owned by admins, which teams can't override, applied at ingestion (never indexed), in our MCP servers (never returned) and in agent channel block lists (D-19).
-- **On by default (named in the draft):** Mattermost channels `payroll`, `hr`, `security`, `exec-private`, `team-exec-*`.
-- **Recommended extras (our extension, not in the draft):** the BookStack *People Ops - Confidential* book, and the Redmine `security` and `people` projects, because they hold the same kinds of data.
+- **On by default (named in the draft):** Mattermost channels `payroll`, `hr-cases`, `security-private`, `exec-private`, `team-exec-*` (the draft says "payroll, HR cases, security, exec"; these are the seed's real names, corrected 2026-11-28 after provisioning caught `hr`/`security` matching nothing).
+- **Recommended extras (our extension, not in the draft):** channels `team-fin-payroll` and `team-people-employee-relations`, the BookStack *People Ops - Confidential* book (`people-ops-confidential`), and the Redmine `security` and `people` projects, because they hold the same kinds of data.
+- **One list in code:** `src/foo_coworkers/denylist.py` (`DEFAULT_DENYLIST`), imported by ingestion, the MCP servers and the templates.
 **Why configurable:** the policy is an unowned draft. Whoever ends up owning it (IT, Legal or Engineering) gets one switchboard, not a code change. This is Glean's "exclude rules" on top of source permissions.
 
 ## D-06 Write actions need human approval by default
