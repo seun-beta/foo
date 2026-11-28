@@ -1,19 +1,23 @@
 """Coworkers CLI.
 
-python -m foo_coworkers.coworkers provision
+python -m foo_coworkers.coworkers provision          create or update the agents from templates/
+python -m foo_coworkers.coworkers scheduler [--once]  post due scheduled reports (every minute, or once)
 """
 
 from __future__ import annotations
 
 import sys
 
-from foo_coworkers.coworkers import templates
+from foo_coworkers.coworkers import scheduler, templates
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.provision import Provisioner
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
+from foo_coworkers.knowledge import build
+from foo_coworkers.observability import tracing
+from foo_coworkers.settings import get_settings
 
-USAGE = "usage: python -m foo_coworkers.coworkers provision"
+USAGE = "usage: python -m foo_coworkers.coworkers provision | scheduler [--once]"
 
 
 def provision() -> None:
@@ -27,10 +31,38 @@ def provision() -> None:
             )
 
 
+def run_scheduler(once: bool) -> None:
+    settings = get_settings()
+    knowledge = build(settings)
+    admin = Mattermost.login_admin()
+    poster = scheduler.BotPoster(admin, settings.mm_url)
+    with connect() as conn:
+        registry = DbCoworkerRegistry(conn)
+
+        def run_due() -> list[str]:
+            posted = scheduler.run_due(
+                templates.load_all(),
+                index=knowledge.index,
+                access=knowledge.access,
+                registry=registry,
+                admin=admin,
+                poster=poster,
+            )
+            tracing.flush()
+            return posted
+
+        if once:
+            print("posted", run_due() or "nothing (this period's reports already exist)")
+        else:
+            scheduler.loop(run_due)
+
+
 def main() -> None:
     args = sys.argv[1:]
     if args == ["provision"]:
         provision()
+    elif args in (["scheduler"], ["scheduler", "--once"]):
+        run_scheduler(once="--once" in args)
     else:
         sys.exit(USAGE)
 

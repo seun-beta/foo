@@ -14,12 +14,13 @@ from collections.abc import Mapping
 from typing import Any, Protocol
 
 import httpx
+import psycopg
 from mcp.server.mcpserver import Context, MCPServer
 
+from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
 from foo_coworkers.denylist import DEFAULT_DENYLIST, Denylist
 from foo_coworkers.mcp.audit import AuditStore, WriteClaim
-from foo_coworkers.mcp.fakes import DEV_REGISTRY, load_registry
 from foo_coworkers.mcp.guard import Call, Guard, Refused
 from foo_coworkers.mcp.mattermost import MattermostDirectory
 from foo_coworkers.mcp.serve import serve
@@ -132,7 +133,7 @@ def main() -> None:
     audit = AuditStore(connect)
     guard = Guard(
         secret=settings.mcp_shared_secret,
-        registry=load_registry(DEV_REGISTRY),  # dev wiring until WS-3's registry is merged
+        registry=DbCoworkerRegistry(psycopg.connect(settings.db_url, autocommit=True)),
         access=_NoReads(),
         denylist=DEFAULT_DENYLIST,
         directory=MattermostDirectory(settings.mm_url, settings.mm_admin_user, settings.mm_admin_password),

@@ -13,10 +13,11 @@ from typing import Any
 from mcp.server.mcpserver import Context, MCPServer
 
 from foo_coworkers.contracts import KnowledgeIndex, OwnerClaim, OwnershipGraph, SearchHit
+from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
 from foo_coworkers.denylist import DEFAULT_DENYLIST
+from foo_coworkers.knowledge import build
 from foo_coworkers.mcp.audit import AuditStore
-from foo_coworkers.mcp.fakes import DEV_REGISTRY, demo_knowledge, load_registry
 from foo_coworkers.mcp.guard import Guard, Refused, audience_note
 from foo_coworkers.mcp.mattermost import MattermostDirectory
 from foo_coworkers.mcp.serve import serve
@@ -212,18 +213,16 @@ def build_server(tools: KnowledgeTools) -> MCPServer:
 
 def main() -> None:
     settings = get_settings()
-    # Dev wiring until WS-1 and WS-3 merge: the lead swaps in the real index, graph,
-    # access checker and coworker registry here.
-    access, index, graph = demo_knowledge()
+    knowledge = build(settings)
     guard = Guard(
         secret=settings.mcp_shared_secret,
-        registry=load_registry(DEV_REGISTRY),
-        access=access,
+        registry=DbCoworkerRegistry(knowledge.conn),
+        access=knowledge.access,
         denylist=DEFAULT_DENYLIST,
         directory=MattermostDirectory(settings.mm_url, settings.mm_admin_user, settings.mm_admin_password),
         audit=AuditStore(connect),
     )
-    serve(build_server(KnowledgeTools(guard, index, graph)), settings.mcp_knowledge_port)
+    serve(build_server(KnowledgeTools(guard, knowledge.index, knowledge.graph)), settings.mcp_knowledge_port)
 
 
 if __name__ == "__main__":

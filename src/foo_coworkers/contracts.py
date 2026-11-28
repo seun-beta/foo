@@ -19,7 +19,8 @@ Principal = str
 """Who an item is visible to. One of:
   ``public``                       everyone in the company
   ``user:<username>``              one person
-  ``mm:channel:<channel_id>``      members of a Mattermost channel
+  ``mm:team:<team_id>``            members of a Mattermost team (public channels)
+  ``mm:channel:<channel_id>``      members of a Mattermost private channel
   ``bookstack:role:<role_id>``     holders of a BookStack role
   ``redmine:project:<identifier>`` members of a Redmine project
   ``gitea:repo:<owner>/<name>``    people who can read a Gitea repo
