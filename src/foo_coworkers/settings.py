@@ -118,6 +118,30 @@ class EvalsSettings(Section):
     score_comment_chars: int
 
 
+class CallLimits(Section):
+    """Tool calls allowed in one clock minute and in one UTC day."""
+
+    minute: int
+    day: int
+
+
+class SecuritySettings(Section):
+    """Rate limits, content screening and the citation check (WS-7, D-25, D-59 to D-62)."""
+
+    user_limits: CallLimits
+    coworker_limits: CallLimits
+    classifier_url: str
+    classifier_model: str
+    classifier_reasoning_effort: str
+    classifier_timeout: float
+    classifier_workers: int
+    citation_window_minutes: int
+    listener_retry_seconds: float
+    scan_sample: int
+    scan_report_chars: int
+    secret_files: list[RepoPath]
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="FOO_",
@@ -166,6 +190,7 @@ class Settings(BaseSettings):
     mcp: McpSettings
     coworkers: CoworkersSettings
     evals: EvalsSettings
+    security: SecuritySettings
     denylist: Denylist  # restricted resources (D-05), see denylist.py
 
     @classmethod

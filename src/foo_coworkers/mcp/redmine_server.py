@@ -17,6 +17,7 @@ import httpx
 import psycopg
 from mcp.server.mcpserver import Context, MCPServer
 
+from foo_coworkers import security
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
 from foo_coworkers.denylist import Denylist
@@ -119,6 +120,7 @@ class RedmineTools:
             self._keys.finish_write(key, result)
             call.detail = f"created #{issue_id}"
             call.doc_ids = [f"redmine:issue:{issue_id}"]
+            call.links = [f"{self._redmine.url}/issues/{issue_id}"]
             return MESSAGES.ticket_filed.format(ticket=result)
 
 
@@ -151,6 +153,7 @@ def main() -> None:
             settings.mcp.directory_timeout,
         ),
         audit=audit,
+        security=security.build(settings),
     )
     redmine = Redmine(
         settings.redmine_url,
