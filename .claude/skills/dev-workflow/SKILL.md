@@ -27,6 +27,8 @@ docker exec -it takehome-foo-db-1 psql -U foo -d foo
 ```
 - **Knowledge layer (WS-1):** `uv run python -m foo_coworkers.knowledge crawl --full` (~2 min first time, ~1 min after: unchanged items aren't re-embedded) or `--incremental` (~15s). Try it: `... search "<q>" --as lee.kowalski`, `... conflicts "<topic>" --as ...`, `... who-owns billing --as ada.ali`. `tests/knowledge` runs one real full crawl into a throwaway database per session (~2.5 min); it needs the stack up.
 
+- Ownership evidence and signals are derived at the end of a crawl. After changing `ownership.py` or `signals.py`, the shared index only shows the change after a crawl (or `ownership.rebuild(conn, now)` / `signals.refresh(conn, now)`); `tests/knowledge` always crawls fresh, so it sees it at once. Search, conflicts and claim sorting run at query time and need nothing.
+- In a worktree agent, some compound shell commands (heredocs piped into an interpreter, shell functions) may be refused by the isolation check: run plain commands, and write scratch scripts with the Write tool.
 - If your shell has `VIRTUAL_ENV` set (pyenv), uv prints a warning and ignores it; harmless. `unset VIRTUAL_ENV` silences it.
 - New dependency: `uv add <pkg>` (or `uv add --dev`). Mention it in your report; the lead re-locks `uv.lock` on merge.
 

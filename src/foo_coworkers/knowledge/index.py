@@ -9,13 +9,19 @@ rank fusion (RRF), then reweighted per document:
 Relevance dominates: each signal moves the score by at most about 10%, enough to
 order similarly relevant items but never to bury the one that answers the question.
 A stale or disputed item stays visible with its flags, so the coworker can show the
-conflict instead of silently picking (D-14). Each
-candidate is then checked live in its source, best first, until ``k`` pass (D-07);
-an item the source no longer has, or that is now restricted, leaves the index.
+conflict instead of silently picking (D-14). Near-duplicates (seven "SaaS review: new
+tool for <region> team" tickets) take at most two places, so the canonical page can
+surface (D-46). The remaining candidates are checked live in their source, best
+first, until ``k`` pass (D-07); an item the source no longer has, or that is now
+restricted, leaves the index.
+
+Conflicts: chat threads disputing an item, wiki runbooks that disagree with their
+repo's docs (D-47), and evidence naming more than one owning team.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from math import log1p
@@ -23,6 +29,7 @@ from typing import Any
 
 from foo_coworkers.contracts import CallContext, Conflict, Scope, SearchHit, Source
 from foo_coworkers.knowledge.access import principals_of
+from foo_coworkers.knowledge.claims import REPO_FILES, disagreements
 from foo_coworkers.knowledge.connectors import Connector
 from foo_coworkers.knowledge.embed import Embedder
 from foo_coworkers.knowledge.ownership import PgOwnershipGraph
@@ -37,6 +44,9 @@ DISPUTED = 0.95
 MAX_LIVE_CHECKS = 30
 MAX_DISPUTES_SHOWN = 5
 SNIPPET_CHARS = 400
+MAX_SIMILAR = 2  # near-duplicates kept in one result list (D-46)
+SIMILAR_TITLE = 0.7  # word overlap (Jaccard) that makes two titles "mostly the same"
+WORD = re.compile(r"[\w./-]+")
 
 DOC_FIELDS = (
     "d.doc_id, d.source, d.container, d.url, d.title, d.body, d.updated_at, d.owner, d.visibility,"
@@ -80,6 +90,27 @@ def activity(inbound_links: int) -> float:
     return 1 + 0.02 * log1p(inbound_links)
 
 
+def title_words(source: str, title: str) -> set[str]:
+    """The words of a title without its ticket number or channel prefix
+    ("#123 SaaS review: ..." and "~help-it: Who approves ..." keep only the text)."""
+    if source == "redmine":
+        title = re.sub(r"^#\d+\s+", "", title)
+    elif source == "mattermost":
+        title = re.sub(r"^~[\w-]+:\s*", "", title)
+    return set(WORD.findall(title.lower()))
+
+
+def near_duplicate(source: str, container: str, title: str, hit: SearchHit) -> bool:
+    """Same source, and the same title words, or (in the same container) mostly the
+    same: "SaaS review: new tool for eu-central team" and "... for us-east team"."""
+    if source != hit.source:
+        return False
+    a, b = title_words(source, title), title_words(hit.source, hit.title)
+    if a == b:
+        return True
+    return container == hit.container and len(a & b) / len(a | b) >= SIMILAR_TITLE
+
+
 class PgKnowledgeIndex:
     def __init__(
         self, conn: Conn, embedder: Embedder, connectors: dict[Source, Connector], graph: PgOwnershipGraph
@@ -105,20 +136,25 @@ class PgKnowledgeIndex:
             scored.append((score, doc_id, snippet))
         scored.sort(reverse=True)
         hits: list[SearchHit] = []
-        for score, doc_id, snippet in scored[:MAX_LIVE_CHECKS]:
-            if len(hits) == k:
+        checks = 0
+        for score, doc_id, snippet in scored:
+            if len(hits) == k or checks == MAX_LIVE_CHECKS:
                 break
-            if self._live_ok(rows[doc_id], ctx):
-                hits.append(_hit(rows[doc_id], snippet, score, disputes.get(doc_id, ())))
+            row = rows[doc_id]
+            if sum(near_duplicate(row[1], row[2], row[4], h) for h in hits) >= MAX_SIMILAR:
+                continue
+            checks += 1
+            if self._live_ok(row, ctx):
+                hits.append(_hit(row, snippet, score, disputes.get(doc_id, ())))
         return hits
 
     def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
-        """Items on ``topic`` that chat disputes, each with its disputing threads, plus
-        an ownership conflict when the evidence names more than one owning team."""
-        found = [
-            self._dispute_conflict(topic, hit, ctx, scope)
-            for hit in self.search(topic, ctx=ctx, scope=scope, k=10)
-        ]
+        """Items on ``topic`` that chat disputes, each with its disputing threads; wiki
+        runbooks on ``topic`` that their repo's docs contradict; and an ownership
+        conflict when the evidence names more than one owning team."""
+        hits = self.search(topic, ctx=ctx, scope=scope, k=10)
+        found = [self._dispute_conflict(topic, hit, ctx, scope) for hit in hits]
+        found += [self._runbook_conflict(topic, service, ctx, scope) for service in runbook_services(hits)]
         found.append(self._ownership_conflict(topic, ctx, scope))
         return [c for c in found if c is not None]
 
@@ -223,6 +259,41 @@ class PgKnowledgeIndex:
         hits = sorted([hit, *threads], key=lambda h: h.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
 
+    def _runbook_conflict(self, topic: str, service: str, ctx: CallContext, scope: Scope) -> Conflict | None:
+        """The wiki ``Runbook: <service>`` against the service repo's runbook and
+        credentials docs, using only what the requester can read (D-47)."""
+        filt = self._filter(ctx, scope)
+        rows = self.conn.execute(
+            f"select {DOC_FIELDS} from knowledge.documents d where {filt.sql} and"
+            " ((d.source = 'bookstack' and d.title = %(title)s) or (d.source = 'gitea'"
+            " and split_part(d.container, '/', 2) = %(service)s"
+            " and split_part(d.doc_id, ':', 4) = any(%(files)s::text[]))) order by d.doc_id",
+            {"title": f"Runbook: {service}", "service": service, "files": list(REPO_FILES), **filt.params},
+        ).fetchall()
+        page = next((r for r in rows if r[1] == "bookstack"), None)
+        if page is None:
+            return None
+        files = [(r, found) for r in rows if r[1] == "gitea" if (found := disagreements(page[5], r[5]))]
+        if not files or not self._live_ok(page, ctx):
+            return None
+        files = [(r, found) for r, found in files if self._live_ok(r, ctx)]
+        if not files:
+            return None
+        state = f"; stale: {page[10]}" if page[9] else ""
+        parts = [
+            f"{d.kind}: the wiki says '{d.wiki.line}' but {r[0].split(':', 3)[3]} says '{d.repo.line}'"
+            for r, found in files
+            for d in found
+        ]
+        summary = (
+            f'Wiki "{page[4]}" (updated {page[6]:%Y-%m-%d}{state}) disagrees with the repo {files[0][0][2]}: '
+            + "; ".join(parts)
+        )
+        repo = [_hit(r, r[5][:SNIPPET_CHARS], 0.0, (page[0],)) for r, _ in files]
+        wiki = _hit(page, page[5][:SNIPPET_CHARS], 0.0, tuple(h.doc_id for h in repo))
+        hits = sorted([wiki, *repo], key=lambda h: h.updated_at, reverse=True)
+        return Conflict(topic=topic, hits=tuple(hits), summary=summary)
+
     def _ownership_conflict(self, topic: str, ctx: CallContext, scope: Scope) -> Conflict | None:
         claims = [
             c for c in self.graph.who_owns(topic, ctx=ctx) if any(e.kind != "assignee" for e in c.evidence)
@@ -244,6 +315,21 @@ class PgKnowledgeIndex:
         summary = f"Owner of {claims[0].entity} disagrees: " + " vs ".join(parts)
         hits.sort(key=lambda h: h.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
+
+
+def runbook_services(hits: list[SearchHit]) -> list[str]:
+    """Services whose wiki runbook or repo runbook/credentials doc is among ``hits``."""
+    services: list[str] = []
+    for h in hits:
+        if h.source == "bookstack" and h.title.startswith("Runbook: "):
+            service = h.title.removeprefix("Runbook: ")
+        elif h.doc_id.startswith("gitea:file:") and h.doc_id.split(":", 3)[3] in REPO_FILES:
+            service = h.container.split("/")[-1]
+        else:
+            continue
+        if service not in services:
+            services.append(service)
+    return services
 
 
 def _vector(values: Any) -> str:

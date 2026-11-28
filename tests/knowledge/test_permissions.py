@@ -74,7 +74,10 @@ def test_ownership_evidence_follows_acls(crawled: Knowledge) -> None:
     kinds = {e.kind for c in ada_claims for e in c.evidence}
     assert "codeowners" not in kinds  # ada has no Gitea account
     assert all(e.visibility & principals_of(crawled.conn, ADA) for c in ada_claims for e in c.evidence)
-    assert "team-eng-billing" not in {c.who for c in ada_claims}
+    # Ada's only evidence for the real team is its public channel (D-48), never the repo.
+    current = next(c for c in ada_claims if c.who == "team-eng-billing")
+    assert {e.kind for e in current.evidence} == {"chat"}
+    assert not any("localhost:3000" in e.url for c in ada_claims for e in c.evidence)
 
 
 def test_index_acls_agree_with_the_sources(crawled: Knowledge) -> None:
