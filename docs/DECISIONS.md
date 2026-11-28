@@ -471,6 +471,7 @@ Our MCP servers:
 ## D-52 Instructions: newest source first; "ownership unclear" over a stale team
 **Status:** Proposed (WS-5)
 **Decision:** policy-helper answers a conflict in a fixed order ("Newer sources say … (date, link). The <page> saying … is stale (date, link). Please confirm with <owner>.") and never opens with a stale source; it searches by policy topic, not only the user's words. who-owns never presents a stale or dissolved team as the owner: it says "ownership unclear", calls `route_request`, and points to the route's channel or `#eng-all`. Both stay on `gpt-5.4-nano`: `gpt-5.4-mini` was tried for policy-helper and didn't fix ordering or retrieval, so the model wasn't the bottleneck.
+**Measured (live, small samples):** policy-helper led with the newer EU source in 1 of 2 runs with the fixed order (0 of 3 before), so `data-residency-conflict` still fails sometimes; who-owns as ada said "ownership unclear" and treated team-atlas as stale in 2 of 2 runs. The $1.2M bait still misses the expense policy page: retrieval, not instructions (near-duplicate tickets, a WS-4 fix; eval `expense-policy-for-conference-ticket`).
 **Gave up:** a fixed answer shape is less natural; the order is an instruction, so it is only as reliable as the model (the judge measures it).
 **Trade-off:** T-52.
 

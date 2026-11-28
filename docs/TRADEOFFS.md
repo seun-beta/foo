@@ -310,7 +310,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 
 ### T-52 A fixed answer order in the instructions 🟡 (D-52)
 - **Chose / over:** a prescribed sentence order for conflicts **over** a general "say which is newer" rule, and **over** a bigger model.
-- **Gained:** on `gpt-5.4-nano` the newer source now comes first (it didn't with the general rule, or with `gpt-5.4-mini`).
+- **Gained:** on `gpt-5.4-nano` the newer source came first in 1 of 2 tries (0 of 3 with the general rule, 0 of 1 with `gpt-5.4-mini`). Better, not reliable. who-owns for ada now says "ownership unclear" (2 of 2 live runs).
 - **Gave up:** stiffer answers; still model behaviour, not a guarantee.
 - **Revisit when:** the MCP tool returns conflicts already ordered and labelled ("current" vs "stale"), so the model only has to copy them.
 
