@@ -34,6 +34,7 @@ from foo_coworkers.contracts import CallContext, Evidence, EvidenceKind, OwnerCl
 from foo_coworkers.db import fetch_rows, fetch_values
 from foo_coworkers.knowledge.access import principals_of
 from foo_coworkers.knowledge.store import Conn
+from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.settings import OwnershipSettings
 
 OWNED_BY = re.compile(r"owned by\s+\**@?([\w./-]+?)\**[\s.]", re.IGNORECASE)
@@ -148,7 +149,15 @@ def codeowners_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings)
     owners, _ = codeowners(doc.body)
     entity = doc.container.split("/")[-1]
     return [
-        _row(doc, entity, owner, "codeowners", f"CODEOWNERS of {doc.container}: @{owner}", now, settings)
+        _row(
+            doc,
+            entity,
+            owner,
+            "codeowners",
+            TEXTS.codeowners_detail.format(repo=doc.container, owner=owner),
+            now,
+            settings,
+        )
         for owner in owners
     ]
 
@@ -159,7 +168,9 @@ def readme_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings) -> 
         return []
     entity = doc.container.split("/")[-1]
     return [
-        _row(doc, entity, who, "readme", f"README of {doc.container}: owned by {who}", now, settings)
+        _row(
+            doc, entity, who, "readme", TEXTS.readme_detail.format(repo=doc.container, who=who), now, settings
+        )
         for who in OWNED_BY.findall(doc.body)
     ]
 
@@ -168,9 +179,17 @@ def catalog_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings) ->
     """Wiki tables with Service and Owner columns (the Service Catalog)."""
     if doc.source != "bookstack":
         return []
-    note = f" ({doc.stale_reason})" if doc.stale_reason else ""
+    note = TEXTS.catalog_note.format(reason=doc.stale_reason) if doc.stale_reason else ""
     return [
-        _row(doc, service, who, "catalog", f"{doc.title}{note}: {service} owned by {who}", now, settings)
+        _row(
+            doc,
+            service,
+            who,
+            "catalog",
+            TEXTS.catalog_detail.format(title=doc.title, note=note, service=service, who=who),
+            now,
+            settings,
+        )
         for service, who in catalog_rows(doc.body)
     ]
 
@@ -182,7 +201,7 @@ def assignee_evidence(
     if not (doc.source == "redmine" and doc.owner):
         return []
     return [
-        _row(doc, entity, doc.owner, "assignee", f"assigned {doc.title}", now, settings)
+        _row(doc, entity, doc.owner, "assignee", TEXTS.assignee_detail.format(title=doc.title), now, settings)
         for entity in sorted(entity for entity in claimed if mentions(entity, doc.title))
     ]
 
@@ -196,7 +215,7 @@ def chat_evidence(
         return []
     disputes = DOUBT.search(doc.body) is not None
     first_line = doc.body.splitlines()[0][: settings.chat_detail_chars]
-    detail = f"chat {'disputes' if disputes else 'says'}: {first_line}"
+    detail = (TEXTS.chat_disputes_detail if disputes else TEXTS.chat_says_detail).format(line=first_line)
     return [
         _row(doc, entity, who, "chat", detail, now, settings, disputes)
         for entity in sorted(entity for entity in claimed if mentions(entity, doc.body))
@@ -269,7 +288,7 @@ def team_channel_rows(
         if team not in newest:
             continue
         thread = newest[team]
-        detail = f"team channel ~{team} exists (last active {thread.updated_at:%Y-%m-%d})"
+        detail = TEXTS.team_channel_detail.format(team=team, active=thread.updated_at)
         url = thread.url.split("/pl/")[0] + f"/channels/{team}"
         rows.append(replace(_row(thread, entity, team, "chat", detail, now, settings), url=url))
     return rows
@@ -283,14 +302,15 @@ def _mark_stale(row: EvidenceRow, current: set[str], groups: set[str], dissolved
         return row
     reasons = []
     if row.who in dissolved:
-        reasons.append(f"{row.who} was dissolved")
+        reasons.append(TEXTS.stale_dissolved.format(who=row.who))
     elif row.who not in groups:
-        reasons.append(f"no team or channel named {row.who} exists")
+        reasons.append(TEXTS.stale_no_such_team.format(who=row.who))
     if current and row.who not in current:
-        reasons.append("contradicted by the repo's CODEOWNERS")
+        reasons.append(TEXTS.stale_contradicted)
     if not reasons:
         return row
-    return replace(row, detail=f"{row.detail} [stale: {'; '.join(reasons)}]", stale=True)
+    detail = TEXTS.stale_detail.format(detail=row.detail, reasons=TEXTS.stale_reasons_joiner.join(reasons))
+    return replace(row, detail=detail, stale=True)
 
 
 def rebuild(conn: Conn, now: datetime, settings: OwnershipSettings) -> int:

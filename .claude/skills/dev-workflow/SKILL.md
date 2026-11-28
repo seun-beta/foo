@@ -14,6 +14,7 @@ description: How to set up, lint, type-check, test and run our Python code (src/
 | `src/foo_coworkers/prompts.py`, `prompts/` | every text a model reads (D-54): `mcp/<server>.yaml`, `messages.yaml`, `coworkers/<name>.md`, `evals/judge*.md` | the owner of the code that uses it |
 | `src/foo_coworkers/knowledge/`, `migrations/1xx_*`, `tests/knowledge/` | knowledge layer | WS-1 |
 | `src/foo_coworkers/mcp/`, `migrations/2xx_*`, `tests/mcp/`, `scripts/register_mcp.py` | MCP servers | WS-2 |
+| `src/foo_coworkers/sync/`, `migrations/4xx_*`, `tests/sync/`, `scripts/register_webhooks.py`, `prompts/knowledge.yaml` | event-driven sync (D-57) and the knowledge layer's data-built texts (D-55) | WS-6 |
 | `src/foo_coworkers/coworkers/`, `src/foo_coworkers/observability/`, `templates/`, `evals/`, `migrations/3xx_*`, `tests/coworkers/`, `docker-compose.langfuse.yml` | coworkers, scheduler, Langfuse, evals | WS-3 |
 
 ## Commands (from the project root)
@@ -47,6 +48,19 @@ docker exec -it takehome-foo-db-1 psql -U foo -d foo
 - Schemas: `knowledge` (WS-1, `1xx`), `audit` (WS-2, `2xx`), `coworkers` (WS-3, `3xx`). Each stream's first migration creates its schema. `000_extensions.sql` enables `vector`.
 - Migrations: plain SQL, `migrations/NNN_name.sql`, run in name order, one transaction each, recorded in `public.schema_migrations`, never re-run. Don't edit an applied migration; add a new one.
 - Tests that need a database: the `scratch_db` fixture in `tests/conftest.py` (a throwaway database, dropped afterwards); `tests/coworkers` adds `db` (migrated).
+
+## Event-driven sync (WS-6, D-57)
+```sh
+uv run python scripts/register_webhooks.py           # Gitea, BookStack, Redmine hooks -> :8800 (idempotent; --remove)
+uv run python -m foo_coworkers.sync serve            # webhook receiver on 127.0.0.1:8800
+uv run python -m foo_coworkers.sync worker           # applies pending events (loads the embedding model)
+uv run python -m foo_coworkers.sync listen           # Mattermost websocket + catch-up every 60s
+uv run python -m foo_coworkers.sync replay           # failed events back to pending
+```
+- Needs migration `400_sync.sql` and the `FOO_SYNC__*` secrets in `.local/settings.env` (`GITEA_SECRET`, `REDMINE_SECRET`, `BOOKSTACK_SECRET`, `BOOKSTACK_ADMIN_PASSWORD`, `REDMINE_ADMIN_PASSWORD`); every program's `get_settings()` fails without them.
+- The queue: `select source, item_type, item_id, status, attempts, last_error from sync.events order by id desc limit 20;`.
+- Only one worker is needed; several are safe (per-item advisory lock). The worker reloads connectors (users, roles, projects, channels) per batch, so a BookStack event takes ~5s.
+- Changing a text in `prompts/knowledge.yaml` that is stored (evidence `detail`, stale reasons) shows after the next crawl or sync batch.
 
 ## Coworkers, scheduler, evals (WS-3)
 ```sh

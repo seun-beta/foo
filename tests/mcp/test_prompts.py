@@ -18,7 +18,9 @@ def descriptions(server: MCPServer) -> dict[str, str]:
 
 
 def test_knowledge_server_reads_its_prompts(env: Env) -> None:
-    tools = knowledge_server.KnowledgeTools(env.guard, FixedIndex([]), FakeGraph({}), search_results=8)
+    tools = knowledge_server.KnowledgeTools(
+        env.guard, FixedIndex([]), FakeGraph({}), search_results=8, ask_when_unclear="eng-all"
+    )
     server = knowledge_server.build_server(tools)
     assert server.instructions == server_prompts("knowledge").instructions
     assert descriptions(server) == server_prompts("knowledge").tools

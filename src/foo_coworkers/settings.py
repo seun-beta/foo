@@ -65,6 +65,7 @@ class KnowledgeSettings(Section):
     snippet_chars: int
     max_similar: int
     similar_title: float
+    similar_anywhere: frozenset[Source]
     stale_after_days: int
 
 
@@ -78,6 +79,7 @@ class OwnershipSettings(Section):
     disputed_factor: float
     confidence_digits: int
     chat_detail_chars: int
+    ask_when_unclear: str
 
 
 class McpSettings(Section):
@@ -116,6 +118,35 @@ class EvalsSettings(Section):
     top_urls_shown: int
     reply_chars: int
     score_comment_chars: int
+
+
+class SyncSettings(Section):
+    """Event-driven sync (D-08, D-09): the webhook receiver, the worker and the Mattermost
+    listener. The secrets come from ``.local/settings.env`` (``FOO_SYNC__<NAME>``)."""
+
+    bind_host: str
+    port: int
+    public_url: str
+    hook_name: str
+    max_body_bytes: int
+    worker_poll_seconds: float
+    max_attempts: int
+    retry_base_seconds: float
+    retry_jitter: float
+    error_chars: int
+    mm_catchup_seconds: int
+    mm_reconnect_seconds: float
+    mm_overlap_seconds: int
+    register_timeout: float
+    bookstack_admin_email: str
+    redmine_admin_user: str
+    bookstack_hook_timeout: int
+    # secrets
+    gitea_secret: str
+    redmine_secret: str
+    bookstack_secret: str
+    bookstack_admin_password: str
+    redmine_admin_password: str
 
 
 class Settings(BaseSettings):
@@ -166,6 +197,7 @@ class Settings(BaseSettings):
     mcp: McpSettings
     coworkers: CoworkersSettings
     evals: EvalsSettings
+    sync: SyncSettings
     denylist: Denylist  # restricted resources (D-05), see denylist.py
 
     @classmethod

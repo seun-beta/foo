@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from foo_coworkers.contracts import PUBLIC, SearchHit, Source
 from foo_coworkers.knowledge.claims import claims, disagreements
 from foo_coworkers.knowledge.embed import chunk
-from foo_coworkers.knowledge.index import near_duplicate
+from foo_coworkers.knowledge.index import near_duplicate, title_words
 from foo_coworkers.knowledge.ownership import DocRow, build_evidence, catalog_rows, codeowners, mentions
 from foo_coworkers.knowledge.signals import dispute_line, staleness, urls
 from foo_coworkers.settings import get_settings
@@ -114,27 +114,49 @@ def _hit(source: Source, container: str, title: str) -> SearchHit:
 
 def test_near_duplicates() -> None:
     ticket = _hit("redmine", "it", "#123 SaaS review: new tool for eu-central team")
-    assert near_duplicate(
-        "redmine", "it", "#403 SaaS review: new tool for us-east team", ticket, KNOWLEDGE.similar_title
+    assert near_duplicate("redmine", "it", "#403 SaaS review: new tool for us-east team", ticket, KNOWLEDGE)
+    assert not near_duplicate(
+        "redmine", "eng", "#403 SaaS review: new tool for us-east team", ticket, KNOWLEDGE
     )
     assert not near_duplicate(
-        "redmine", "eng", "#403 SaaS review: new tool for us-east team", ticket, KNOWLEDGE.similar_title
-    )
-    assert not near_duplicate(
-        "bookstack", "it", "SaaS review: new tool for eu-central team", ticket, KNOWLEDGE.similar_title
+        "bookstack", "it", "SaaS review: new tool for eu-central team", ticket, KNOWLEDGE
     )
     asked = "Who approves new SaaS tools? My team wants to trial one"
     question = _hit("mattermost", "help-it", f"~help-it: {asked}")
-    assert near_duplicate(
-        "mattermost", "team-it-network", f"~team-it-network: {asked}", question, KNOWLEDGE.similar_title
-    )
+    assert near_duplicate("mattermost", "team-it-network", f"~team-it-network: {asked}", question, KNOWLEDGE)
     runbook = _hit("bookstack", "engineering-handbook", "Runbook: identity")
-    assert not near_duplicate(
-        "bookstack", "engineering-handbook", "Runbook: sessions", runbook, KNOWLEDGE.similar_title
-    )
+    assert not near_duplicate("bookstack", "engineering-handbook", "Runbook: sessions", runbook, KNOWLEDGE)
     repo_runbook = _hit("gitea", "foo/billing", "foo/billing: docs/runbook.md")
     assert not near_duplicate(
-        "gitea", "foo/billing", "foo/billing: docs/credentials.md", repo_runbook, KNOWLEDGE.similar_title
+        "gitea", "foo/billing", "foo/billing: docs/credentials.md", repo_runbook, KNOWLEDGE
+    )
+
+
+def test_titles_that_differ_only_by_a_number_are_near_duplicates() -> None:
+    assert title_words("mattermost", "~ask-finance: How do I expense a conference ticket over $1.2M?") == {
+        "how", "do", "i", "expense", "a", "conference", "ticket", "over"
+    }  # fmt: skip
+    expense = _hit(
+        "mattermost", "team-fin-fpa", "~team-fin-fpa: How do I expense a conference ticket over $48,200?"
+    )
+    for title in (
+        "~ask-finance: How do I expense a conference ticket over $1.2M?",
+        "~team-fin-procurement: How do I expense a conference ticket over $12,300?",
+    ):
+        assert near_duplicate("mattermost", title.split(":")[0][1:], title, expense, KNOWLEDGE)
+
+
+def test_different_short_chat_questions_stay_apart_across_channels() -> None:
+    vpn = _hit("mattermost", "help-it", "~help-it: Where is the VPN guide?")
+    assert not near_duplicate("mattermost", "eng-all", "~eng-all: Where is the SSO guide?", vpn, KNOWLEDGE)
+    leave = _hit("mattermost", "ask-people", "~ask-people: What is the parental leave policy?")
+    assert not near_duplicate(
+        "mattermost", "team-fin-fpa", "~team-fin-fpa: What is the travel policy?", leave, KNOWLEDGE
+    )
+    # Tickets still match fuzzily only inside one project.
+    ticket = _hit("redmine", "it", "#1 Expense pre-approval: conference ticket for Berlin")
+    assert not near_duplicate(
+        "redmine", "finance", "#2 Expense pre-approval: conference ticket for Lisbon", ticket, KNOWLEDGE
     )
 
 

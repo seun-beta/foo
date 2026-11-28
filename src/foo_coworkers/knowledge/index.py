@@ -37,9 +37,11 @@ from foo_coworkers.knowledge.embed import Embedder
 from foo_coworkers.knowledge.ownership import PgOwnershipGraph
 from foo_coworkers.knowledge.signals import dispute_line
 from foo_coworkers.knowledge.store import Conn, delete_document
+from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.settings import KnowledgeSettings
 
 WORD = re.compile(r"[\w./-]+")
+NUMBER = re.compile(r"[\d.,]+[kmb]?")  # "48", "200" (of "$48,200"), "1.2m", "2024"
 TITLE_PREFIX: dict[str, re.Pattern[str]] = {
     "redmine": re.compile(r"^#\d+\s+"),  # the ticket number: "#123 "
     "mattermost": re.compile(r"^~[\w-]+:\s*"),  # the channel: "~help-it: "
@@ -127,23 +129,29 @@ def activity(inbound_links: int, settings: KnowledgeSettings) -> float:
 
 
 def title_words(source: str, title: str) -> set[str]:
-    """The words of a title without its ticket number or channel prefix
-    ("#123 SaaS review: ..." and "~help-it: Who approves ..." keep only the text)."""
+    """The words of a title without its ticket number or channel prefix, and without
+    numbers ("#123 SaaS review: ..." and "~help-it: Who approves ..." keep only the
+    text; "... over $48,200?" and "... over $1.2M?" have the same words)."""
     prefix = TITLE_PREFIX.get(source)
     text = prefix.sub("", title) if prefix else title
-    return set(WORD.findall(text.lower()))
+    return {word for word in WORD.findall(text.lower()) if not NUMBER.fullmatch(word)}
 
 
-def near_duplicate(source: str, container: str, title: str, hit: SearchHit, similar_title: float) -> bool:
-    """Same source, and the same title words, or (in the same container) mostly the
-    same: "SaaS review: new tool for eu-central team" and "... for us-east team"."""
+def near_duplicate(
+    source: str, container: str, title: str, hit: SearchHit, settings: KnowledgeSettings
+) -> bool:
+    """Same source, and the same title words, or mostly the same: "SaaS review: new
+    tool for eu-central team" and "... for us-east team". "Mostly the same" counts in
+    one container, or anywhere for the sources in ``similar_anywhere`` (chat: the same
+    question is asked once per channel)."""
     if source != hit.source:
         return False
     words, hit_words = title_words(source, title), title_words(hit.source, hit.title)
     if words == hit_words:
         return True
     overlap = len(words & hit_words) / len(words | hit_words)
-    return container == hit.container and overlap >= similar_title
+    comparable = container == hit.container or source in settings.similar_anywhere
+    return comparable and overlap >= settings.similar_title
 
 
 class PgKnowledgeIndex:
@@ -191,10 +199,7 @@ class PgKnowledgeIndex:
             if len(hits) == limit or checks == settings.max_live_checks:
                 break
             doc = docs[doc_id]
-            similar = sum(
-                near_duplicate(doc.source, doc.container, doc.title, hit, settings.similar_title)
-                for hit in hits
-            )
+            similar = sum(near_duplicate(doc.source, doc.container, doc.title, hit, settings) for hit in hits)
             if similar >= settings.max_similar:
                 continue
             checks += 1
@@ -325,11 +330,14 @@ class PgKnowledgeIndex:
             return None
         threads.sort(key=lambda thread: thread.updated_at, reverse=True)
         latest = threads[0]
-        quote = dispute_line(latest.snippet) or latest.title
-        state = f"; stale: {hit.stale_reason}" if hit.stale else ""
-        summary = (
-            f'"{hit.title}" ({hit.source}, updated {hit.updated_at:%Y-%m-%d}{state}) is disputed in'
-            f" {len(hit.conflicts_with)} chat thread(s); latest {latest.updated_at:%Y-%m-%d}: {quote}"
+        summary = TEXTS.dispute_summary.format(
+            latest=latest.updated_at,
+            quote=dispute_line(latest.snippet) or latest.title,
+            count=len(hit.conflicts_with),
+            title=hit.title,
+            source=hit.source,
+            updated=hit.updated_at,
+            state=TEXTS.dispute_stale.format(reason=hit.stale_reason) if hit.stale else "",
         )
         hits = sorted([hit, *threads], key=lambda item: item.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
@@ -366,16 +374,22 @@ class PgKnowledgeIndex:
         files = [disagreeing for disagreeing in files if self._live_ok(disagreeing.file, ctx)]
         if not files:
             return None
-        state = f"; stale: {page.stale_reason}" if page.stale else ""
         parts = [
-            f"{item.kind}: the wiki says '{item.wiki.line}' but {repo_path(disagreeing.file.doc_id)}"
-            f" says '{item.repo.line}'"
+            TEXTS.runbook_part.format(
+                kind=item.kind,
+                wiki=item.wiki.line,
+                path=repo_path(disagreeing.file.doc_id),
+                repo=item.repo.line,
+            )
             for disagreeing in files
             for item in disagreeing.found
         ]
-        summary = (
-            f'Wiki "{page.title}" (updated {page.updated_at:%Y-%m-%d}{state}) disagrees with the repo'
-            f" {files[0].file.container}: " + "; ".join(parts)
+        summary = TEXTS.runbook_summary.format(
+            title=page.title,
+            updated=page.updated_at,
+            state=TEXTS.runbook_stale.format(reason=page.stale_reason) if page.stale else "",
+            repo=files[0].file.container,
+            parts=TEXTS.runbook_parts_joiner.join(parts),
         )
         snippet_chars = self.settings.snippet_chars
         repo = [
@@ -404,11 +418,16 @@ class PgKnowledgeIndex:
         if not hits:
             return None
         parts = [
-            f"{claim.who} ({', '.join(sorted({item.kind for item in claim.evidence}))}"
-            f"{', stale' if claim.stale else ''})"
+            TEXTS.owner_claim.format(
+                who=claim.who,
+                kinds=", ".join(sorted({item.kind for item in claim.evidence})),
+                state=TEXTS.owner_claim_stale if claim.stale else "",
+            )
             for claim in claims
         ]
-        summary = f"Owner of {claims[0].entity} disagrees: " + " vs ".join(parts)
+        summary = TEXTS.owner_summary.format(
+            entity=claims[0].entity, claims=TEXTS.owner_claims_joiner.join(parts)
+        )
         hits.sort(key=lambda hit: hit.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
 

@@ -58,7 +58,9 @@ class FixedIndex:
 
 
 def tools(env: Env, index: FixedIndex, graph: FakeGraph | None = None) -> KnowledgeTools:
-    return KnowledgeTools(env.guard, index, graph or FakeGraph({}), search_results=8)
+    return KnowledgeTools(
+        env.guard, index, graph or FakeGraph({}), search_results=8, ask_when_unclear="eng-all"
+    )
 
 
 def search(env: Env, index: FixedIndex, call_meta: dict[str, Any], user: str = LEE) -> dict[str, Any]:
@@ -262,6 +264,67 @@ def test_route_request_uses_only_evidence_the_audience_may_see(env: Env) -> None
     assert "direct message" in route["note"]
     in_public = json.loads(knowledge_tools.route_request(headers(), meta(HELP_IT, "O"), "nothing"))
     assert in_public["note"] == "No owner is known for 'nothing'."
+
+
+STALE_ONLY = FakeGraph(
+    {
+        "billing": [
+            OwnerClaim(
+                "billing",
+                "team-atlas",
+                (
+                    Evidence(
+                        "catalog", "http://w", "catalog [stale: team-atlas was dissolved]", EVERYONE, True
+                    ),
+                ),
+                0.06,
+                stale=True,
+            ),
+            OwnerClaim(
+                "billing", "sam.eng", (Evidence("assignee", "http://t", "assigned #1", EVERYONE),), 0.1
+            ),
+        ]
+    }
+)
+
+
+def test_route_request_never_routes_to_a_stale_team(env: Env) -> None:
+    route = json.loads(tools(env, FixedIndex([]), STALE_ONLY).route_request(headers(), meta(), "billing"))
+    assert (route["route_to"], route["ownership"], route["ask_in"]) == (None, "unclear", "eng-all")
+    [candidate] = route["stale_candidates"]
+    assert candidate["who"] == "team-atlas" and candidate["stale"]
+    assert candidate["evidence"][0]["detail"] == "catalog [stale: team-atlas was dissolved]"
+    assert route["other_claims"] == ["sam.eng"]
+    assert route["note"] == (
+        "Ownership of 'billing' is unclear: every team claim found rests on stale evidence"
+        " (team-atlas), so don't name any of them as the owner. Ask in ~eng-all."
+    )
+    assert env.audit.entries[-1].detail == "ownership unclear held_back=0"
+
+
+def test_route_request_is_unclear_when_the_current_claim_is_held_back(env: Env) -> None:
+    current_eng_only = FakeGraph(
+        {
+            "billing": [
+                OwnerClaim(
+                    "billing",
+                    "team-eng-billing",
+                    (Evidence("codeowners", "http://c", "*", ENG_ONLY),),
+                    0.9,
+                    "team-eng-billing",
+                ),
+                *STALE_ONLY.claims["billing"],
+            ]
+        }
+    )
+    knowledge_tools = tools(env, FixedIndex([]), current_eng_only)
+    route = json.loads(knowledge_tools.route_request(headers(), meta(HELP_IT, "O"), "billing"))
+    assert (route["route_to"], route["ownership"]) == (None, "unclear")
+    assert [candidate["who"] for candidate in route["stale_candidates"]] == ["team-atlas"]
+    assert route["held_back"] == 1
+    assert "direct message" in route["note"]
+    in_dm = json.loads(knowledge_tools.route_request(headers(), meta(), "billing"))
+    assert in_dm["route_to"] == "team-eng-billing"
 
 
 # --- Audit (D-15) ----------------------------------------------------------------------
