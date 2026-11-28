@@ -99,7 +99,7 @@ Merge WS-1 → WS-2 → WS-3, resolve contract changes, wire real implementation
 
 ---
 
-# Round 2: fix the eval findings (two sub-agents)
+# Round 2: fix the eval findings (two sub-agents) — done 2026-11-28, results in PROGRESS.md
 
 Round 1 (WS-1 to WS-3) is merged and wired (see `docs/PROGRESS.md`). Evals on the real index are 17/19, and the live demo exposed one more weakness. The lead spawns **WS-4 and WS-5 in parallel** (Agent tool, `isolation: "worktree"`, prompt = the brief below plus the Rules section above), then merges **WS-4 → WS-5**, re-runs `uv run python -m evals run` and `uv run python -m evals.demo`, and updates PROGRESS, DECISIONS and the skills.
 

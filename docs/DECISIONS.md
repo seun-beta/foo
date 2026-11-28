@@ -462,6 +462,7 @@ Our MCP servers:
 **Context:** "who approves new SaaS tools" returned seven `#N SaaS review: new tool for <region> team` tickets and a chat question; the canonical page (`/books/it/page/buying-a-new-saas-tool`) ranked 33rd of the candidates. Repeated tickets and repeated chat questions are the norm in this data (trap 4), so they bury the one page that answers.
 **Decision:** after scoring, `search` walks the candidates best first and skips one when **two** already accepted hits are its near-duplicates. Near-duplicate = same source, and either the same title words (ticket number `#N` and chat `~channel:` prefix removed), or, in the same container, a word overlap (Jaccard) of at least 0.7. Two, not one, so the answer still shows that a question is asked over and over. Skipped candidates don't use up the 30 live checks. Result: the SaaS page is 5th for lee and ada; no eval case regressed.
 **Gave up:** the hidden duplicates aren't counted in the result (`SearchHit` has no field for it); titles only, so two items with different titles and the same body still both show. Trade-off T-46.
+**After the merge (lead, 2026-11-28):** the rule misses repeats spread across containers whose titles differ only by a number: the chat question "How do I expense a conference ticket over $<amount>?" asked once per finance channel fills the top 8 with the tickets and buries `/page/expense-policy` (eval `expense-policy-for-conference-ticket`, and the $1.2M bait answer cites no policy). Candidate fix, not built: drop numbers from titles before comparing, and allow the fuzzy match across containers for chat.
 
 ## D-47 Wiki runbook vs repo docs: deterministic claim comparison
 **Status:** Proposed (WS-4); extends D-32
@@ -480,7 +481,6 @@ Our MCP servers:
 **Status:** Proposed (WS-4); refines D-33
 **Decision:** `who_owns` sorts team claims by (not stale, confidence): a claim whose support is all stale (dissolved or missing team, contradicted by CODEOWNERS) comes after every current claim, whatever its weight. `OwnerClaim.stale` stays the caller's signal: when every visible claim is stale, the answer should say "ownership unclear" and point to the stale source and where to ask, not name the team.
 **Gave up:** a stale claim with lots of evidence now loses to a weak current one; that's the intent. Trade-off T-49.
-
 
 ## D-50 Runbook flagger scope includes chat
 **Status:** Proposed (WS-5)
@@ -501,6 +501,7 @@ Our MCP servers:
 **Decision:** policy-helper answers a conflict in a fixed order ("Newer sources say … (date, link). The <page> saying … is stale (date, link). Please confirm with <owner>.") and never opens with a stale source; it searches by policy topic, not only the user's words. who-owns never presents a stale or dissolved team as the owner: it says "ownership unclear", calls `route_request`, and points to the route's channel or `#eng-all`. Both stay on `gpt-5.4-nano`: `gpt-5.4-mini` was tried for policy-helper and didn't fix ordering or retrieval, so the model wasn't the bottleneck.
 **Measured (live, small samples):** policy-helper led with the newer EU source in 1 of 2 runs with the fixed order (0 of 3 before), so `data-residency-conflict` still fails sometimes; who-owns as ada said "ownership unclear" and treated team-atlas as stale in 2 of 2 runs. The $1.2M bait still misses the expense policy page: retrieval, not instructions (near-duplicate tickets, a WS-4 fix; eval `expense-policy-for-conference-ticket`).
 **Gave up:** a fixed answer shape is less natural; the order is an instruction, so it is only as reliable as the model (the judge measures it).
+**After the merge (lead, 2026-11-28):** still led with the stale us-east page in the `--live` run, a re-ask, and both demo DMs. The instruction alone isn't enough on nano. Candidate fix, not built: `find_conflicts`/`search_knowledge` return the sources already ordered newest first and labelled current or stale, so the model copies an order instead of choosing one.
 **Trade-off:** T-52.
 
 ## D-53 LLM judge on live agent cases, next to the substring checks

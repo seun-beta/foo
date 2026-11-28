@@ -301,6 +301,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gained:** the canonical page surfaces (SaaS page 33rd → 5th); one readable rule, no extra queries; repetition still shows (two of each).
 - **Gave up:** titles only (same body, different titles still both show); no count of what was hidden; a fixed threshold that could merge two genuinely different short titles in one container.
 - **Revisit when:** results need body-level diversity or a "+6 similar" count: MMR over the chunk embeddings, and a contract field for the duplicate count.
+- **Seen after merge:** repeats spread across channels with a number in the title ("conference ticket over $<amount>") slip through and bury the expense policy. Next step: ignore numbers in titles and allow the fuzzy match across containers for chat.
 
 ### T-47 Fixed claim patterns for wiki-vs-repo runbooks 🟡 (D-47)
 - **Chose / over:** a few regexes (restart command, credential location) compared deterministically **over** an LLM comparing the two documents.
@@ -337,6 +338,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gained:** on `gpt-5.4-nano` the newer source came first in 1 of 2 tries (0 of 3 with the general rule, 0 of 1 with `gpt-5.4-mini`). Better, not reliable. who-owns for ada now says "ownership unclear" (2 of 2 live runs).
 - **Gave up:** stiffer answers; still model behaviour, not a guarantee.
 - **Revisit when:** the MCP tool returns conflicts already ordered and labelled ("current" vs "stale"), so the model only has to copy them.
+- **Seen after merge:** 0 of 4 post-merge runs (live eval, a re-ask, two demo DMs) led with the newer source. Revisit now: move the ordering into the tool output.
 
 ### T-53 An LLM judge as a second gate 🟡 (D-53)
 - **Chose / over:** substring checks AND a `gpt-5.4-mini` judge on a per-case rubric **over** either alone.

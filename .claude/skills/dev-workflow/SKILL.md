@@ -71,6 +71,8 @@ uv run python -m evals.demo
 - `--live` also runs the LLM judge (`evals/judge.py`, `gpt-5.4-mini`, `OPENAI_API_KEY`, D-53): every agent case needs a `rubric`, and passes only if the substring checks and the judge both pass. Write rubrics that name the expected link and facts; a vague rubric lets the judge pass weak answers. Substring checks treat `’` as `'` (the models write "can’t").
 - After editing a template's instructions, re-run `provision` before a live eval; the plugin uses what was last provisioned.
 - Scratch scripts outside the repo that `import evals` need `PYTHONPATH=.` (only `src/` is installed).
+- `evals run` prints each case's detail cut to 150 characters, so a live failure doesn't show the whole reply. Read it in Langfuse, or ask again: `from evals.chat import ask; ask(user, coworker, question)` (and `evals.judge.judge(question, reply, rubric)`).
+- **After merging a knowledge-layer change (lead):** run `crawl --incremental` (rebuilds derived signals and ownership evidence), kill and restart both MCP servers from the main checkout (`nohup uv run python -m foo_coworkers.mcp.knowledge_server > .local/mcp_knowledge.log 2>&1 &`, the same for `redmine_server` → `.local/mcp_redmine.log`), then `register_mcp.py` and `provision`. The servers load the knowledge code once at start.
 
 ## Langfuse (D-23, D-41)
 ```sh
