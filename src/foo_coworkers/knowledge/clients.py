@@ -49,47 +49,47 @@ class Clients:
             client.close()
 
 
-def get(client: httpx.Client, path: str, **params: Any) -> Any:
-    response = client.get(path, params=params)
+def get(client: httpx.Client, endpoint: str, **params: Any) -> Any:
+    response = client.get(endpoint, params=params)
     response.raise_for_status()
     return response.json()
 
 
-def mm_pages(client: httpx.Client, path: str, **params: Any) -> list[Any]:
+def mm_pages(client: httpx.Client, endpoint: str, **params: Any) -> list[Any]:
     """Mattermost lists: ``page`` from 0, ``per_page`` up to 200."""
     items: list[Any] = []
     page = 0
-    while batch := get(client, path, page=page, per_page=200, **params):
+    while batch := get(client, endpoint, page=page, per_page=200, **params):
         items.extend(batch)
         page += 1
     return items
 
 
-def gitea_pages(client: httpx.Client, path: str, **params: Any) -> list[Any]:
+def gitea_pages(client: httpx.Client, endpoint: str, **params: Any) -> list[Any]:
     """Gitea lists: ``page`` from 1, ``limit`` up to 50."""
     items: list[Any] = []
     page = 1
-    while batch := get(client, path, page=page, limit=50, **params):
+    while batch := get(client, endpoint, page=page, limit=50, **params):
         items.extend(batch)
         page += 1
     return items
 
 
-def bookstack_pages(client: httpx.Client, path: str, **params: Any) -> list[Any]:
+def bookstack_pages(client: httpx.Client, endpoint: str, **params: Any) -> list[Any]:
     """BookStack lists: ``{"data": [...], "total": n}`` with ``count`` and ``offset``."""
     items: list[Any] = []
     while True:
-        body = get(client, path, count=500, offset=len(items), **params)
+        body = get(client, endpoint, count=500, offset=len(items), **params)
         items.extend(body["data"])
         if not body["data"] or len(items) >= body["total"]:
             return items
 
 
-def redmine_pages(client: httpx.Client, path: str, key: str, **params: Any) -> list[Any]:
+def redmine_pages(client: httpx.Client, endpoint: str, key: str, **params: Any) -> list[Any]:
     """Redmine lists: ``{key: [...], "total_count": n}`` with ``limit`` and ``offset``."""
     items: list[Any] = []
     while True:
-        body = get(client, path, limit=100, offset=len(items), **params)
+        body = get(client, endpoint, limit=100, offset=len(items), **params)
         items.extend(body[key])
         if not body[key] or len(items) >= body["total_count"]:
             return items

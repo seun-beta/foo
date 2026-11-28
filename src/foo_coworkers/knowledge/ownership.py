@@ -1,0 +1,259 @@
+"""Ownership graph (D-13): who owns a service, weighted by evidence.
+
+Evidence is rebuilt from the indexed documents after every crawl:
+
+- CODEOWNERS (weight 0.9): the current truth; ``# was: @org/team (team dissolved)``
+  comments mark dissolved teams;
+- the Service Catalog wiki table (0.4);
+- Redmine assignees of issues that name the service (0.15 each: a person who works
+  on it, not an owning team);
+- chat threads that mention the service, an ownership word and a claimed owner
+  (0.2), or that dispute that owner ("I don't think that team exists anymore").
+
+The repo README's "Owned by" line is not used yet: ``Evidence.kind`` has no
+"readme" value (contract change requested). Weights halve every two years of age.
+Catalog evidence is stale when it names a team that no longer exists (no Gitea team
+or channel of that name) or when CODEOWNERS says otherwise; a claim resting only on
+stale evidence is stale. Evidence keeps its document's visibility, so a requester
+only sees claims backed by what they can read.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+from datetime import datetime
+from math import prod
+from typing import Any, Literal
+
+from foo_coworkers.contracts import CallContext, Evidence, OwnerClaim
+from foo_coworkers.knowledge.access import principals_of
+from foo_coworkers.knowledge.store import Conn
+
+Kind = Literal["codeowners", "catalog", "assignee", "chat"]
+WEIGHTS: dict[Kind, float] = {"codeowners": 0.9, "catalog": 0.4, "assignee": 0.15, "chat": 0.2}
+HALF_LIFE_DAYS = 730
+MAX_PERSON_CLAIMS = 3
+DISSOLVED = re.compile(r"@[\w-]+/([\w-]+)\s*\((?:team )?dissolved\)", re.IGNORECASE)
+OWNERSHIP_WORD = re.compile(r"\bown(?:s|er|ed|ership)?\b", re.IGNORECASE)
+DOUBT = re.compile(
+    r"don't think|doesn't exist|does not exist|anymore|out of date|says something else|dissolved|no longer",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class Row:
+    entity: str
+    who: str
+    kind: Kind
+    url: str
+    detail: str
+    weight: float
+    stale: bool
+    disputes: bool
+    visibility: list[str]
+    doc_id: str
+
+
+@dataclass(frozen=True)
+class DocRow:
+    doc_id: str
+    source: str
+    container: str
+    url: str
+    title: str
+    body: str
+    updated_at: datetime
+    owner: str | None
+    visibility: list[str]
+    stale_reason: str | None
+
+
+DOC_COLUMNS = "doc_id, source, container, url, title, body, updated_at, owner, visibility, stale_reason"
+
+
+def mentions(name: str, text: str) -> bool:
+    """``name`` appears as a whole hyphenated word ("billing" not in "team-eng-billing")."""
+    return re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text, re.IGNORECASE) is not None
+
+
+def codeowners(body: str) -> tuple[list[str], set[str]]:
+    """Owners named by the rules, and teams the comments say were dissolved."""
+    owners: list[str] = []
+    dissolved: set[str] = set()
+    for line in body.splitlines():
+        line = line.strip()
+        if line.startswith("#"):
+            dissolved.update(DISSOLVED.findall(line))
+        elif line:
+            for owner in line.split()[1:]:
+                name = owner.lstrip("@").split("/")[-1]
+                if name not in owners:
+                    owners.append(name)
+    return owners, dissolved
+
+
+def catalog_rows(body: str) -> list[tuple[str, str]]:
+    """(service, owner) pairs from a Markdown table with Service and Owner columns."""
+    rows: list[tuple[str, str]] = []
+    columns: list[str] = []
+    for line in body.splitlines():
+        if not line.startswith("|"):
+            columns = []
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not columns:
+            columns = [c.lower() for c in cells]
+        elif "service" in columns and "owner" in columns and not set(cells[0]) <= set("-: "):
+            rows.append((cells[columns.index("service")], cells[columns.index("owner")]))
+    return rows
+
+
+def _row(
+    d: DocRow, entity: str, who: str, kind: Kind, detail: str, now: datetime, disputes: bool = False
+) -> Row:
+    weight = WEIGHTS[kind] * 0.5 ** ((now - d.updated_at).days / HALF_LIFE_DAYS)
+    return Row(entity, who, kind, d.url, detail, weight, False, disputes, d.visibility, d.doc_id)
+
+
+def build_evidence(docs: list[DocRow], groups: set[str], now: datetime) -> list[Row]:
+    rows: list[Row] = []
+    dissolved: dict[str, str] = {}  # team -> url of the CODEOWNERS that says so
+    for d in docs:
+        if d.doc_id.startswith("gitea:file:") and d.title.endswith(": CODEOWNERS"):
+            owners, gone = codeowners(d.body)
+            dissolved.update(dict.fromkeys(gone, d.url))
+            entity = d.container.split("/")[-1]
+            rows += [
+                _row(d, entity, w, "codeowners", f"CODEOWNERS of {d.container}: @{w}", now) for w in owners
+            ]
+        elif d.source == "bookstack":
+            note = f" ({d.stale_reason})" if d.stale_reason else ""
+            for service, who in catalog_rows(d.body):
+                rows.append(
+                    _row(d, service, who, "catalog", f"{d.title}{note}: {service} owned by {who}", now)
+                )
+    claimed: dict[str, set[str]] = {}
+    for r in rows:
+        claimed.setdefault(r.entity, set()).add(r.who)
+    for d in docs:
+        if d.source == "redmine" and d.owner:
+            for entity in sorted(e for e in claimed if mentions(e, d.title)):
+                rows.append(_row(d, entity, d.owner, "assignee", f"assigned {d.title}", now))
+        elif d.source == "mattermost" and OWNERSHIP_WORD.search(d.body):
+            disputes = DOUBT.search(d.body) is not None
+            detail = f"chat {'disputes' if disputes else 'says'}: {d.body.splitlines()[0][:160]}"
+            for entity in sorted(e for e in claimed if mentions(e, d.body)):
+                for who in sorted(w for w in claimed[entity] if mentions(w, d.body)):
+                    rows.append(_row(d, entity, who, "chat", detail, now, disputes))
+    current: dict[str, set[str]] = {}
+    for r in rows:
+        if r.kind == "codeowners":
+            current.setdefault(r.entity, set()).add(r.who)
+    return [_mark_stale(r, current.get(r.entity, set()), groups, dissolved) for r in rows]
+
+
+def _mark_stale(row: Row, current: set[str], groups: set[str], dissolved: dict[str, str]) -> Row:
+    if row.kind != "catalog":
+        return row
+    reasons = []
+    if row.who in dissolved:
+        reasons.append(f"{row.who} was dissolved (per {dissolved[row.who]})")
+    elif row.who not in groups:
+        reasons.append(f"no team or channel named {row.who} exists")
+    if current and row.who not in current:
+        reasons.append(f"CODEOWNERS says {', '.join(sorted(current))}")
+    if not reasons:
+        return row
+    return replace(row, detail=f"{row.detail} [stale: {'; '.join(reasons)}]", stale=True)
+
+
+def rebuild(conn: Conn, now: datetime) -> int:
+    docs = [DocRow(*r) for r in conn.execute(f"select {DOC_COLUMNS} from knowledge.documents")]
+    groups = {r[0] for r in conn.execute("select name from knowledge.groups")}
+    rows = build_evidence(docs, groups, now)
+    with conn.transaction():
+        conn.execute("delete from knowledge.ownership_evidence")
+        with conn.cursor().copy(
+            "copy knowledge.ownership_evidence (entity, who, kind, url, detail, weight, stale,"
+            " disputes, visibility, doc_id) from stdin"
+        ) as copy:
+            for r in rows:
+                copy.write_row(
+                    (
+                        r.entity,
+                        r.who,
+                        r.kind,
+                        r.url,
+                        r.detail,
+                        r.weight,
+                        r.stale,
+                        r.disputes,
+                        r.visibility,
+                        r.doc_id,
+                    )
+                )
+    return len(rows)
+
+
+class PgOwnershipGraph:
+    def __init__(self, conn: Conn) -> None:
+        self.conn = conn
+
+    def resolve(self, text: str) -> str | None:
+        """The known entity that ``text`` names: an exact name ("billing",
+        "foo/billing"), else the longest entity mentioned in it."""
+        known = [r[0] for r in self.conn.execute("select distinct entity from knowledge.ownership_evidence")]
+        name = text.strip().lower().split("/")[-1]
+        if name in known:
+            return name
+        found = [e for e in known if mentions(e, text)]
+        return max(found, key=len) if found else None
+
+    def who_owns(self, entity: str, *, ctx: CallContext) -> list[OwnerClaim]:
+        """Claims, best first: every team claim, then at most three people who work on
+        the entity (from ticket assignment)."""
+        resolved = self.resolve(entity)
+        if resolved is None:
+            return []
+        sql = (
+            "select who, kind, url, detail, weight, stale, disputes"
+            " from knowledge.ownership_evidence where entity = %s"
+        )
+        params: list[Any] = [resolved]
+        if not ctx.is_scheduled:
+            sql += " and visibility && %s::text[]"
+            params.append(sorted(principals_of(self.conn, ctx.username)))
+        by_who: dict[str, list[Any]] = {}
+        for row in self.conn.execute(sql + " order by weight desc", params):
+            by_who.setdefault(row[0], []).append(row)
+        channels = {
+            r[0] for r in self.conn.execute("select name from knowledge.groups where source = 'mattermost'")
+        }
+        claims = sorted(
+            (_claim(resolved, who, rows, channels) for who, rows in by_who.items()),
+            key=lambda c: c.confidence,
+            reverse=True,
+        )
+        teams = [c for c in claims if any(e.kind != "assignee" for e in c.evidence)]
+        people = [c for c in claims if all(e.kind == "assignee" for e in c.evidence)]
+        return teams + people[:MAX_PERSON_CLAIMS]
+
+
+def _claim(entity: str, who: str, rows: list[Any], channels: set[str]) -> OwnerClaim:
+    support = [r for r in rows if not r[6]]
+    confidence = 1 - prod(1 - r[4] for r in support)
+    stale = all(r[5] for r in support)
+    if stale:
+        confidence *= 0.5
+    if any(r[6] for r in rows):
+        confidence *= 0.5
+    return OwnerClaim(
+        entity=entity,
+        who=who,
+        evidence=tuple(Evidence(kind=r[1], url=r[2], detail=r[3], stale=r[5] or r[6]) for r in rows),
+        confidence=round(confidence, 3),
+        channel=who if who in channels else None,
+        stale=stale,
+    )
