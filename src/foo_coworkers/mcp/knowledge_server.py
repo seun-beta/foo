@@ -12,6 +12,7 @@ from typing import Any
 
 from mcp.server.mcpserver import Context, MCPServer
 
+from foo_coworkers import security
 from foo_coworkers.contracts import KnowledgeIndex, OwnerClaim, OwnershipGraph, SearchHit
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
@@ -99,7 +100,7 @@ class KnowledgeTools:
                     raise RefusedError(audience_note(call.ctx, held_back))
                 raise RefusedError(MESSAGES.no_document.format(doc_id=doc_id))
             call.doc_ids = [doc.doc_id]
-            return _dumps(_hit(doc, text_key="text"))
+            return _dumps(_hit(shown[0], text_key="text"))
 
     def who_owns(self, headers: Headers, meta: Meta, entity: str) -> str:
         with self._guard.call("who_owns", headers, meta, {"entity": entity}) as call:
@@ -256,6 +257,7 @@ def main() -> None:
             settings.mcp.directory_timeout,
         ),
         audit=AuditStore(connect),
+        security=security.build(settings),
     )
     tools = KnowledgeTools(
         guard,

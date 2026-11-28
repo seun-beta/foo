@@ -11,6 +11,7 @@ import pytest
 from foo_coworkers.contracts import PUBLIC, CoworkerConfig, Principal, Scope, SearchHit, Source
 from foo_coworkers.mcp.fakes import FakeAccess, MemoryAudit, StaticRegistry
 from foo_coworkers.mcp.guard import Guard
+from foo_coworkers.security.fakes import passing_checks
 from foo_coworkers.settings import get_settings
 
 SECRET = "test-secret"
@@ -96,5 +97,6 @@ def env() -> Env:
         denylist=get_settings().denylist,
         directory=FakeDirectory(),
         audit=audit,
+        security=passing_checks(),
     )
     return Env(guard, access, audit)

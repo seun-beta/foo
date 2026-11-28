@@ -376,6 +376,30 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** a Gitea team change or a book rename takes until the next crawl.
 - **Revisit when:** permission changes must apply in seconds everywhere (audit needs): add identity events or a short identity-crawl cadence.
 
+### T-59 Call counts in the database 🟢 (D-59)
+- **Chose / over:** counters in foo-db per requester and per coworker **over** in-process counters (the plugin has no tool-call limits).
+- **Gained:** one limit across both servers and restarts; a refusal is audited like any other.
+- **Gave up:** four small upserts per call; clock-minute windows let up to 2x the limit through across a minute boundary; counts tool calls, not LLM tokens.
+- **Revisit when:** load makes the writes matter (Redis), or budgets need token counts from the plugin's traces.
+
+### T-60 A citation check after the reply is posted 🟡 (D-60)
+- **Chose / over:** a websocket listener that replies in the thread **over** patching the plugin to block replies before sending.
+- **Gained:** no further plugin patch; catches made-up links even when no tool was called (verified live).
+- **Gave up:** readers may see a bad link before the flag; matching by conversation and a 60-minute window, not the exact turn; a bot token per coworker while the listener runs; new coworkers need a restart.
+- **Revisit when:** upstreaming the D-27 patch: add a pre-post hook (or the post id in `_meta`) and block instead of flag.
+
+### T-61 Withhold flagged content; classify only pre-filter hits 🟡 (D-61)
+- **Chose / over:** withholding the whole item **over** cutting out the injected sentence; a keyword pre-filter before the classifier **over** classifying every result.
+- **Gained:** a crafted text never reaches the model, its citation still does; about 10% of the index ever needs a model call, once each (the whole-index scan cost ~0.1M input tokens on nano).
+- **Gave up:** a long page with one bad line is withheld whole; an injection with none of the pre-filter's words reaches the model unclassified (a random sample of 40 others found none); the first sight of a text adds about 1.5 s.
+- **Revisit when:** a red-team set exists: measure recall, widen the pre-filter or classify everything; or screen at index time instead of query time.
+
+### T-62 Hold back sensitive data on a classifier's word 🟡 (D-62)
+- **Chose / over:** holding back a probable match **over** returning it with a warning.
+- **Gained:** pay, health and similar data no ACL marks stays out of answers a channel sees.
+- **Gave up:** false positives hide useful text (one before the prompt fix); the model can't summarise a held-back item even for someone allowed to read it.
+- **Revisit when:** sources carry sensitivity labels (BookStack tags, Redmine private flags): turn them into code rules and keep the classifier for the rest.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).
@@ -385,5 +409,5 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - A real job queue for Redmine; tuned crawl cadences and quiet-hours full crawls (T-06, T-20).
 - A Mattermost server-plugin hook for full event coverage (T-16).
 - Retrieval and answer-quality evals; red-team prompt-injection tests through chat, wiki and tickets.
-- Per-team cost budgets and rate limits; dashboards for event lag, crawl health and failed events.
+- Per-team token budgets on top of the tool-call limits (T-59); a plugin hook that blocks uncited links before posting (T-60); dashboards for event lag, crawl health and failed events.
 - Hosted embeddings or a dedicated vector store once scale or quality needs it (T-09).

@@ -106,6 +106,28 @@ sync:
   redmine_admin_user: admin # ... and to Redmine's as this one (also the Redmine hook's user)
   bookstack_hook_timeout: 5 # seconds BookStack waits for the receiver (it never retries)
 
+# Security (WS-7, D-25, D-59 to D-62).
+security:
+  # Tool calls through our MCP servers, refused above these counts (D-59). One agent turn
+  # makes a few calls, so a person asking several questions a minute stays well under.
+  user_limits: { minute: 20, day: 500 } # one requesting person, across all coworkers
+  coworker_limits: { minute: 60, day: 5000 } # one coworker, across everyone who asks it
+  # The LLM classifier for prompt injection and sensitive data (D-61, D-62)
+  classifier_url: https://api.openai.com/v1/chat/completions
+  classifier_model: gpt-5.4-nano # the cheapest model; each text is classified once (cached)
+  classifier_reasoning_effort: low
+  classifier_timeout: 30 # seconds
+  classifier_workers: 8 # texts classified in parallel (a search returns 8 results)
+  # The citation check (D-60): links returned in the same conversation this long before
+  # the reply count as returned for it (tool calls don't carry the post or thread id)
+  citation_window_minutes: 60
+  listener_retry_seconds: 5 # the citation listener reconnects after this long
+  scan_sample: 40 # `security scan`: documents classified besides the pre-filter's hits
+  scan_report_chars: 120 # `security scan` prints this much of each flagged match or reason
+  # Files holding secrets, relative to the repo root: the MCP servers refuse to start while
+  # one that exists is readable by group or others (chmod 600)
+  secret_files: [.env, .local/settings.env, .local/langfuse.env, .local/bookstack_token]
+
 # Restricted resources: never indexed, returned or acted on (D-05). Names may use
 # shell-style wildcards. Provenance: the draft wiki policy "Acceptable Use of AI Tools
 # (DRAFT)" names "payroll, HR cases, security, exec" channels; in the seed those are

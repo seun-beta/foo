@@ -3,10 +3,12 @@
 1. Trusted context (D-17, D-27): shared secret, ``X-Mattermost-UserID`` and the
    ``com.mattermost/*`` keys in ``_meta``. Missing or inconsistent → refuse.
 2. The coworker, from ``bot_user_id`` through the registry (D-04). Unknown bot → refuse.
-3. The conversation's own channel must not be on the denylist (D-05).
-4. Results: inside the coworker's scope, not on the denylist, and readable by everyone
-   who will see the reply (the audience rule, D-18).
-5. One audit row per call (D-15): ok, refused or error.
+3. Rate limits and budgets for the requester and the coworker (D-59).
+4. The conversation's own channel must not be on the denylist (D-05).
+5. Results: inside the coworker's scope, not on the denylist, and readable by everyone
+   who will see the reply (the audience rule, D-18); then screened for prompt injection
+   and sensitive data (D-61, D-62), and their links recorded for the citation check (D-60).
+6. One audit row per call (D-15): ok, refused or error.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from foo_coworkers.contracts import (
     ContextError,
     CoworkerConfig,
     CoworkerRegistry,
+    Evidence,
     OwnerClaim,
     SearchHit,
 )
@@ -48,9 +51,35 @@ class Directory(Protocol):
     def channel_name(self, channel_id: str) -> str: ...
 
 
+class Limiter(Protocol):
+    def refusal(self, ctx: CallContext) -> str | None: ...
+
+
+class Screen(Protocol):
+    def hits(self, hits: list[SearchHit]) -> list[SearchHit]: ...
+    def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]: ...
+
+
+class LinkLog(Protocol):
+    def record(
+        self, *, tool: str, bot_user_id: str, user_id: str, channel_id: str, urls: list[str]
+    ) -> None: ...
+
+
+@dataclass(frozen=True)
+class SecurityChecks:
+    """The security layer's hooks in the guard (WS-7, ``foo_coworkers.security.build``)."""
+
+    limiter: Limiter
+    screen: Screen
+    links: LinkLog
+
+
 @dataclass
 class Call:
-    """One tool call in progress. Tools set ``detail`` and ``doc_ids`` for the audit row."""
+    """One tool call in progress. Tools set ``detail`` and ``doc_ids`` for the audit row.
+    ``links`` are the links returned to the requester, for the citation check (D-60): the
+    guard adds every result it lets through; a tool adds links it makes itself."""
 
     tool: str
     ctx: CallContext
@@ -58,6 +87,7 @@ class Call:
     arguments: Mapping[str, Any]
     detail: str = ""
     doc_ids: list[str] = field(default_factory=list)
+    links: list[str] = field(default_factory=list)
 
 
 class Guard:
@@ -70,6 +100,7 @@ class Guard:
         denylist: Denylist,
         directory: Directory,
         audit: AuditLog,
+        security: SecurityChecks,
     ) -> None:
         self._secret = secret
         self._registry = registry
@@ -77,6 +108,7 @@ class Guard:
         self._denylist = denylist
         self._directory = directory
         self._audit = audit
+        self._security = security
 
     @contextmanager
     def call(
@@ -96,6 +128,7 @@ class Guard:
             raise RefusedError(MESSAGES.unknown_coworker) from None
         call = Call(tool, ctx, coworker, arguments)
         try:
+            self._check_limits(ctx)
             self._check_channel(ctx)
             yield call
         except RefusedError as error:
@@ -105,12 +138,20 @@ class Guard:
             self._record(tool, ctx, arguments, "error", repr(error))
             raise
         self._record(tool, ctx, arguments, "ok", call.detail, tuple(call.doc_ids))
+        self._security.links.record(
+            tool=tool,
+            bot_user_id=ctx.bot_user_id,
+            user_id=ctx.user_id,
+            channel_id=ctx.channel_id,
+            urls=call.links,
+        )
 
     def visible(self, call: Call, hits: list[SearchHit]) -> tuple[list[SearchHit], int]:
-        """The hits this reply may use, and how many were held back for the audience.
+        """The hits this reply may use, screened, and how many were held back for the audience.
 
         Hits outside the coworker's scope or on the denylist should never come back from
-        the index; they are dropped here too and logged, not counted."""
+        the index; they are dropped here too and logged, not counted. A hit the screen flags
+        keeps its citation, with its title and text replaced by a note (D-61, D-62)."""
         readers = self._access.readers(call.ctx)
         shown: list[SearchHit] = []
         held_back = 0
@@ -125,11 +166,14 @@ class Guard:
                 shown.append(hit)
             else:
                 held_back += 1
-        return shown, held_back
+        screened = self._security.screen.hits(shown)
+        call.links += [hit.url for hit in screened]
+        return screened, held_back
 
     def visible_claims(self, call: Call, claims: list[OwnerClaim]) -> tuple[list[OwnerClaim], int]:
         """Each claim with only the evidence the whole audience may see (D-18), and how many
-        evidence items were held back. A claim left with no evidence is dropped."""
+        evidence items were held back. A claim left with no evidence is dropped. Evidence
+        details are screened like search results (D-61, D-62)."""
         readers = self._access.readers(call.ctx)
         shown: list[OwnerClaim] = []
         held_back = 0
@@ -139,7 +183,8 @@ class Guard:
             )
             held_back += len(claim.evidence) - len(evidence)
             if evidence:
-                shown.append(replace(claim, evidence=evidence))
+                shown.append(replace(claim, evidence=self._security.screen.evidence(evidence)))
+                call.links += [item.url for item in evidence]
         return shown, held_back
 
     def _context(
@@ -153,6 +198,11 @@ class Guard:
             # No trusted context, so no audit row (AuditEntry needs one): log it instead.
             log.warning("refused %s: no trusted context: %r", tool, error)
             raise RefusedError(MESSAGES.no_trusted_context) from None
+
+    def _check_limits(self, ctx: CallContext) -> None:
+        refusal = self._security.limiter.refusal(ctx)
+        if refusal is not None:
+            raise RefusedError(refusal)
 
     def _check_channel(self, ctx: CallContext) -> None:
         if ctx.channel_type == "D":

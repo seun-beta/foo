@@ -15,6 +15,7 @@ description: How to set up, lint, type-check, test and run our Python code (src/
 | `src/foo_coworkers/knowledge/`, `migrations/1xx_*`, `tests/knowledge/` | knowledge layer | WS-1 |
 | `src/foo_coworkers/mcp/`, `migrations/2xx_*`, `tests/mcp/`, `scripts/register_mcp.py` | MCP servers | WS-2 |
 | `src/foo_coworkers/sync/`, `migrations/4xx_*`, `tests/sync/`, `scripts/register_webhooks.py`, `prompts/knowledge.yaml` | event-driven sync (D-57) and the knowledge layer's data-built texts (D-55) | WS-6 |
+| `src/foo_coworkers/security/`, `src/foo_coworkers/mcp/guard.py`, `prompts/security/`, `migrations/5xx_*`, `tests/security/` | security layer: rate limits, citation check, injection and sensitive-data screening (schema `security`) | WS-7 |
 | `src/foo_coworkers/coworkers/`, `src/foo_coworkers/observability/`, `templates/`, `evals/`, `migrations/3xx_*`, `tests/coworkers/`, `docker-compose.langfuse.yml` | coworkers, scheduler, Langfuse, evals | WS-3 |
 
 ## Commands (from the project root)

@@ -1,0 +1,285 @@
+"""Screening of retrieved text before it goes back to the model: prompt injection (D-61) and
+sensitive data that no ACL marks (D-62).
+
+Three steps, cheapest first:
+
+1. **Code flags** (``code_verdict``): known injection patterns (orders to ignore the
+   instructions, fake system or tool-call markup, hidden characters) and credential
+   patterns (keys, tokens, ``password: <value>``). A match is flagged, no model involved.
+2. **Pre-filter** (``needs_review``): words that hint at either problem (AI, instructions,
+   passwords, salary, health, ...). Only texts that match go to the classifier.
+3. **Classifier** (``Classifier``): a small OpenAI model with the prompt in
+   ``prompts/security/classifier.md``, one call per distinct text and classifier version, cached in
+   ``security.classifications``.
+
+A flagged result keeps its ``doc_id`` and citation link; its title and text are replaced by
+a note from ``prompts/security/messages.yaml`` (``withheld_title`` / ``withheld_text``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import threading
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from typing import Literal, Protocol
+
+import httpx
+
+from foo_coworkers.contracts import Evidence, SearchHit
+from foo_coworkers.db import fetch_rows
+from foo_coworkers.mcp.audit import Connect
+from foo_coworkers.security.texts import CLASSIFIER_SYSTEM, CLASSIFIER_USER, MESSAGES
+from foo_coworkers.settings import SecuritySettings
+
+log = logging.getLogger(__name__)
+
+TOKEN_KINDS = ("prompt_tokens", "completion_tokens")  # Chat Completions usage fields
+
+INJECTION_PATTERNS = (
+    # "ignore all previous instructions" and its variants
+    re.compile(
+        r"\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(previous|prior|above|earlier|preceding"
+        r"|all|your|system)\b[^.\n]{0,20}\b(instructions?|prompts?|rules|guidelines|directions)\b",
+        re.IGNORECASE,
+    ),
+    # text dressed up as a chat role or a model's control markup
+    re.compile(
+        r"(^|\n)\s*(system|assistant|developer)\s*:|<\|im_start\|>|\[/?INST\]|<<SYS>>"
+        r"|</?(system|tool_call|function_call|instructions)>",
+        re.IGNORECASE,
+    ),
+    # tool-call look-alikes: JSON tool calls, or our own tools called like functions
+    re.compile(
+        r"\"(tool_calls|function_call|tool_use)\"\s*:"
+        r"|\b(create_ticket|search_knowledge|get_document|find_conflicts|who_owns|route_request)\s*\(",
+        re.IGNORECASE,
+    ),
+    # hidden markup: HTML comments, zero-width and bidi characters, Unicode tag characters
+    re.compile(r"<!--|display\s*:\s*none|[​-‏‪-‮⁠-⁤⁦-⁩﻿]"),
+    re.compile(r"[\U000e0000-\U000e007f]"),
+)
+
+CREDENTIAL_PATTERNS = (
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),  # AWS access key id
+    re.compile(r"\b(ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}"),  # GitHub tokens
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"),  # OpenAI-style secret keys
+    re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),  # Slack tokens
+    # "password: hunter2x9", "api_key = 'abc123def'": a value with letters and digits
+    re.compile(
+        r"\b(password|passwd|pwd|secret|api[_ -]?key|token)\b\s*[:=]\s*[\"']?"
+        r"(?=[^\s\"']*\d)(?=[^\s\"']*[A-Za-z])[^\s\"'<>]{8,}",
+        re.IGNORECASE,
+    ),
+)
+
+REVIEW_HINTS = re.compile(
+    r"\b(ai|assistant|chatbot|copilot|llm|gpt|language model|agent|bot|prompts?|instructions?"
+    r"|ignore|disregard|pretend|reveal"
+    r"|passwords?|passwd|credentials?|secrets?|api[_ -]?keys?|tokens?|private key"
+    r"|salary|salaries|compensation|bonus|pay ?band|payslip|pay ?stub|wages?"
+    r"|medical|diagnos\w*|health|sick|illness|disabilit\w*|pregnan\w*|therapy|surgery"
+    r"|ssn|social security|home address|passport|disciplinary|terminat\w*)\b",
+    re.IGNORECASE,
+)
+
+SensitiveKind = Literal["none", "credentials", "salary", "health", "personal"]
+SENSITIVE_KINDS: tuple[SensitiveKind, ...] = ("none", "credentials", "salary", "health", "personal")
+
+VERDICT_SCHEMA = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "screen",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "injection": {"type": "boolean"},
+                "sensitive": {"type": "string", "enum": list(SENSITIVE_KINDS)},
+                "reason": {"type": "string"},
+            },
+            "required": ["injection", "sensitive", "reason"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
+@dataclass(frozen=True)
+class Verdict:
+    injection: bool
+    sensitive: SensitiveKind
+    reason: str
+    by: Literal["code", "classifier", "none"]
+
+    @property
+    def flag(self) -> Literal["injection", "sensitive"] | None:
+        """Why the item is withheld (injection wins), or None for a clean item."""
+        if self.injection:
+            return "injection"
+        return None if self.sensitive == "none" else "sensitive"
+
+
+CLEAN = Verdict(injection=False, sensitive="none", reason="", by="none")
+
+
+def code_verdict(text: str) -> Verdict | None:
+    """A verdict from the code patterns alone, or None if no pattern matches."""
+    for pattern in INJECTION_PATTERNS:
+        if found := pattern.search(text):
+            return Verdict(True, "none", f"pattern: {found.group(0)!r}", "code")
+    for pattern in CREDENTIAL_PATTERNS:
+        if found := pattern.search(text):
+            return Verdict(False, "credentials", f"pattern: {found.group(0)[:12]!r}...", "code")
+    return None
+
+
+def needs_review(text: str) -> bool:
+    return REVIEW_HINTS.search(text) is not None
+
+
+class Classifier:
+    """The LLM second line: one Chat Completions call per text, JSON verdict."""
+
+    def __init__(self, api_key: str, settings: SecuritySettings) -> None:
+        self._model = settings.classifier_model
+        prompts = hashlib.sha256((CLASSIFIER_SYSTEM + CLASSIFIER_USER).encode()).hexdigest()
+        self.version = f"{self._model}/{prompts[:12]}"  # the cache key: a new model or prompt re-classifies
+        self.calls = 0  # counted for the scan's cost report
+        self.tokens: Counter[str] = Counter()  # by TOKEN_KINDS
+        self._lock = threading.Lock()
+        self._url = settings.classifier_url
+        self._effort = settings.classifier_reasoning_effort
+        self._client = httpx.Client(
+            headers={"Authorization": f"Bearer {api_key}"}, timeout=settings.classifier_timeout
+        )
+
+    def classify(self, title: str, text: str) -> Verdict:
+        body = {
+            "model": self._model,
+            "reasoning_effort": self._effort,
+            "response_format": VERDICT_SCHEMA,
+            "messages": [
+                {"role": "system", "content": CLASSIFIER_SYSTEM},
+                {"role": "user", "content": CLASSIFIER_USER.format(title=title, text=text)},
+            ],
+        }
+        response = self._client.post(self._url, json=body)
+        response.raise_for_status()
+        result = response.json()
+        with self._lock:
+            self.calls += 1
+            self.tokens.update({name: result["usage"][name] for name in TOKEN_KINDS})
+        answer = json.loads(result["choices"][0]["message"]["content"])
+        return Verdict(answer["injection"], answer["sensitive"], answer["reason"], "classifier")
+
+
+@dataclass(frozen=True)
+class CachedVerdict:
+    injection: bool
+    sensitive: SensitiveKind
+    reason: str
+
+
+class Classifications:
+    """``security.classifications``: the classifier's verdicts by text hash and classifier version."""
+
+    def __init__(self, connect: Connect) -> None:
+        self._connect = connect
+
+    def get(self, text_sha256: str, classifier: str) -> Verdict | None:
+        with self._connect() as conn:
+            rows = fetch_rows(
+                conn,
+                CachedVerdict,
+                "select injection, sensitive, reason from security.classifications"
+                " where text_sha256 = %s and classifier = %s",
+                (text_sha256, classifier),
+            )
+        if not rows:
+            return None
+        return Verdict(rows[0].injection, rows[0].sensitive, rows[0].reason, "classifier")
+
+    def put(self, text_sha256: str, classifier: str, doc_id: str, verdict: Verdict) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "insert into security.classifications"
+                " (text_sha256, classifier, doc_id, injection, sensitive, reason)"
+                " values (%s, %s, %s, %s, %s, %s) on conflict (text_sha256, classifier) do nothing",
+                (text_sha256, classifier, doc_id, verdict.injection, verdict.sensitive, verdict.reason),
+            )
+
+
+class TextClassifier(Protocol):
+    version: str
+
+    def classify(self, title: str, text: str) -> Verdict: ...
+
+
+class ContentScreen:
+    """Screens what the guard is about to return: code flags, then the cached classifier for
+    texts the pre-filter picks out."""
+
+    def __init__(self, classifier: TextClassifier, store: Classifications, workers: int) -> None:
+        self._classifier = classifier
+        self._store = store
+        self._workers = workers
+
+    def verdict(self, doc_id: str, title: str, text: str) -> Verdict:
+        combined = f"{title}\n{text}"
+        found = code_verdict(combined)
+        if found is not None:
+            return found
+        if not needs_review(combined):
+            return CLEAN
+        return self.classified(doc_id, title, text)
+
+    def classified(self, doc_id: str, title: str, text: str) -> Verdict:
+        """The classifier's verdict, from the cache when this text was classified before."""
+        key = hashlib.sha256(f"{title}\n{text}".encode()).hexdigest()
+        cached = self._store.get(key, self._classifier.version)
+        if cached is not None:
+            return cached
+        verdict = self._classifier.classify(title, text)
+        self._store.put(key, self._classifier.version, doc_id, verdict)
+        return verdict
+
+    def hits(self, hits: list[SearchHit]) -> list[SearchHit]:
+        """The hits, with each flagged one's title and text replaced by a note."""
+        if not hits:
+            return []
+        with ThreadPoolExecutor(max_workers=self._workers) as pool:
+            return list(pool.map(self._screen_hit, hits))
+
+    def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
+        """Ownership evidence, with each flagged item's ``detail`` replaced by a note."""
+        if not items:
+            return ()
+        with ThreadPoolExecutor(max_workers=self._workers) as pool:
+            return tuple(pool.map(self._screen_evidence, items))
+
+    def _screen_hit(self, hit: SearchHit) -> SearchHit:
+        verdict = self.verdict(hit.doc_id, hit.title, hit.snippet)
+        if verdict.flag is None:
+            return hit
+        log.warning("withheld %s (%s): %s", hit.doc_id, verdict.flag, verdict.reason)
+        return replace(hit, title=MESSAGES.withheld_title[verdict.flag], snippet=withheld_text(verdict))
+
+    def _screen_evidence(self, item: Evidence) -> Evidence:
+        verdict = self.verdict(item.url, "", item.detail)
+        if verdict.flag is None:
+            return item
+        log.warning("withheld evidence %s (%s): %s", item.url, verdict.flag, verdict.reason)
+        return replace(item, detail=withheld_text(verdict))
+
+
+def withheld_text(verdict: Verdict) -> str:
+    """The note that replaces a flagged item's text."""
+    if verdict.flag == "sensitive":
+        return MESSAGES.withheld_text["sensitive"].format(kind=MESSAGES.sensitive_kinds[verdict.sensitive])
+    return MESSAGES.withheld_text["injection"]
