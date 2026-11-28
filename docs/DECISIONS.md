@@ -60,6 +60,10 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-43 | Scheduled posts use a bot token minted per post and revoked straight after | Proposed (WS-3) |
 | D-44 | Evals: YAML datasets, deterministic checks, scores in Langfuse | Proposed (WS-3) |
 | D-45 | Staleness reports list every stale item (`KnowledgeIndex.stale`), not search results | Proposed (lead) |
+| D-46 | Result diversity: at most two near-duplicates (same title words, or ≥70% in one container) per result list | Proposed (WS-4) |
+| D-47 | Wiki runbook vs repo docs: deterministic claim comparison (restart command, credential location) | Proposed (WS-4) |
+| D-48 | Ownership evidence anyone can see: the `team-eng-<service>` team channel | Proposed (WS-4) |
+| D-49 | A claim resting only on stale evidence never ranks above a current one | Proposed (WS-4) |
 
 ---
 
@@ -448,4 +452,28 @@ Our MCP servers:
 **Context:** the scheduled flagger first searched "runbook" (k=50) and kept the stale hits. On the real index that missed 2 of the 7 stale dc1 runbooks: search only considers the top 50 chunks per method, and chat threads and repo files that say "runbook" crowd them out.
 **Decision:** a contract method `KnowledgeIndex.stale(*, ctx, scope)` returns every stale item in scope that the requester can read (scheduled: scope only), oldest first, live-checked, not ranked or capped. The template's schedule says `title_contains: runbook` to keep the report to runbooks. Eval case `stale-dc1-runbooks` is now kind `stale_list` and checks exactly what the flagger posts.
 **Trade-off:** T-45.
+
+## D-46 Result diversity: at most two near-duplicates per result list
+**Status:** Proposed (WS-4); refines D-31
+**Context:** "who approves new SaaS tools" returned seven `#N SaaS review: new tool for <region> team` tickets and a chat question; the canonical page (`/books/it/page/buying-a-new-saas-tool`) ranked 33rd of the candidates. Repeated tickets and repeated chat questions are the norm in this data (trap 4), so they bury the one page that answers.
+**Decision:** after scoring, `search` walks the candidates best first and skips one when **two** already accepted hits are its near-duplicates. Near-duplicate = same source, and either the same title words (ticket number `#N` and chat `~channel:` prefix removed), or, in the same container, a word overlap (Jaccard) of at least 0.7. Two, not one, so the answer still shows that a question is asked over and over. Skipped candidates don't use up the 30 live checks. Result: the SaaS page is 5th for lee and ada; no eval case regressed.
+**Gave up:** the hidden duplicates aren't counted in the result (`SearchHit` has no field for it); titles only, so two items with different titles and the same body still both show. Trade-off T-46.
+
+## D-47 Wiki runbook vs repo docs: deterministic claim comparison
+**Status:** Proposed (WS-4); extends D-32
+**Decision:** `conflicts(topic)` also compares, for each service whose wiki `Runbook: <svc>` page or repo `docs/runbook.md` / `docs/credentials.md` is in the topic's top 10, the wiki page with that repo's two files. `knowledge/claims.py` extracts two claims with fixed patterns: **restart** (`SSH to <host>` vs `kubectl rollout restart <target>`) and **credentials** (`old password manager vault "<name>"` vs `IT Helpdesk project`). They disagree when both state a claim and the matched text differs; a pointer ("see docs/credentials.md") states nothing. The `Conflict` quotes both lines, names the page's staleness, lists both items newest first, and sets the wiki hit's `conflicts_with` to the repo files. Both sides go through the scope filter, the requester's principals and the live check, so someone without repo access (ada) sees only the existing chat-dispute conflict, never the repo side.
+**Finding (the brief assumed otherwise):** in the seed, no service has both a wiki runbook and a repo `docs/runbook.md` (wiki: 20 services, repo runbooks: 13 others), so the **restart** comparison never fires on this data; it's unit-tested. The seven dc1 runbooks all conflict with their repo's `docs/credentials.md` (old vault vs IT Helpdesk). The 13 current wiki runbooks agree with their repos.
+**Gave up:** only the claims we wrote patterns for; a new kind of disagreement needs a new pattern. Trade-off T-47.
+
+## D-48 Ownership evidence anyone can see: the team channel
+**Status:** Proposed (WS-4); extends D-13, D-33
+**Context:** ada (Sales, no Gitea account) can't read CODEOWNERS or README, so for billing her best visible claim was the stale catalog's `team-atlas` (a dissolved team), and the demo answer leaned on it.
+**Decision:** for every entity with ownership evidence, if the Mattermost channel `team-eng-<entity>` has indexed threads, add **chat** evidence (weight 0.2, decays with the channel's newest thread) that the team channel exists, citing the channel URL. Foo's convention ties the channel, the Gitea team and the CODEOWNERS team to one name (foo-data-map), and all 40 CODEOWNERS follow it. The evidence carries the channel's own visibility (a public channel: its MM team), anchored on its newest thread. Result for ada: `team-eng-billing` 0.2, not stale, with `channel=team-eng-billing` (where to ask); `team-atlas` 0.06, stale, below it. Lee's ranking is unchanged (CODEOWNERS still dominates).
+**Contract note:** it uses `Evidence.kind = "chat"`; a dedicated `"channel"` kind would be clearer (a contract change for the lead).
+**Gave up:** the convention is assumed, not proven (a channel named after a service isn't proof it owns the code), hence the low weight. Trade-off T-48.
+
+## D-49 A stale-only claim never ranks above a current one
+**Status:** Proposed (WS-4); refines D-33
+**Decision:** `who_owns` sorts team claims by (not stale, confidence): a claim whose support is all stale (dissolved or missing team, contradicted by CODEOWNERS) comes after every current claim, whatever its weight. `OwnerClaim.stale` stays the caller's signal: when every visible claim is stale, the answer should say "ownership unclear" and point to the stale source and where to ask, not name the team.
+**Gave up:** a stale claim with lots of evidence now loses to a weak current one; that's the intent. Trade-off T-49.
 

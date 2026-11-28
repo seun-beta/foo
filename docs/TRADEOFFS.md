@@ -296,6 +296,30 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** one more contract method; the title filter is a plain substring.
 - **Revisit when:** reports need more than "stale + title" (e.g. per-team digests): add a filter object, not more search tuning.
 
+### T-46 Title-based near-duplicate cap in search 🟡 (D-46)
+- **Chose / over:** skip a candidate once two near-duplicates (same title words, or ≥70% word overlap in one container) are in the results **over** MMR on embeddings or clustering.
+- **Gained:** the canonical page surfaces (SaaS page 33rd → 5th); one readable rule, no extra queries; repetition still shows (two of each).
+- **Gave up:** titles only (same body, different titles still both show); no count of what was hidden; a fixed threshold that could merge two genuinely different short titles in one container.
+- **Revisit when:** results need body-level diversity or a "+6 similar" count: MMR over the chunk embeddings, and a contract field for the duplicate count.
+
+### T-47 Fixed claim patterns for wiki-vs-repo runbooks 🟡 (D-47)
+- **Chose / over:** a few regexes (restart command, credential location) compared deterministically **over** an LLM comparing the two documents.
+- **Gained:** explainable ("the wiki says X but docs/credentials.md says Y"), testable, free, no hallucinated conflicts; both sides ACL-filtered like everything else.
+- **Gave up:** recall: only the claims we wrote patterns for, in the wording this seed uses; computed per `conflicts()` call (a few extra queries and live checks) instead of at crawl time.
+- **Revisit when:** runbooks vary in wording or there are many claim kinds: extract claims at crawl time into a table, and use an LLM only to propose new patterns for review.
+
+### T-48 The team channel as weak, widely visible ownership evidence 🟡 (D-48)
+- **Chose / over:** treat `team-eng-<service>` channel existence as chat evidence (0.2) **over** telling people without repo access only "ownership unclear", or showing them CODEOWNERS-derived claims they can't verify.
+- **Gained:** ada gets the right team and a place to ask, from something she can open; no repo content leaks.
+- **Gave up:** relies on a naming convention, not on a statement of ownership; hard-codes the `team-eng-` prefix (service repos are engineering's); reuses the `chat` evidence kind.
+- **Revisit when:** there's an HR/org system or a service registry (production): use it as the visible evidence, and add an evidence kind for it.
+
+### T-49 Stale claims rank last 🟡 (D-49)
+- **Chose / over:** sort by (current, confidence) **over** confidence alone.
+- **Gained:** a dissolved team is never presented first, even with a lot of (stale) evidence.
+- **Gave up:** a weak current claim beats a strong stale one; callers must still handle "every claim is stale".
+- **Revisit when:** staleness becomes graded (e.g. "probably still right") instead of a flag.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).

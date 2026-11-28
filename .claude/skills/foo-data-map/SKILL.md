@@ -56,6 +56,9 @@ From the wiki page *Acceptable Use of AI Tools (DRAFT)* (**not in TASK.md**; sta
 - Redmine: 3,021 users, no groups, no private issues; public projects are readable by everyone through the "Non member" role.
 - Redmine issue assignees are random with respect to teams: never a member of the owning Gitea team. Weak "works on it" evidence only.
 - Chat ownership replies are noise: "I think platform took it?" names no real team.
+- **Wiki vs repo runbooks (WS-4, verified):** wiki `Runbook: <svc>` pages exist for 20 services, repo `docs/runbook.md` for 13 *other* services: **no service has both**. So the dc1 runbooks contradict their repo only through `docs/credentials.md` (all 40 repos have one, identical apart from the name: "Request access via the IT Helpdesk project in Redmine") vs the wiki's "old password manager vault `<svc>-prod`". Current wiki runbooks say `kubectl rollout restart` and point at `docs/credentials.md`.
+- Every CODEOWNERS names `team-eng-<repo>`, and every service has a public `team-eng-<service>` channel with 1 to 4 threads; other departments have same-suffix channels too (`team-product-billing`, `team-support-*-billing`, `team-it-identity`), so match the full `team-eng-` name.
+- Repeated items have near-identical titles: Redmine `#N SaaS review: new tool for <region> team` (22 in `it`), and chat `~<channel>: Who approves new SaaS tools? ...` (11 threads in different channels). Search caps near-duplicates at two per result list (D-46).
 - `d19-identity-test` holds probe messages from our own testing (e.g. "@ws2-probe Where is customer data stored?"), which show up in search.
 
 ## Act-as-user (verified)

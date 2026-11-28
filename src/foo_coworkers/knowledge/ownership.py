@@ -9,7 +9,9 @@ Evidence is rebuilt from the indexed documents after every crawl:
 - Redmine assignees of issues that name the service (0.15 each: a person who works
   on it, not an owning team);
 - chat threads that mention the service, an ownership word and a claimed owner
-  (0.2), or that dispute that owner ("I don't think that team exists anymore").
+  (0.2), or that dispute that owner ("I don't think that team exists anymore");
+- the team channel ``team-eng-<service>`` (chat, 0.2): weak, but people without a
+  Gitea account can see it, so they don't end up with only the stale catalog (D-48).
 
 Weights halve every two years of age. README and catalog evidence is stale when it
 names a team that no longer exists (no Gitea team or channel of that name) or when
@@ -143,6 +145,7 @@ def build_evidence(docs: list[DocRow], groups: set[str], now: datetime) -> list[
     claimed: dict[str, set[str]] = {}
     for r in rows:
         claimed.setdefault(r.entity, set()).add(r.who)
+    rows += team_channel_rows(docs, claimed, now)
     for d in docs:
         if d.source == "redmine" and d.owner:
             for entity in sorted(e for e in claimed if mentions(e, d.title)):
@@ -158,6 +161,30 @@ def build_evidence(docs: list[DocRow], groups: set[str], now: datetime) -> list[
         if r.kind == "codeowners":
             current.setdefault(r.entity, set()).add(r.who)
     return [_mark_stale(r, current.get(r.entity, set()), groups, dissolved) for r in rows]
+
+
+def team_channel_rows(docs: list[DocRow], claimed: dict[str, set[str]], now: datetime) -> list[Row]:
+    """Chat evidence that the service's team channel exists: Foo's engineering teams
+    talk in ``team-eng-<service>`` (the same name as the Gitea team and CODEOWNERS).
+    The evidence is the channel's newest indexed thread, so it carries that channel's
+    visibility and ages with its activity; people without a Gitea account can see it
+    (D-48)."""
+    newest: dict[str, DocRow] = {}
+    for d in docs:
+        if d.source == "mattermost" and (
+            d.container not in newest or d.updated_at > newest[d.container].updated_at
+        ):
+            newest[d.container] = d
+    rows: list[Row] = []
+    for entity in sorted(claimed):
+        team = f"team-eng-{entity}"
+        if team not in newest:
+            continue
+        d = newest[team]
+        detail = f"team channel ~{team} exists (last active {d.updated_at:%Y-%m-%d})"
+        url = d.url.split("/pl/")[0] + f"/channels/{team}"
+        rows.append(replace(_row(d, entity, team, "chat", detail, now), url=url))
+    return rows
 
 
 def _mark_stale(row: Row, current: set[str], groups: set[str], dissolved: set[str]) -> Row:
@@ -240,9 +267,10 @@ class PgOwnershipGraph:
         channels = {
             r[0] for r in self.conn.execute("select name from knowledge.groups where source = 'mattermost'")
         }
+        # A claim resting only on stale evidence never ranks above a current one (D-49).
         claims = sorted(
             (_claim(resolved, who, rows, channels) for who, rows in by_who.items()),
-            key=lambda c: c.confidence,
+            key=lambda c: (not c.stale, c.confidence),
             reverse=True,
         )
         teams = [c for c in claims if any(e.kind != "assignee" for e in c.evidence)]

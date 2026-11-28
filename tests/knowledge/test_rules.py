@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from foo_coworkers.contracts import PUBLIC, SearchHit, Source
+from foo_coworkers.knowledge.claims import claims, disagreements
 from foo_coworkers.knowledge.embed import CHUNK_CHARS, chunk
+from foo_coworkers.knowledge.index import near_duplicate
 from foo_coworkers.knowledge.ownership import DocRow, build_evidence, catalog_rows, codeowners, mentions
 from foo_coworkers.knowledge.signals import dispute_line, staleness, urls
 
@@ -84,3 +87,72 @@ def test_catalog_entries_contradicted_by_codeowners_are_stale() -> None:
     assert not by[("checkout", "team-eng-checkout", "catalog")].stale
     assert by[("billing", "lee.kowalski", "assignee")].weight < 0.2
     assert by[("billing", "team-atlas", "chat")].disputes
+
+
+def _hit(source: Source, container: str, title: str) -> SearchHit:
+    return SearchHit(
+        f"{source}:x", source, container, "http://x", title, "", RECENT, None, frozenset({PUBLIC}), 1.0
+    )
+
+
+def test_near_duplicates() -> None:
+    ticket = _hit("redmine", "it", "#123 SaaS review: new tool for eu-central team")
+    assert near_duplicate("redmine", "it", "#403 SaaS review: new tool for us-east team", ticket)
+    assert not near_duplicate("redmine", "eng", "#403 SaaS review: new tool for us-east team", ticket)
+    assert not near_duplicate("bookstack", "it", "SaaS review: new tool for eu-central team", ticket)
+    asked = "Who approves new SaaS tools? My team wants to trial one"
+    question = _hit("mattermost", "help-it", f"~help-it: {asked}")
+    assert near_duplicate("mattermost", "team-it-network", f"~team-it-network: {asked}", question)
+    runbook = _hit("bookstack", "engineering-handbook", "Runbook: identity")
+    assert not near_duplicate("bookstack", "engineering-handbook", "Runbook: sessions", runbook)
+    repo_runbook = _hit("gitea", "foo/billing", "foo/billing: docs/runbook.md")
+    assert not near_duplicate("gitea", "foo/billing", "foo/billing: docs/credentials.md", repo_runbook)
+
+
+DC1_WIKI = (
+    "*Last reviewed: 2024. Owner: team-eng-sessions.*\n\n"
+    "- SSH to `sessions-01.dc1.foo.internal` and restart the service (**dc1 was decommissioned**)\n"
+    '- Credentials are in the old password manager vault "sessions-prod"\n'
+)
+CURRENT_WIKI = (
+    "*Last reviewed: this month.*\n\n- Dashboards: `checkout` overview\n"
+    "- Restart: `kubectl rollout restart deploy/checkout`\n"
+    "- Rotate credentials: see `docs/credentials.md` in http://localhost:3000/foo/checkout\n"
+)
+REPO_CREDENTIALS = (
+    "# Credentials\n\nProduction credentials for sessions are held by the owning team."
+    " Request access via the IT Helpdesk project in Redmine.\n"
+)
+REPO_RUNBOOK = (
+    "# sessions runbook\n\n- Health: `curl http://sessions.svc/healthz`\n"
+    "- Restart: `kubectl rollout restart deploy/sessions`\n- Rotate credentials: see docs/credentials.md\n"
+)
+
+
+def test_runbook_claims_and_disagreements() -> None:
+    wiki = claims(DC1_WIKI)
+    assert wiki["restart"].value == "SSH to `sessions-01.dc1.foo.internal`"
+    assert wiki["credentials"].line == 'Credentials are in the old password manager vault "sessions-prod"'
+    assert set(claims(CURRENT_WIKI)) == {"restart"}  # "see docs/credentials.md" is a pointer, not a claim
+    [credentials] = disagreements(DC1_WIKI, REPO_CREDENTIALS)
+    assert credentials.kind == "credentials" and credentials.repo.value == "IT Helpdesk project"
+    [restart] = disagreements(DC1_WIKI, REPO_RUNBOOK)
+    assert restart.kind == "restart" and restart.repo.value == "kubectl rollout restart deploy/sessions"
+    assert disagreements(CURRENT_WIKI, REPO_CREDENTIALS) == []
+    assert disagreements(CURRENT_WIKI.replace("checkout", "sessions"), REPO_RUNBOOK) == []
+
+
+def test_the_team_channel_is_evidence_anyone_on_the_team_can_see() -> None:
+    docs = [
+        _doc("bookstack:page:10", "bookstack", "engineering-handbook", "Service Catalog",
+             "| Service | Owner |\n|---|---|\n| billing | team-atlas |\n"),
+        DocRow("mattermost:thread:old", "mattermost", "team-eng-billing", "http://mm/foo/pl/old", "~t: a",
+               "a: hi", datetime(2026, 1, 1, tzinfo=UTC), None, ["mm:team:foo"], None),
+        DocRow("mattermost:thread:new", "mattermost", "team-eng-billing", "http://mm/foo/pl/new", "~t: b",
+               "b: hi", RECENT, None, ["mm:team:foo"], None),
+    ]  # fmt: skip
+    rows = build_evidence(docs, set(), NOW)
+    channel = next(r for r in rows if r.who == "team-eng-billing")
+    assert (channel.entity, channel.kind, channel.doc_id) == ("billing", "chat", "mattermost:thread:new")
+    assert channel.url == "http://mm/foo/channels/team-eng-billing" and channel.visibility == ["mm:team:foo"]
+    assert not channel.stale and next(r for r in rows if r.who == "team-atlas").stale
