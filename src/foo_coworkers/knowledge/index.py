@@ -6,7 +6,10 @@ rank fusion (RRF), then reweighted per document:
 
     score = rrf * authority(source) * freshness(age) * activity(links) * trust
 
-``trust`` halves for stale items and drops by a fifth when chat disputes them. Each
+Relevance dominates: each signal moves the score by at most about 10%, enough to
+order similarly relevant items but never to bury the one that answers the question.
+A stale or disputed item stays visible with its flags, so the coworker can show the
+conflict instead of silently picking (D-14). Each
 candidate is then checked live in its source, best first, until ``k`` pass (D-07);
 an item the source no longer has, or that is now restricted, leaves the index.
 """
@@ -28,7 +31,9 @@ from foo_coworkers.knowledge.store import Conn, delete_document
 
 RRF_K = 60
 CANDIDATES = 50
-AUTHORITY: dict[str, float] = {"bookstack": 1.0, "gitea": 1.0, "redmine": 0.8, "mattermost": 0.6}
+AUTHORITY: dict[str, float] = {"bookstack": 1.0, "gitea": 1.0, "redmine": 0.98, "mattermost": 0.96}
+STALE = 0.9
+DISPUTED = 0.95
 MAX_LIVE_CHECKS = 30
 MAX_DISPUTES_SHOWN = 5
 SNIPPET_CHARS = 400
@@ -66,8 +71,13 @@ def scope_filter(scope: Scope, principals: set[str] | None) -> Filter:
 
 
 def freshness(updated_at: datetime, now: datetime) -> float:
-    """1.0 for new items, falling linearly to 0.5 at four years."""
-    return max(0.5, 1 - (now - updated_at).days / 1460)
+    """1.0 for new items, falling linearly to 0.95 at four years."""
+    return 0.95 + 0.05 * max(0.0, 1 - (now - updated_at).days / 1460)
+
+
+def activity(inbound_links: int) -> float:
+    """A little more for items that chat links to often."""
+    return 1 + 0.02 * log1p(inbound_links)
 
 
 class PgKnowledgeIndex:
@@ -90,9 +100,8 @@ class PgKnowledgeIndex:
         scored = []
         for doc_id, (rrf, snippet) in candidates.items():
             row = rows[doc_id]
-            trust = (0.5 if row[9] else 1.0) * (0.8 if disputes.get(doc_id) else 1.0)
-            activity = 1 + 0.1 * log1p(row[11])
-            score = rrf * AUTHORITY[row[1]] * freshness(row[6], now) * activity * trust
+            trust = (STALE if row[9] else 1.0) * (DISPUTED if disputes.get(doc_id) else 1.0)
+            score = rrf * AUTHORITY[row[1]] * freshness(row[6], now) * activity(row[11]) * trust
             scored.append((score, doc_id, snippet))
         scored.sort(reverse=True)
         hits: list[SearchHit] = []

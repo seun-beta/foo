@@ -119,11 +119,11 @@ def _row(
 
 def build_evidence(docs: list[DocRow], groups: set[str], now: datetime) -> list[Row]:
     rows: list[Row] = []
-    dissolved: dict[str, str] = {}  # team -> url of the CODEOWNERS that says so
+    dissolved: set[str] = set()  # teams a CODEOWNERS comment says were dissolved
     for d in docs:
         if d.doc_id.startswith("gitea:file:") and d.title.endswith(": CODEOWNERS"):
             owners, gone = codeowners(d.body)
-            dissolved.update(dict.fromkeys(gone, d.url))
+            dissolved.update(gone)
             entity = d.container.split("/")[-1]
             rows += [
                 _row(d, entity, w, "codeowners", f"CODEOWNERS of {d.container}: @{w}", now) for w in owners
@@ -154,16 +154,19 @@ def build_evidence(docs: list[DocRow], groups: set[str], now: datetime) -> list[
     return [_mark_stale(r, current.get(r.entity, set()), groups, dissolved) for r in rows]
 
 
-def _mark_stale(row: Row, current: set[str], groups: set[str], dissolved: dict[str, str]) -> Row:
+def _mark_stale(row: Row, current: set[str], groups: set[str], dissolved: set[str]) -> Row:
+    """Flag a catalog entry whose team is gone or that CODEOWNERS contradicts. The
+    reason names no other document's content: the requester may not be able to read
+    the CODEOWNERS file."""
     if row.kind != "catalog":
         return row
     reasons = []
     if row.who in dissolved:
-        reasons.append(f"{row.who} was dissolved (per {dissolved[row.who]})")
+        reasons.append(f"{row.who} was dissolved")
     elif row.who not in groups:
         reasons.append(f"no team or channel named {row.who} exists")
     if current and row.who not in current:
-        reasons.append(f"CODEOWNERS says {', '.join(sorted(current))}")
+        reasons.append("contradicted by the repo's CODEOWNERS")
     if not reasons:
         return row
     return replace(row, detail=f"{row.detail} [stale: {'; '.join(reasons)}]", stale=True)
