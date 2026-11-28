@@ -47,6 +47,38 @@ class ContextError(Exception):
     """The call has no trusted context. The caller must refuse the request."""
 
 
+def _trusted_user_id(headers: Mapping[str, str], secret: str) -> str:
+    """The requester's Mattermost user id, once the shared secret checks out."""
+    lowered = {name.lower(): value for name, value in headers.items()}
+    if not secret or not hmac.compare_digest(lowered.get(MCP_SECRET_HEADER, ""), secret):
+        raise ContextError("missing or wrong shared secret")
+    user_id = lowered.get(USER_ID_HEADER, "")
+    if not user_id:
+        raise ContextError("missing X-Mattermost-UserID header")
+    return user_id
+
+
+def _meta_values(meta: Mapping[str, Any] | None) -> dict[str, str]:
+    """The ``com.mattermost/*`` keys of ``_meta``, all strings, with a known channel type
+    and every key present (DMs and group DMs have no team; channels always do)."""
+    if not meta:
+        raise ContextError("missing _meta conversation context")
+    values: dict[str, str] = {}
+    for key in _META_KEYS:
+        value = meta.get(META_PREFIX + key, "")
+        if not isinstance(value, str):
+            raise ContextError(f"_meta key {META_PREFIX}{key} is not a string")
+        values[key] = value
+    channel_type = values["channel_type"]
+    if channel_type not in ("D", "G", "P", "O"):
+        raise ContextError(f"unknown channel type {channel_type!r}")
+    required = [key for key in _META_KEYS if not (key == "team_id" and channel_type in ("D", "G"))]
+    for key in required:
+        if not values[key]:
+            raise ContextError(f"missing _meta key {META_PREFIX}{key}")
+    return values
+
+
 @dataclass(frozen=True)
 class CallContext:
     """The requester and the conversation for one tool call.
@@ -83,35 +115,15 @@ class CallContext:
         ``secret``: the shared secret the plugin sends in ``X-Foo-Mcp-Key``.
         ``lookup_username``: maps a Mattermost user id to a username.
         """
-        lower = {k.lower(): v for k, v in headers.items()}
-        if not secret or not hmac.compare_digest(lower.get(MCP_SECRET_HEADER, ""), secret):
-            raise ContextError("missing or wrong shared secret")
-        user_id = lower.get(USER_ID_HEADER, "")
-        if not user_id:
-            raise ContextError("missing X-Mattermost-UserID header")
-        if not meta:
-            raise ContextError("missing _meta conversation context")
-        values: dict[str, str] = {}
-        for key in _META_KEYS:
-            value = meta.get(META_PREFIX + key, "")
-            if not isinstance(value, str):
-                raise ContextError(f"_meta key {META_PREFIX}{key} is not a string")
-            values[key] = value
-        channel_type = values["channel_type"]
-        if channel_type not in ("D", "G", "P", "O"):
-            raise ContextError(f"unknown channel type {channel_type!r}")
-        # DMs and group DMs have no team; channels always do.
-        required = [k for k in _META_KEYS if not (k == "team_id" and channel_type in ("D", "G"))]
-        for key in required:
-            if not values[key]:
-                raise ContextError(f"missing _meta key {META_PREFIX}{key}")
+        user_id = _trusted_user_id(headers, secret)
+        values = _meta_values(meta)
         if values["requesting_user_id"] != user_id:
             raise ContextError("_meta requesting_user_id does not match X-Mattermost-UserID")
         return cls(
             user_id=user_id,
             username=lookup_username(user_id),
             channel_id=values["channel_id"],
-            channel_type=channel_type,  # type: ignore[arg-type]  # checked above
+            channel_type=values["channel_type"],  # type: ignore[arg-type]  # checked in _meta_values
             team_id=values["team_id"],
             bot_user_id=values["bot_user_id"],
         )

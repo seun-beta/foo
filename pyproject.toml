@@ -31,7 +31,10 @@ target-version = "py312"
 extend-exclude = ["spikes", "plugin-patch", ".claude"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM"]
+select = ["E", "F", "I", "B", "UP", "SIM", "PLC0415", "N", "C90", "RET", "PIE"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 8
 
 [tool.mypy]
 python_version = "3.12"

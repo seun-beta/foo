@@ -34,7 +34,7 @@ from foo_coworkers.denylist import Denylist
 log = logging.getLogger(__name__)
 
 
-class Refused(ToolError):
+class RefusedError(ToolError):
     """The call is refused. The message goes back to the model."""
 
 
@@ -85,19 +85,19 @@ class Guard:
         meta: Mapping[str, Any] | None,
         arguments: Mapping[str, Any],
     ) -> Iterator[Call]:
-        """Check the context, yield the call, then write its audit row. Raise ``Refused``
+        """Check the context, yield the call, then write its audit row. Raise ``RefusedError``
         inside the block to refuse; any other exception is audited as an error."""
         ctx = self._context(tool, headers, meta)
         try:
             coworker = self._registry.by_bot_user_id(ctx.bot_user_id)
         except KeyError:
             self._record(tool, ctx, arguments, "refused", "unknown coworker bot")
-            raise Refused("Refused: this agent is not a registered coworker.") from None
+            raise RefusedError("Refused: this agent is not a registered coworker.") from None
         call = Call(tool, ctx, coworker, arguments)
         try:
             self._check_channel(ctx)
             yield call
-        except Refused as e:
+        except RefusedError as e:
             self._record(tool, ctx, arguments, "refused", str(e))
             raise
         except Exception as e:
@@ -149,7 +149,7 @@ class Guard:
         except (ContextError, KeyError) as e:
             # No trusted context, so no audit row (AuditEntry needs one): log it instead.
             log.warning("refused %s: no trusted context: %r", tool, e)
-            raise Refused("Refused: this call has no trusted Mattermost context.") from None
+            raise RefusedError("Refused: this call has no trusted Mattermost context.") from None
 
     def _check_channel(self, ctx: CallContext) -> None:
         if ctx.channel_type == "D":
@@ -157,9 +157,9 @@ class Guard:
         try:
             name = self._directory.channel_name(ctx.channel_id)
         except KeyError:
-            raise Refused("Refused: unknown channel.") from None
+            raise RefusedError("Refused: unknown channel.") from None
         if self._denylist.blocks("mattermost", name):
-            raise Refused("Refused: AI tools may not be used in this channel (restricted).")
+            raise RefusedError("Refused: AI tools may not be used in this channel (restricted).")
 
     def _record(
         self,

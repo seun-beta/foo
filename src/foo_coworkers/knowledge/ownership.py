@@ -24,6 +24,7 @@ only sees claims backed by what they can read.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from math import prod
@@ -115,52 +116,106 @@ def catalog_rows(body: str) -> list[tuple[str, str]]:
 
 
 def _row(
-    d: DocRow, entity: str, who: str, kind: Kind, detail: str, now: datetime, disputes: bool = False
+    doc: DocRow, entity: str, who: str, kind: Kind, detail: str, now: datetime, disputes: bool = False
 ) -> Row:
-    weight = WEIGHTS[kind] * 0.5 ** ((now - d.updated_at).days / HALF_LIFE_DAYS)
-    return Row(entity, who, kind, d.url, detail, weight, False, disputes, d.visibility, d.doc_id)
+    weight = WEIGHTS[kind] * 0.5 ** ((now - doc.updated_at).days / HALF_LIFE_DAYS)
+    return Row(entity, who, kind, doc.url, detail, weight, False, disputes, doc.visibility, doc.doc_id)
+
+
+def is_codeowners(doc: DocRow) -> bool:
+    return doc.doc_id.startswith("gitea:file:") and doc.title.endswith(": CODEOWNERS")
+
+
+def codeowners_evidence(doc: DocRow, now: datetime) -> list[Row]:
+    """CODEOWNERS: every owner its rules name owns the repo's service."""
+    if not is_codeowners(doc):
+        return []
+    owners, _ = codeowners(doc.body)
+    entity = doc.container.split("/")[-1]
+    return [
+        _row(doc, entity, owner, "codeowners", f"CODEOWNERS of {doc.container}: @{owner}", now)
+        for owner in owners
+    ]
+
+
+def readme_evidence(doc: DocRow, now: datetime) -> list[Row]:
+    """The repo README's "Owned by **team**" lines."""
+    if not (doc.doc_id.startswith("gitea:file:") and doc.title.endswith(": README.md")):
+        return []
+    entity = doc.container.split("/")[-1]
+    return [
+        _row(doc, entity, who, "readme", f"README of {doc.container}: owned by {who}", now)
+        for who in OWNED_BY.findall(doc.body)
+    ]
+
+
+def catalog_evidence(doc: DocRow, now: datetime) -> list[Row]:
+    """Wiki tables with Service and Owner columns (the Service Catalog)."""
+    if doc.source != "bookstack":
+        return []
+    note = f" ({doc.stale_reason})" if doc.stale_reason else ""
+    return [
+        _row(doc, service, who, "catalog", f"{doc.title}{note}: {service} owned by {who}", now)
+        for service, who in catalog_rows(doc.body)
+    ]
+
+
+def assignee_evidence(doc: DocRow, claimed: dict[str, set[str]], now: datetime) -> list[Row]:
+    """The assignee of a Redmine issue whose title names a claimed service."""
+    if not (doc.source == "redmine" and doc.owner):
+        return []
+    return [
+        _row(doc, entity, doc.owner, "assignee", f"assigned {doc.title}", now)
+        for entity in sorted(entity for entity in claimed if mentions(entity, doc.title))
+    ]
+
+
+def chat_evidence(doc: DocRow, claimed: dict[str, set[str]], now: datetime) -> list[Row]:
+    """A chat thread with an ownership word that names a claimed service and one of its
+    claimed owners; it disputes that owner when it sounds doubtful."""
+    if not (doc.source == "mattermost" and OWNERSHIP_WORD.search(doc.body)):
+        return []
+    disputes = DOUBT.search(doc.body) is not None
+    detail = f"chat {'disputes' if disputes else 'says'}: {doc.body.splitlines()[0][:160]}"
+    return [
+        _row(doc, entity, who, "chat", detail, now, disputes)
+        for entity in sorted(entity for entity in claimed if mentions(entity, doc.body))
+        for who in sorted(who for who in claimed[entity] if mentions(who, doc.body))
+    ]
+
+
+DOCUMENT_EVIDENCE: tuple[Callable[[DocRow, datetime], list[Row]], ...] = (
+    codeowners_evidence,
+    readme_evidence,
+    catalog_evidence,
+)
+"""Evidence read from one document alone."""
+
+MENTION_EVIDENCE: tuple[Callable[[DocRow, dict[str, set[str]], datetime], list[Row]], ...] = (
+    assignee_evidence,
+    chat_evidence,
+)
+"""Evidence from documents that mention an entity (and owner) the documents above claim."""
+
+
+def dissolved_teams(docs: list[DocRow]) -> set[str]:
+    """Teams a CODEOWNERS comment says were dissolved."""
+    return {team for doc in docs if is_codeowners(doc) for team in codeowners(doc.body)[1]}
 
 
 def build_evidence(docs: list[DocRow], groups: set[str], now: datetime) -> list[Row]:
-    rows: list[Row] = []
-    dissolved: set[str] = set()  # teams a CODEOWNERS comment says were dissolved
-    for d in docs:
-        if d.doc_id.startswith("gitea:file:") and d.title.endswith(": CODEOWNERS"):
-            owners, gone = codeowners(d.body)
-            dissolved.update(gone)
-            entity = d.container.split("/")[-1]
-            rows += [
-                _row(d, entity, w, "codeowners", f"CODEOWNERS of {d.container}: @{w}", now) for w in owners
-            ]
-        elif d.doc_id.startswith("gitea:file:") and d.title.endswith(": README.md"):
-            entity = d.container.split("/")[-1]
-            for who in OWNED_BY.findall(d.body):
-                rows.append(_row(d, entity, who, "readme", f"README of {d.container}: owned by {who}", now))
-        elif d.source == "bookstack":
-            note = f" ({d.stale_reason})" if d.stale_reason else ""
-            for service, who in catalog_rows(d.body):
-                rows.append(
-                    _row(d, service, who, "catalog", f"{d.title}{note}: {service} owned by {who}", now)
-                )
+    rows = [row for doc in docs for evidence in DOCUMENT_EVIDENCE for row in evidence(doc, now)]
     claimed: dict[str, set[str]] = {}
-    for r in rows:
-        claimed.setdefault(r.entity, set()).add(r.who)
+    for row in rows:
+        claimed.setdefault(row.entity, set()).add(row.who)
     rows += team_channel_rows(docs, claimed, now)
-    for d in docs:
-        if d.source == "redmine" and d.owner:
-            for entity in sorted(e for e in claimed if mentions(e, d.title)):
-                rows.append(_row(d, entity, d.owner, "assignee", f"assigned {d.title}", now))
-        elif d.source == "mattermost" and OWNERSHIP_WORD.search(d.body):
-            disputes = DOUBT.search(d.body) is not None
-            detail = f"chat {'disputes' if disputes else 'says'}: {d.body.splitlines()[0][:160]}"
-            for entity in sorted(e for e in claimed if mentions(e, d.body)):
-                for who in sorted(w for w in claimed[entity] if mentions(w, d.body)):
-                    rows.append(_row(d, entity, who, "chat", detail, now, disputes))
+    rows += [row for doc in docs for evidence in MENTION_EVIDENCE for row in evidence(doc, claimed, now)]
     current: dict[str, set[str]] = {}
-    for r in rows:
-        if r.kind == "codeowners":
-            current.setdefault(r.entity, set()).add(r.who)
-    return [_mark_stale(r, current.get(r.entity, set()), groups, dissolved) for r in rows]
+    for row in rows:
+        if row.kind == "codeowners":
+            current.setdefault(row.entity, set()).add(row.who)
+    dissolved = dissolved_teams(docs)
+    return [_mark_stale(row, current.get(row.entity, set()), groups, dissolved) for row in rows]
 
 
 def team_channel_rows(docs: list[DocRow], claimed: dict[str, set[str]], now: datetime) -> list[Row]:

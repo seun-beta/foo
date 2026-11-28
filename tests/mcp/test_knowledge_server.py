@@ -6,7 +6,7 @@ import pytest
 
 from foo_coworkers.contracts import PUBLIC, CallContext, Conflict, Evidence, OwnerClaim, Scope, SearchHit
 from foo_coworkers.mcp.fakes import FakeGraph
-from foo_coworkers.mcp.guard import Refused
+from foo_coworkers.mcp.guard import RefusedError
 from foo_coworkers.mcp.knowledge_server import KnowledgeTools
 from tests.mcp.conftest import (
     ADA,
@@ -88,14 +88,14 @@ def test_refuses_without_trusted_context(
     env: Env, h: dict[str, str] | None, m: dict[str, Any] | None
 ) -> None:
     index = FixedIndex([PUBLIC_DOC])
-    with pytest.raises(Refused, match="no trusted Mattermost context"):
+    with pytest.raises(RefusedError, match="no trusted Mattermost context"):
         tools(env, index).search_knowledge(h, m, "refunds")
     assert index.scopes == []  # the index was never asked
     assert env.audit.entries == []  # no context, so no audit row (logged instead)
 
 
 def test_refuses_unknown_coworker_and_audits_it(env: Env) -> None:
-    with pytest.raises(Refused, match="not a registered coworker"):
+    with pytest.raises(RefusedError, match="not a registered coworker"):
         search(env, FixedIndex([PUBLIC_DOC]), meta(bot=OTHER_BOT))
     [entry] = env.audit.entries
     assert (entry.outcome, entry.detail, entry.ctx.bot_user_id) == (
@@ -107,7 +107,7 @@ def test_refuses_unknown_coworker_and_audits_it(env: Env) -> None:
 
 def test_refuses_in_a_denylisted_channel(env: Env) -> None:
     index = FixedIndex([PUBLIC_DOC])
-    with pytest.raises(Refused, match="restricted"):
+    with pytest.raises(RefusedError, match="restricted"):
         search(env, index, meta(PAYROLL, "P"))
     assert index.scopes == []
     assert env.audit.entries[0].outcome == "refused"
@@ -172,9 +172,9 @@ def test_results_carry_visibility_and_citation(env: Env) -> None:
 def test_get_document_applies_the_audience_rule(env: Env) -> None:
     t = tools(env, FixedIndex([ENG_DOC]))
     assert json.loads(t.get_document(headers(), meta(), "eng-doc"))["text"] == "text about refunds"
-    with pytest.raises(Refused, match="direct message"):
+    with pytest.raises(RefusedError, match="direct message"):
         t.get_document(headers(), meta(HELP_IT, "O"), "eng-doc")
-    with pytest.raises(Refused, match="No document"):
+    with pytest.raises(RefusedError, match="No document"):
         t.get_document(headers(), meta(), "missing")
 
 

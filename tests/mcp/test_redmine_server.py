@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from foo_coworkers.denylist import DEFAULT_DENYLIST
-from foo_coworkers.mcp.guard import Refused
+from foo_coworkers.mcp.guard import RefusedError
 from foo_coworkers.mcp.redmine_server import RedmineError, RedmineTools
 from tests.mcp.conftest import HELP_IT, Env, headers, meta
 
@@ -53,7 +53,7 @@ def test_a_repeated_call_does_not_file_twice(env: Env) -> None:
 def test_a_failed_write_can_be_retried(env: Env) -> None:
     t, redmine = make(env)
     redmine.fail_next = True
-    with pytest.raises(Refused, match="Refused by Redmine"):
+    with pytest.raises(RefusedError, match="Refused by Redmine"):
         t.create_ticket(headers(), meta(), "it", "VPN", "x")
     assert t.create_ticket(headers(), meta(), "it", "VPN", "x").startswith("Filed")
     assert [e.outcome for e in env.audit.entries] == ["refused", "ok"]
@@ -62,13 +62,13 @@ def test_a_failed_write_can_be_retried(env: Env) -> None:
 @pytest.mark.parametrize(("project", "reason"), [("people", "restricted"), ("finance", "may not file")])
 def test_refuses_denylisted_or_out_of_scope_projects(env: Env, project: str, reason: str) -> None:
     t, redmine = make(env)
-    with pytest.raises(Refused, match=reason):
+    with pytest.raises(RefusedError, match=reason):
         t.create_ticket(headers(), meta(), project, "s", "d")
     assert redmine.created == []
 
 
 def test_refuses_without_context(env: Env) -> None:
     t, redmine = make(env)
-    with pytest.raises(Refused, match="no trusted"):
+    with pytest.raises(RefusedError, match="no trusted"):
         t.create_ticket(headers(), None, "it", "s", "d")
     assert redmine.created == []

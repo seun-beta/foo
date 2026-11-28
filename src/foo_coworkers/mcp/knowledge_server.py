@@ -18,7 +18,7 @@ from foo_coworkers.db import connect
 from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge import build
 from foo_coworkers.mcp.audit import AuditStore
-from foo_coworkers.mcp.guard import Guard, Refused, audience_note
+from foo_coworkers.mcp.guard import Guard, RefusedError, audience_note
 from foo_coworkers.mcp.mattermost import MattermostDirectory
 from foo_coworkers.mcp.serve import serve
 from foo_coworkers.settings import get_settings
@@ -80,12 +80,12 @@ class KnowledgeTools:
             try:
                 doc = self._index.get_document(doc_id, ctx=call.ctx, scope=call.coworker.scope)
             except KeyError:
-                raise Refused(f"No document {doc_id!r} is available to you here.") from None
+                raise RefusedError(f"No document {doc_id!r} is available to you here.") from None
             shown, held_back = self._guard.visible(call, [doc])
             if not shown:
                 if held_back:
-                    raise Refused(audience_note(call.ctx, held_back))
-                raise Refused(f"No document {doc_id!r} is available to you here.")
+                    raise RefusedError(audience_note(call.ctx, held_back))
+                raise RefusedError(f"No document {doc_id!r} is available to you here.")
             call.doc_ids = [doc.doc_id]
             return _dumps(_hit(doc, text_key="text"))
 

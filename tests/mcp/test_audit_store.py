@@ -8,19 +8,18 @@ import pytest
 from foo_coworkers.contracts import AuditEntry, CallContext
 from foo_coworkers.db import MIGRATIONS, migrate
 from foo_coworkers.mcp.audit import AuditStore
-from tests.test_db import scratch_db  # noqa: F401  (fixture)
 
 CTX = CallContext("u1", "lee.kowalski", "c1", "O", "t1", "b1")
 
 
 @pytest.fixture
-def store(scratch_db: psycopg.Connection[tuple[object, ...]]) -> Iterator[AuditStore]:  # noqa: F811
+def store(scratch_db: psycopg.Connection[tuple[object, ...]]) -> Iterator[AuditStore]:
     migrate(scratch_db, MIGRATIONS)
     url = scratch_db.info.dsn
     yield AuditStore(lambda: psycopg.connect(url, password="foopass"))
 
 
-def test_record_writes_one_row(store: AuditStore, scratch_db: psycopg.Connection[tuple[object, ...]]) -> None:  # noqa: F811
+def test_record_writes_one_row(store: AuditStore, scratch_db: psycopg.Connection[tuple[object, ...]]) -> None:
     store.record(AuditEntry("search_knowledge", CTX, {"query": "vpn"}, "ok", "shown=1", ("d1",)))
     row = scratch_db.execute(
         "select tool, username, channel_type, bot_user_id, arguments, outcome, detail, result_doc_ids"

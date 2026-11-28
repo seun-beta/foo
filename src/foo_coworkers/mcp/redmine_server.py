@@ -21,7 +21,7 @@ from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
 from foo_coworkers.denylist import DEFAULT_DENYLIST, Denylist
 from foo_coworkers.mcp.audit import AuditStore, WriteClaim
-from foo_coworkers.mcp.guard import Call, Guard, Refused
+from foo_coworkers.mcp.guard import Call, Guard, RefusedError
 from foo_coworkers.mcp.mattermost import MattermostDirectory
 from foo_coworkers.mcp.serve import serve
 from foo_coworkers.settings import get_settings
@@ -89,23 +89,23 @@ class RedmineTools:
         arguments = {"project": project, "subject": subject, "description": description}
         with self._guard.call("create_ticket", headers, meta, arguments) as call:
             if not call.coworker.scope.allows("redmine", project):
-                raise Refused(f"Refused: this coworker may not file tickets in {project!r}.")
+                raise RefusedError(f"Refused: this coworker may not file tickets in {project!r}.")
             if self._denylist.blocks("redmine", project):
-                raise Refused(f"Refused: {project!r} is a restricted project.")
+                raise RefusedError(f"Refused: {project!r} is a restricted project.")
             key = write_key(call)
             state, previous = self._keys.claim_write(key, call.tool, call.ctx.user_id)
             if state == "done":
                 call.detail = "repeat of an earlier write"
                 return f"Already filed: {previous} (this exact request was filed before, so not filed again)."
             if state == "running":
-                raise Refused("Refused: the same ticket is being filed right now.")
+                raise RefusedError("Refused: the same ticket is being filed right now.")
             try:
                 issue_id = self._redmine.create_issue(
                     as_user=call.ctx.username, project=project, subject=subject, description=description
                 )
             except RedmineError as e:
                 self._keys.release_write(key)
-                raise Refused(f"Refused by Redmine: {e}") from None
+                raise RefusedError(f"Refused by Redmine: {e}") from None
             except Exception:
                 self._keys.release_write(key)
                 raise
