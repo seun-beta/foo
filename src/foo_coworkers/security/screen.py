@@ -26,7 +26,7 @@ import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, Protocol
 
 import httpx
 
@@ -213,11 +213,17 @@ class Classifications:
             )
 
 
+class TextClassifier(Protocol):
+    model: str
+
+    def classify(self, title: str, text: str) -> Verdict: ...
+
+
 class ContentScreen:
     """Screens what the guard is about to return: code flags, then the cached classifier for
     texts the pre-filter picks out."""
 
-    def __init__(self, classifier: Classifier, store: Classifications, workers: int) -> None:
+    def __init__(self, classifier: TextClassifier, store: Classifications, workers: int) -> None:
         self._classifier = classifier
         self._store = store
         self._workers = workers
