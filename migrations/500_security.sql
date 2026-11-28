@@ -39,15 +39,16 @@ create table security.citation_checks (
     primary key (post_id, message_sha256)
 );
 
--- One LLM verdict per screened text and model. The key is the text's hash: a document's
--- search snippet and its full text are different texts, and an edit changes the hash.
+-- One LLM verdict per screened text and classifier. The key is the text's hash (a document's
+-- search snippet and its full text are different texts, and an edit changes the hash) and
+-- the classifier's version, "<model>/<hash of its prompts>", so a new prompt re-classifies.
 create table security.classifications (
     text_sha256   text not null,
-    model         text not null,
+    classifier    text not null,
     doc_id        text not null,  -- where the text was first seen
     injection     boolean not null,
     sensitive     text not null,  -- "none" or a kind: credentials, salary, health, personal
     reason        text not null,
     classified_at timestamptz not null default now(),
-    primary key (text_sha256, model)
+    primary key (text_sha256, classifier)
 );

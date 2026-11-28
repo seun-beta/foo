@@ -9,7 +9,7 @@ Three steps, cheapest first:
 2. **Pre-filter** (``needs_review``): words that hint at either problem (AI, instructions,
    passwords, salary, health, ...). Only texts that match go to the classifier.
 3. **Classifier** (``Classifier``): a small OpenAI model with the prompt in
-   ``prompts/security/classifier.md``, one call per distinct text and model, cached in
+   ``prompts/security/classifier.md``, one call per distinct text and classifier version, cached in
    ``security.classifications``.
 
 A flagged result keeps its ``doc_id`` and citation link; its title and text are replaced by
@@ -147,7 +147,9 @@ class Classifier:
     """The LLM second line: one Chat Completions call per text, JSON verdict."""
 
     def __init__(self, api_key: str, settings: SecuritySettings) -> None:
-        self.model = settings.classifier_model
+        self._model = settings.classifier_model
+        prompts = hashlib.sha256((CLASSIFIER_SYSTEM + CLASSIFIER_USER).encode()).hexdigest()
+        self.version = f"{self._model}/{prompts[:12]}"  # the cache key: a new model or prompt re-classifies
         self.calls = 0  # counted for the scan's cost report
         self.tokens: Counter[str] = Counter()  # by TOKEN_KINDS
         self._lock = threading.Lock()
@@ -159,7 +161,7 @@ class Classifier:
 
     def classify(self, title: str, text: str) -> Verdict:
         body = {
-            "model": self.model,
+            "model": self._model,
             "reasoning_effort": self._effort,
             "response_format": VERDICT_SCHEMA,
             "messages": [
@@ -185,36 +187,36 @@ class CachedVerdict:
 
 
 class Classifications:
-    """``security.classifications``: the classifier's verdicts by text hash and model."""
+    """``security.classifications``: the classifier's verdicts by text hash and classifier version."""
 
     def __init__(self, connect: Connect) -> None:
         self._connect = connect
 
-    def get(self, text_sha256: str, model: str) -> Verdict | None:
+    def get(self, text_sha256: str, classifier: str) -> Verdict | None:
         with self._connect() as conn:
             rows = fetch_rows(
                 conn,
                 CachedVerdict,
                 "select injection, sensitive, reason from security.classifications"
-                " where text_sha256 = %s and model = %s",
-                (text_sha256, model),
+                " where text_sha256 = %s and classifier = %s",
+                (text_sha256, classifier),
             )
         if not rows:
             return None
         return Verdict(rows[0].injection, rows[0].sensitive, rows[0].reason, "classifier")
 
-    def put(self, text_sha256: str, model: str, doc_id: str, verdict: Verdict) -> None:
+    def put(self, text_sha256: str, classifier: str, doc_id: str, verdict: Verdict) -> None:
         with self._connect() as conn:
             conn.execute(
                 "insert into security.classifications"
-                " (text_sha256, model, doc_id, injection, sensitive, reason) values (%s, %s, %s, %s, %s, %s)"
-                " on conflict (text_sha256, model) do nothing",
-                (text_sha256, model, doc_id, verdict.injection, verdict.sensitive, verdict.reason),
+                " (text_sha256, classifier, doc_id, injection, sensitive, reason)"
+                " values (%s, %s, %s, %s, %s, %s) on conflict (text_sha256, classifier) do nothing",
+                (text_sha256, classifier, doc_id, verdict.injection, verdict.sensitive, verdict.reason),
             )
 
 
 class TextClassifier(Protocol):
-    model: str
+    version: str
 
     def classify(self, title: str, text: str) -> Verdict: ...
 
@@ -240,11 +242,11 @@ class ContentScreen:
     def classified(self, doc_id: str, title: str, text: str) -> Verdict:
         """The classifier's verdict, from the cache when this text was classified before."""
         key = hashlib.sha256(f"{title}\n{text}".encode()).hexdigest()
-        cached = self._store.get(key, self._classifier.model)
+        cached = self._store.get(key, self._classifier.version)
         if cached is not None:
             return cached
         verdict = self._classifier.classify(title, text)
-        self._store.put(key, self._classifier.model, doc_id, verdict)
+        self._store.put(key, self._classifier.version, doc_id, verdict)
         return verdict
 
     def hits(self, hits: list[SearchHit]) -> list[SearchHit]:

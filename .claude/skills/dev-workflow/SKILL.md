@@ -14,6 +14,7 @@ description: How to set up, lint, type-check, test and run our Python code (src/
 | `src/foo_coworkers/prompts.py`, `prompts/` | every text a model reads (D-54): `mcp/<server>.yaml`, `messages.yaml`, `coworkers/<name>.md`, `evals/judge*.md` | the owner of the code that uses it |
 | `src/foo_coworkers/knowledge/`, `migrations/1xx_*`, `tests/knowledge/` | knowledge layer | WS-1 |
 | `src/foo_coworkers/mcp/`, `migrations/2xx_*`, `tests/mcp/`, `scripts/register_mcp.py` | MCP servers | WS-2 |
+| `src/foo_coworkers/security/`, `src/foo_coworkers/mcp/guard.py`, `prompts/security/`, `migrations/5xx_*`, `tests/security/` | security layer: rate limits, citation check, injection and sensitive-data screening (schema `security`) | WS-7 |
 | `src/foo_coworkers/coworkers/`, `src/foo_coworkers/observability/`, `templates/`, `evals/`, `migrations/3xx_*`, `tests/coworkers/`, `docker-compose.langfuse.yml` | coworkers, scheduler, Langfuse, evals | WS-3 |
 
 ## Commands (from the project root)

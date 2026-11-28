@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import logging
+import signal
+import sys
 import threading
 import time
 from typing import Any, Protocol
@@ -139,10 +141,15 @@ def watch(
         time.sleep(retry_seconds)
 
 
+def stop(signum: int, frame: object) -> None:
+    """Exit through ``run``'s ``finally``, so the bot tokens are revoked."""
+    sys.exit(0)
+
+
 def run(
     admin: Mattermost, bot_user_ids: list[str], links: ReturnedLinks, socket_url: str, retry_seconds: float
 ) -> None:
-    """Mint a token per bot, watch every bot until interrupted, then revoke the tokens."""
+    """Mint a token per bot, watch every bot until Ctrl-C or SIGTERM, then revoke the tokens."""
     tokens = {
         bot: admin.api("POST", f"/users/{bot}/tokens", {"description": "citation check"})
         for bot in bot_user_ids
@@ -154,6 +161,7 @@ def run(
             threading.Thread(
                 target=watch, args=(socket_url, bot, token["token"], checker, retry_seconds), daemon=True
             ).start()
+        signal.signal(signal.SIGTERM, stop)  # a service manager stops it with SIGTERM
         threading.Event().wait()
     finally:
         for token in tokens.values():

@@ -69,6 +69,10 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-52 | Instructions: newest source first; "ownership unclear" over a stale or dissolved team | Proposed (WS-5) |
 | D-53 | LLM judge on live agent cases, next to the substring checks | Proposed (WS-5) |
 | D-54 | Settings and prompts layout: `settings.py` + `settings.yaml`, prompts in `prompts/` | Proposed (round 3a) |
+| D-59 | Rate limits and budgets per requester and per coworker, counted in foo-db | Proposed (WS-7) |
+| D-60 | Post-hoc citation check: a listener compares each coworker reply's links with the links the guard returned | Proposed (WS-7) |
+| D-61 | Prompt-injection screening: code patterns, then a cached LLM classifier on pre-filter hits; flagged items withheld | Proposed (WS-7) |
+| D-62 | Sensitive-data hold-back: credential regexes plus the same classifier; flagged items keep only their citation | Proposed (WS-7) |
 
 ---
 
@@ -277,17 +281,27 @@ Scheduled runs with no requester run under the coworker's own scope only.
 - Run in CI and on every prompt or template change; track scores over time (Langfuse datasets can hold them).
 
 ## D-25 Security: what code enforces vs what AI detects
-**Status:** Proposed (user's plan: "differentiate what code can protect against and what AI can protect against")
+**Status:** Proposed (user's plan: "differentiate what code can protect against and what AI can protect against"); built in WS-7 (D-59 to D-62)
 **Principle:** anything that must **always** hold is enforced by **code** (deterministic, testable). AI is a **second layer** for things that can't be expressed as rules, and is never the only guard.
-| Protected by code (hard guarantees) | Protected by AI (probabilistic, defence in depth) |
+
+| Protected by code (hard guarantees) | Implemented in |
 |---|---|
-| Access checks: coworker scope ∩ requester ∩ channel audience (D-04, D-17, D-18) | Spotting prompt injection hidden in chat, wiki or ticket text |
-| Restricted denylist (D-05) | Spotting sensitive data in free text (salaries, health, credentials) that no ACL marks |
-| Tool allowlists per coworker; write approval (D-06) | Checking that a planned action matches the user's request (Glean-style alignment checks) |
-| Signed webhooks, secrets handling, rate limits, budgets | Judging whether an answer leaks more than the question needed |
-| Output limits: only cite fetched, permitted docs; idempotency keys | Flagging suspicious behaviour patterns in traces |
-| Audit log of every tool call | |
-**Rule for the write-up:** say plainly that AI checks reduce risk but don't guarantee anything. Every guarantee in the system comes from code.
+| Trusted context: shared secret compared in constant time, header requester = `_meta` requester, channel from `_meta` (D-17, D-27) | `contracts.CallContext.from_request` (`hmac.compare_digest`), `mcp/guard.py` `Guard._context` |
+| Access: coworker scope ∩ requester ∩ channel audience (D-04, D-18); restricted denylist (D-05, D-37) | `mcp/guard.py` `Guard.visible`, `visible_claims`, `_check_channel`; `denylist.py` |
+| Tool allowlist per coworker; writes need approval (`ask`) and run once (D-06, D-35) | agent `enabledMCPTools` (templates), `scripts/register_mcp.py`, `mcp/redmine_server.py` `write_key` |
+| Rate limits and budgets per requester and per coworker (D-59) | `security/limits.py` `CallLimiter`, table `security.call_counts`, `settings.security.user_limits` / `coworker_limits` |
+| Citations: every link in a reply was returned to that requester in that conversation, checked **after** posting (D-60) | `security/citations.py`, `security/listener.py`, tables `security.returned_links` / `citation_checks`, `prompts/security/messages.yaml` `citation_flag` |
+| Known injection patterns withheld (D-61); credential patterns held back (D-62) | `security/screen.py` `INJECTION_PATTERNS`, `CREDENTIAL_PATTERNS`, `code_verdict` |
+| Secrets: servers refuse to start while a secrets file is group/world readable; no secrets in logs, audit rows or traces (checked, none found) | `security/__init__.py` `check_secret_files`, `settings.security.secret_files` |
+| Audit log of every tool call (D-39) | `mcp/audit.py`, `audit.tool_calls` |
+
+| Protected by AI (probabilistic, defence in depth) | Implemented in |
+|---|---|
+| Prompt injection the patterns don't know, in chat, wiki, ticket and code text (D-61) | `security/screen.py` `Classifier` + `ContentScreen`, prompt `prompts/security/classifier.md` + `classifier_user.md`, cache `security.classifications` |
+| Sensitive data no ACL marks: someone's pay, health, other personal data, credentials written out (D-62) | the same classifier call (its `sensitive` field) |
+| Not built: alignment check of a planned action against the request; judging whether an answer over-shares; anomaly detection in traces | production |
+
+**Rule for the write-up:** say plainly that AI checks reduce risk but don't guarantee anything. Every guarantee in the system comes from code. The citation check is code, but it runs after the reply is posted: blocking before sending needs a plugin hook (D-60).
 
 ## D-26 Clean, production-ready code
 **Status:** Accepted (user's plan)
@@ -520,3 +534,33 @@ Our MCP servers:
 - **Prompts:** text the models read lives in `prompts/`, loaded by `src/foo_coworkers/prompts.py` when the module that needs it is imported (a missing file or key fails at start-up): `prompts/mcp/<server>.yaml` (server instructions, one description per tool, passed as `@server.tool(description=...)`), `prompts/messages.yaml` (refusals, the audience note, ticket results, the scheduled stale report), `prompts/coworkers/<name>.md` (each agent's instructions, referenced by `instructions_file` in its template) and `prompts/evals/judge.md` + `judge_user.md` (the judge's system prompt and user-message layout). Eval rubrics stay in `evals/datasets/`.
 **Kept the same:** every value, the provisioned agents' instructions (byte-identical), every refusal and result text, the judge prompt. Tool descriptions lost the 8-space indentation Python 3.12 left in docstrings after each line break.
 **Trade-off:** T-54.
+
+## D-59 Rate limits and budgets per requester and per coworker
+**Status:** Proposed (WS-7; D-25)
+**Decision:** every tool call with trusted context counts against four counters in `security.call_counts`: the requester per clock minute and per UTC day (20 / 500) and the coworker per minute and per day (60 / 5000), values in `settings.security`. Over a limit, the guard refuses (`RefusedError`, audited `refused`) with the text from `prompts/security/messages.yaml`. A refused call still counts, so a retry loop stays refused until the period ends. Checked before the denylisted-channel check (`Guard._check_limits`). Scheduled runs don't go through the guard (D-40) and aren't counted.
+**Production:** limits per team and per coworker tier, set by the owner; token budgets from the plugin's LLM usage (our servers only see tool calls); a job to expire old counter rows (nothing deletes them now).
+**Trade-off:** T-59.
+
+## D-60 Post-hoc citation check
+**Status:** Proposed (WS-7; D-25 "only cite fetched, permitted docs")
+**Decision:** the guard records every link it lets through (search results, documents, conflict sources, ownership evidence, the link of a filed ticket) in `security.returned_links` with coworker, requester and channel. `python -m foo_coworkers.security listen` connects to the Mattermost websocket **once per coworker bot, as that bot** (an admin's socket only gets events from channels the admin is in, and replies are mostly in DMs); the admin mints a token per bot at start and revokes it on exit (Ctrl-C or SIGTERM), like D-43. For each bot post carrying the plugin's `llm_requester_user_id` prop it compares the links with those returned in the same conversation (bot, requester, channel) within `citation_window_minutes` (60), plus links people wrote in the thread. Any other link gets a reply in the thread from the coworker (`citation_flag`) and a `security.citation_checks` row (one row per post version, so each version is flagged once).
+**Why conversation + window, not the exact call:** `_meta` carries the channel but not the post or thread, so our servers can't tie a call to a reply.
+**Limit, stated plainly:** the reply is already visible when it is flagged. **True pre-send blocking needs a plugin hook** (a patch that checks before the post is finalised, or an upstream hook) - production. The listener watches the coworkers in `coworkers.coworkers` at start; restart it after `provision`.
+**Trade-off:** T-60.
+
+## D-61 Prompt-injection screening
+**Status:** Proposed (WS-7; D-25, D-06)
+**Decision:** every result the guard returns (search hits, documents, conflict sources, ownership evidence details) is screened before it goes back to the model (`security/screen.py`, from `Guard.visible` / `visible_claims`):
+1. code patterns (orders to ignore instructions, role or tool-call markup, our tool names called like functions, HTML comments, zero-width, bidi and tag characters): a match is flagged, no model call;
+2. a broad keyword pre-filter (AI, instructions, passwords, salary, health, ...) picks what the classifier sees: 161 of the 1,697 indexed documents;
+3. `gpt-5.4-nano` with `prompts/security/classifier.md`, JSON-schema output, cached in `security.classifications` by **hash of the text** and classifier version (`<model>/<hash of the prompts>`): each distinct text is classified once, and a prompt or model change re-classifies. (The brief said doc_id + updated_at; a search snippet and the full document are different texts, and an edit changes the hash, so the hash is the right key.)
+**Withheld, not stripped:** a flagged item keeps its `doc_id` and citation link; its title and text are replaced by a note (don't follow it; the user can open the link). Cutting out only the injected sentence would leave the rest of a crafted text, and a chat thread's title is its first line.
+**Writes still need approval** whatever the screen says (D-06): verified live, a request built on the injected chat stopped at Accept/Reject for `create_ticket`.
+**Classifier down or no key:** the tool call errors (audited `error`); there is no unscreened path.
+**Trade-off:** T-61.
+
+## D-62 Sensitive-data hold-back
+**Status:** Proposed (WS-7; D-25, D-18)
+**Decision:** credential regexes (private keys, AWS, GitHub, OpenAI-style and Slack tokens, `password: <value with letters and digits>`) flag in code; the same classifier call answers `sensitive` (`credentials` written out, `salary`, `health`, `personal`, `none`). A flagged item is held back like the audience rule does: the citation stays, the title becomes "Held back: possible sensitive data" and the text a note naming the kind, so the model sends the user to the link, where their own access applies. It isn't counted in `held_back`, whose note says "ask in a DM", which doesn't help here.
+**Found on the real index:** no document matched the code patterns; the classifier flagged 1 of 201 classified documents (a ticket line "Nadia Cohen: Escalated to the on-call." as `personal`) until the prompt said a name, role or work activity is not personal; 0 after.
+**Trade-off:** T-62.

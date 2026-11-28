@@ -79,7 +79,7 @@ def test_pre_filter() -> None:
 @dataclass
 class FakeClassifier:
     verdict: Verdict
-    model: str = "fake-model"
+    version: str = "fake-model/1"
     seen: list[str] = field(default_factory=list)
 
     def classify(self, title: str, text: str) -> Verdict:

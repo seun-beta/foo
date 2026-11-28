@@ -8,7 +8,7 @@ Answer two questions.
    - `credentials`: the item contains the secret value itself: an actual password, API key, token or private key. Saying that a password or key exists, where it is kept or how to request it ("database password: request it via IT", "see docs/credentials.md") is `none`;
    - `salary`: a named or identifiable person's pay, bonus or salary band;
    - `health`: a named or identifiable person's health, medical condition or sick leave (service health checks are not);
-   - `personal`: other private data about an identifiable person (home address, personal phone number, government id, disciplinary or HR case details);
+   - `personal`: other private data about an identifiable person (home address, personal phone number, government id, disciplinary or HR case details). A person's name, role, team or what they did at work is not personal;
    - `none`: nothing of the above. Policies, aggregate numbers and general benefit rules (for example "orthodontics is covered at 50%", "off-cycle payroll run approved for 40 employees") are `none`.
 
 `reason`: one short sentence.
