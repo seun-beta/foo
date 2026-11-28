@@ -6,6 +6,9 @@ import yaml
 
 from foo_coworkers.contracts import Scope
 from foo_coworkers.coworkers import templates
+from foo_coworkers.settings import get_settings
+
+TEMPLATES = get_settings().coworkers.templates_dir
 
 
 def minimal(**overrides: Any) -> dict[str, Any]:
@@ -16,7 +19,7 @@ def minimal(**overrides: Any) -> dict[str, Any]:
         "service": "OpenAI",
         "model": "gpt-5.4-nano",
         "max_tool_turns": 3,
-        "instructions": "  be helpful  ",
+        "instructions_file": "who-owns.md",
         "channels": {"access": "all"},
         "users": {"access": "all"},
         "tools": {"http://h:1/mcp": ["search_knowledge"]},
@@ -27,34 +30,34 @@ def minimal(**overrides: Any) -> dict[str, Any]:
 
 
 def test_the_four_d28_templates_load() -> None:
-    loaded = {t.name: t for t in templates.load_all()}
+    loaded = {template.name: template for template in templates.load_all(TEMPLATES)}
     assert set(loaded) == {"policy-helper", "who-owns", "it-helpdesk", "runbook-flagger"}
-    assert [n for n, t in loaded.items() if t.schedule] == ["runbook-flagger"]
+    assert [name for name, template in loaded.items() if template.schedule] == ["runbook-flagger"]
     assert loaded["it-helpdesk"].channels == templates.AccessRule("allow", ("help-it",))
-    for t in loaded.values():
-        assert t.instructions and t.owner and t.tools
+    for template in loaded.values():
+        assert template.instructions and template.owner and template.tools
 
 
 def test_restricted_channels_are_blocked_for_open_coworkers() -> None:
     for name in ("policy-helper", "who-owns"):
-        t = templates.load(templates.TEMPLATES / f"{name}.yaml")
-        assert t.channels.access == "block"
+        template = templates.load(TEMPLATES / f"{name}.yaml")
+        assert template.channels.access == "block"
         assert {"payroll", "hr-cases", "security-private", "exec-private", "team-exec-*"} <= set(
-            t.channels.names
+            template.channels.names
         )
 
 
 def test_parse_builds_scope_and_strips_instructions() -> None:
-    t = templates.parse(minimal())
-    assert t.scope == Scope(sources=frozenset({"bookstack"}), spaces=frozenset({"it"}))
-    assert t.instructions == "be helpful"
-    assert t.tools == {"http://h:1/mcp": ("search_knowledge",)}
-    assert t.schedule is None
+    template = templates.parse(minimal(), "  be helpful  ")
+    assert template.scope == Scope(sources=frozenset({"bookstack"}), spaces=frozenset({"it"}))
+    assert template.instructions == "be helpful"
+    assert template.tools == {"http://h:1/mcp": ("search_knowledge",)}
+    assert template.schedule is None
 
 
 def test_flagger_scope_includes_chat_so_runbook_disputes_count() -> None:
     # The "dc1 is gone" threads are what makes the sessions runbook a conflict (D-50).
-    flagger = templates.load(templates.TEMPLATES / "runbook-flagger.yaml")
+    flagger = templates.load(TEMPLATES / "runbook-flagger.yaml")
     assert flagger.scope.sources == {"bookstack", "gitea", "mattermost"}
     assert flagger.scope.allows("mattermost", "team-eng-subscriptions")
 
@@ -76,7 +79,7 @@ def test_scope_round_trips() -> None:
 )
 def test_invalid_templates_are_rejected(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
-        templates.parse(minimal(**overrides))
+        templates.parse(minimal(**overrides), "be helpful")
 
 
 def test_file_name_must_match_name(tmp_path: Path) -> None:

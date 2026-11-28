@@ -1,0 +1,9 @@
+# What the model reads from the foo-redmine MCP server: the server's instructions and
+# one description per tool. Loaded by src/foo_coworkers/prompts.py.
+instructions: >-
+  File Redmine tickets on behalf of the user who asked.
+
+tools:
+  create_ticket: |-
+    File a Redmine ticket as the user who asked. ``project`` is the Redmine project
+    identifier (for example ``it``). The user must approve the call first.

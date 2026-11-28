@@ -41,7 +41,7 @@ class FakeAccess:
         return PUBLIC in visibility or bool(self.principals.get(username, frozenset()) & visibility)
 
     def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
-        return all(self.can_read(r, visibility) for r in readers)
+        return all(self.can_read(reader, visibility) for reader in readers)
 
 
 @dataclass
@@ -56,31 +56,32 @@ class FakeIndex:
         readable = ctx.is_scheduled or self.access.can_read(ctx.username, hit.visibility)
         return readable and scope.allows(hit.source, hit.container)
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int = 8) -> list[SearchHit]:
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
         words = query.lower().split()
         found = [
-            d
-            for d in self.docs
-            if self._allowed(d, ctx, scope) and any(w in (d.title + " " + d.snippet).lower() for w in words)
+            doc
+            for doc in self.docs
+            if self._allowed(doc, ctx, scope)
+            and any(word in (doc.title + " " + doc.snippet).lower() for word in words)
         ]
-        return found[:k]
+        return found[:limit]
 
     def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         found = []
-        for c in self.conflict_list:
-            hits = tuple(h for h in c.hits if self._allowed(h, ctx, scope))
-            if topic.lower() in c.topic.lower() and hits:
-                found.append(Conflict(c.topic, hits, c.summary))
+        for conflict in self.conflict_list:
+            hits = tuple(hit for hit in conflict.hits if self._allowed(hit, ctx, scope))
+            if topic.lower() in conflict.topic.lower() and hits:
+                found.append(Conflict(conflict.topic, hits, conflict.summary))
         return found
 
     def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
-        found = [d for d in self.docs if d.stale and self._allowed(d, ctx, scope)]
-        return sorted(found, key=lambda d: d.updated_at)
+        found = [doc for doc in self.docs if doc.stale and self._allowed(doc, ctx, scope)]
+        return sorted(found, key=lambda doc: doc.updated_at)
 
     def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
-        for d in self.docs:
-            if d.doc_id == doc_id and self._allowed(d, ctx, scope):
-                return d
+        for doc in self.docs:
+            if doc.doc_id == doc_id and self._allowed(doc, ctx, scope):
+                return doc
         raise KeyError(doc_id)
 
 

@@ -9,8 +9,9 @@ description: How to set up, lint, type-check, test and run our Python code (src/
 | Path | What | Owner |
 |---|---|---|
 | `src/foo_coworkers/contracts.py` | shared types and Protocols | **lead only** |
-| `src/foo_coworkers/settings.py` | settings (pydantic-settings); each WS adds fields in its marked section | lead + marked sections |
-| `src/foo_coworkers/db.py` | foo-db connection + migrations runner | lead |
+| `src/foo_coworkers/settings.py`, `settings.yaml` | every setting: types and sections in `settings.py`, values in `settings.yaml` (D-54) | lead + each WS's own section |
+| `src/foo_coworkers/db.py` | foo-db connection, named-row queries (`fetch_rows`, `fetch_values`, `fetch_value`), migrations runner | lead |
+| `src/foo_coworkers/prompts.py`, `prompts/` | every text a model reads (D-54): `mcp/<server>.yaml`, `messages.yaml`, `coworkers/<name>.md`, `evals/judge*.md` | the owner of the code that uses it |
 | `src/foo_coworkers/knowledge/`, `migrations/1xx_*`, `tests/knowledge/` | knowledge layer | WS-1 |
 | `src/foo_coworkers/mcp/`, `migrations/2xx_*`, `tests/mcp/`, `scripts/register_mcp.py` | MCP servers | WS-2 |
 | `src/foo_coworkers/coworkers/`, `src/foo_coworkers/observability/`, `templates/`, `evals/`, `migrations/3xx_*`, `tests/coworkers/`, `docker-compose.langfuse.yml` | coworkers, scheduler, Langfuse, evals | WS-3 |
@@ -27,13 +28,17 @@ docker exec -it takehome-foo-db-1 psql -U foo -d foo
 ```
 - **Knowledge layer (WS-1):** `uv run python -m foo_coworkers.knowledge crawl --full` (~2 min first time, ~1 min after: unchanged items aren't re-embedded) or `--incremental` (~15s). Try it: `... search "<q>" --as lee.kowalski`, `... conflicts "<topic>" --as ...`, `... who-owns billing --as ada.ali`. `tests/knowledge` runs one real full crawl into a throwaway database per session (~2.5 min); it needs the stack up.
 
-- Ownership evidence and signals are derived at the end of a crawl. After changing `ownership.py` or `signals.py`, the shared index only shows the change after a crawl (or `ownership.rebuild(conn, now)` / `signals.refresh(conn, now)`); `tests/knowledge` always crawls fresh, so it sees it at once. Search, conflicts and claim sorting run at query time and need nothing.
+- Ownership evidence and signals are derived at the end of a crawl. After changing `ownership.py` or `signals.py` (or their settings), the shared index only shows the change after a crawl (or `ownership.rebuild(conn, now, settings.ownership)` / `signals.refresh(conn, now, settings.knowledge)`); `tests/knowledge` always crawls fresh, so it sees it at once. Search, conflicts and claim sorting run at query time and need nothing.
 - In a worktree agent, some compound shell commands (heredocs piped into an interpreter, shell functions) may be refused by the isolation check: run plain commands, and write scratch scripts with the Write tool.
 - If your shell has `VIRTUAL_ENV` set (pyenv), uv prints a warning and ignores it; harmless. `unset VIRTUAL_ENV` silences it.
 - New dependency: `uv add <pkg>` (or `uv add --dev`). Mention it in your report; the lead re-locks `uv.lock` on merge.
 
-## Settings and secrets
-- `Settings` reads `FOO_*` env vars, `.env` (holds `OPENAI_API_KEY`) and **`.local/settings.env`** (gitignored; admin passwords, BookStack token, Redmine admin API key, `FOO_MCP_SHARED_SECRET`). Use `get_settings()`.
+## Settings and secrets (D-54)
+- **Every setting lives in `src/foo_coworkers/settings.py`** (names, types, sections) **with its value in `settings.yaml`** at the repo root (committed, no secrets). No tuning constants in modules: a number or name someone might change (weights, limits, timeouts, model names, ports, the denylist) goes in `settings.yaml` with a comment. What stays in code: regexes, SQL, protocol constants (`MCP_SECRET_HEADER`, `META_PREFIX`, the APIs' page-size limits in `knowledge/clients.py`) and `embed.DIMENSIONS` (tied to a migration; `Embedder` refuses a model of another size at start-up).
+- Sections: top level (URLs, admin usernames, `db_url`, secrets), `knowledge` (embedding, chunking, ranking, conflicts), `ownership` (weights, half-life, factors), `mcp` (hosts, ports, timeouts), `coworkers` (templates dir, scheduler poll), `evals` (judge model, chat polling, report widths), `denylist` (D-05; provenance in the comments).
+- Code calls `get_settings()` at entry points (`main()`, `build()`, CLIs) and passes the section down: `PgKnowledgeIndex(..., settings.knowledge)`, `PgOwnershipGraph(conn, settings.ownership)`, `crawl(..., settings, full=...)`, `templates.load_all(settings.coworkers.templates_dir)`. Pure functions take the values they need as arguments.
+- Secrets come from `.env` (`OPENAI_API_KEY`) and **`.local/settings.env`** (gitignored; admin passwords, BookStack token, Redmine admin API key, `FOO_MCP_SHARED_SECRET`, Langfuse keys, `FOO_MM_USER_PASSWORD`); nothing else belongs there.
+- Priority: environment > `.env` / `.local/settings.env` > `settings.yaml`. Override one value with `FOO_<NAME>` (top level) or `FOO_<SECTION>__<NAME>` (`FOO_KNOWLEDGE__RRF_K=70`, `FOO_MCP__KNOWLEDGE_PORT=8792` for a test server). A misspelt key in a section of `settings.yaml` is an error; a value missing from every source stops start-up.
 - A fresh git worktree has **no `.local/` or `.env`**: copy them from the main checkout (`cp -R ../../.local ../../.env .` or the absolute path of the main repo).
 - Redmine admin API key: created on first read of `GET /my/account.json` as admin (there was none in the seed).
 
@@ -41,7 +46,7 @@ docker exec -it takehome-foo-db-1 psql -U foo -d foo
 - `pgvector/pgvector:pg16`, `localhost:5433`, db/user/password `foo`/`foo`/`foopass`, volume `foodb`. Resetting our data alone: `docker compose -p takehome rm -sf foo-db && docker volume rm takehome_foodb` (never `down -v`, which wipes the customer's systems too).
 - Schemas: `knowledge` (WS-1, `1xx`), `audit` (WS-2, `2xx`), `coworkers` (WS-3, `3xx`). Each stream's first migration creates its schema. `000_extensions.sql` enables `vector`.
 - Migrations: plain SQL, `migrations/NNN_name.sql`, run in name order, one transaction each, recorded in `public.schema_migrations`, never re-run. Don't edit an applied migration; add a new one.
-- Tests that need a database: create a throwaway database (see `tests/test_db.py` `scratch_db`).
+- Tests that need a database: the `scratch_db` fixture in `tests/conftest.py` (a throwaway database, dropped afterwards); `tests/coworkers` adds `db` (migrated).
 
 ## Coworkers, scheduler, evals (WS-3)
 ```sh
@@ -64,12 +69,12 @@ docker compose -f docker-compose.langfuse.yml up -d --wait     # optional: trace
 uv run python -m evals.demo
 ```
 - Re-posting this week's scheduler report: delete its row in `coworkers.scheduled_runs` first (the run key stops repeats by design).
-- Templates: `templates/<name>.yaml`, file name = agent username. Tool grants are keyed by the MCP server's **base URL** as registered in the plugin (`http://host.docker.internal:8790/mcp`). Channel names (globs allowed) must match a real channel or `provision` fails.
+- Templates: `templates/<name>.yaml`, file name = agent username; the agent's instructions are in `prompts/coworkers/<name>.md` (`instructions_file:` in the template). Tool grants are keyed by the MCP server's **base URL** as registered in the plugin (`http://host.docker.internal:8790/mcp`). Channel names (globs allowed) must match a real channel or `provision` fails.
 - `provision` needs foo-db migrated (`coworkers` schema) and the scheduler's target channel to exist (`ws3-scheduler-test`, team `foo`).
 - Evals run against the real knowledge layer (`foo_coworkers.knowledge.build`), so they need a crawled index; live evals log in as seeded employees with `FOO_MM_USER_PASSWORD`.
 - Tests that touch tracing use the `spans` fixture in `tests/coworkers/conftest.py`, so they never call Langfuse.
 - `--live` also runs the LLM judge (`evals/judge.py`, `gpt-5.4-mini`, `OPENAI_API_KEY`, D-53): every agent case needs a `rubric`, and passes only if the substring checks and the judge both pass. Write rubrics that name the expected link and facts; a vague rubric lets the judge pass weak answers. Substring checks treat `’` as `'` (the models write "can’t").
-- After editing a template's instructions, re-run `provision` before a live eval; the plugin uses what was last provisioned.
+- After editing a coworker's instructions (`prompts/coworkers/<name>.md`), re-run `provision` before a live eval; the plugin uses what was last provisioned.
 - Scratch scripts outside the repo that `import evals` need `PYTHONPATH=.` (only `src/` is installed).
 - `evals run` prints each case's detail cut to 150 characters, so a live failure doesn't show the whole reply. Read it in Langfuse, or ask again: `from evals.chat import ask; ask(user, coworker, question)` (and `evals.judge.judge(question, reply, rubric)`).
 - **After merging a knowledge-layer change (lead):** run `crawl --incremental` (rebuilds derived signals and ownership evidence), kill and restart both MCP servers from the main checkout (`nohup uv run python -m foo_coworkers.mcp.knowledge_server > .local/mcp_knowledge.log 2>&1 &`, the same for `redmine_server` → `.local/mcp_redmine.log`), then `register_mcp.py` and `provision`. The servers load the knowledge code once at start.
@@ -92,6 +97,7 @@ MCP servers 8790–8799 (spike stub 8787) · Langfuse UI 3001 · OTel collector 
 
 ## Rules
 - Simple, verified code (CLAUDE.md, D-26): no fallbacks, no backward compatibility, missing trusted context → refuse.
-- `ruff` + `mypy` + `pytest` clean before committing.
+- `ruff` + `mypy` + `pytest` clean before committing. Ruff selects `E F I B UP SIM PLC0415 N C90 RET PIE` with `max-complexity = 8`: imports at the top only (no `# noqa` for imports), PEP 8 names (exceptions end in `Error`), short functions.
+- The user's code style rules (round 3a): clear names (no single letters, no `row[4]`: query with `db.fetch_rows(conn, <dataclass>, ...)` or `fetch_values`), every setting in `settings.py`/`settings.yaml`, no prompt text in Python (put it in `prompts/`), lookup tables or one function per case instead of `if/elif` chains on a type.
 - Commits: plain messages. **No Claude attribution of any kind** (no `Co-Authored-By`, no "Generated with").
 - Never commit `.local/` or `.env`.

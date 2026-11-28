@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -25,11 +26,17 @@ from foo_coworkers.settings import get_settings
 READ = "auto_run_everywhere"
 WRITE = "ask"
 
-# name -> (port setting, {tool: policy})
-SERVERS: dict[str, tuple[str, dict[str, str]]] = {
-    "foo-knowledge": (
-        "mcp_knowledge_port",
-        {
+
+@dataclass(frozen=True)
+class Server:
+    port: str  # the name of its port in settings.mcp
+    tools: dict[str, str]  # tool -> approval policy
+
+
+SERVERS: dict[str, Server] = {
+    "foo-knowledge": Server(
+        port="knowledge_port",
+        tools={
             "search_knowledge": READ,
             "find_conflicts": READ,
             "get_document": READ,
@@ -37,20 +44,20 @@ SERVERS: dict[str, tuple[str, dict[str, str]]] = {
             "route_request": READ,
         },
     ),
-    "foo-redmine": ("mcp_redmine_port", {"create_ticket": WRITE}),
+    "foo-redmine": Server(port="redmine_port", tools={"create_ticket": WRITE}),
 }
 
 SECRET_HEADER = "X-Foo-Mcp-Key"
 
 
 def server_url(name: str) -> str:
-    settings = get_settings()
-    port = getattr(settings, SERVERS[name][0])
-    return f"http://{settings.mcp_public_host}:{port}/mcp"
+    mcp = get_settings().mcp
+    port = getattr(mcp, SERVERS[name].port)
+    return f"http://{mcp.public_host}:{port}/mcp"
 
 
 def our_entry(name: str, existing: dict[str, Any] | None, secret: str, enabled: bool) -> dict[str, Any]:
-    tools = SERVERS[name][1]
+    tools = SERVERS[name].tools
     return {
         "id": existing["id"] if existing else "",
         "name": name,
@@ -64,8 +71,11 @@ def our_entry(name: str, existing: dict[str, Any] | None, secret: str, enabled: 
 def with_our_servers(config: dict[str, Any], secret: str, enabled: bool) -> dict[str, Any]:
     """The config with our entries added or replaced; every other entry unchanged."""
     servers = config["mcp"]["servers"] or []
-    by_name = {s["name"]: s for s in servers}
-    updated = [our_entry(s["name"], s, secret, enabled) if s["name"] in SERVERS else s for s in servers]
+    by_name = {server["name"]: server for server in servers}
+    updated = [
+        our_entry(server["name"], server, secret, enabled) if server["name"] in SERVERS else server
+        for server in servers
+    ]
     updated += [our_entry(name, None, secret, enabled) for name in SERVERS if name not in by_name]
     return {**config, "mcp": {**config["mcp"], "servers": updated}}
 
@@ -80,7 +90,7 @@ def plugin_client() -> httpx.Client:
     return httpx.Client(
         base_url=settings.mm_url + "/plugins/mattermost-ai",
         headers={"Authorization": "Bearer " + login.headers["Token"], "X-Requested-With": "XMLHttpRequest"},
-        timeout=60,
+        timeout=settings.mcp.register_timeout,
     )
 
 
@@ -93,9 +103,9 @@ def update_config(client: httpx.Client, change: Callable[[dict[str, Any]], dict[
 def main() -> None:
     secret = get_settings().mcp_shared_secret
     client = plugin_client()
-    update_config(client, lambda c: with_our_servers(c, secret, enabled=False))
+    update_config(client, lambda config: with_our_servers(config, secret, enabled=False))
     client.post("/admin/mcp/tools/cache/clear").raise_for_status()
-    update_config(client, lambda c: with_our_servers(c, secret, enabled=True))
+    update_config(client, lambda config: with_our_servers(config, secret, enabled=True))
 
     response = client.get("/admin/mcp/tools")
     response.raise_for_status()
@@ -103,7 +113,7 @@ def main() -> None:
     for server in response.json()["servers"]:
         if server["name"] not in SERVERS:
             continue
-        tools = sorted(t["name"] for t in server.get("tools") or [])
+        tools = sorted(tool["name"] for tool in server.get("tools") or [])
         print(f"{server['name']}: error={server.get('error')!r} tools={tools}")
         ok = ok and not server.get("error")
     sys.exit(0 if ok else 1)

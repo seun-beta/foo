@@ -16,12 +16,9 @@ from typing import Any
 import httpx
 
 from foo_coworkers.contracts import Source
-from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge.clients import Clients, bookstack_pages, get
 from foo_coworkers.knowledge.connectors.base import Check
 from foo_coworkers.knowledge.model import Doc, Identity
-
-EMAIL_DOMAIN = "@foo.example"
 
 
 class BookStack:
@@ -30,19 +27,21 @@ class BookStack:
     def __init__(self, clients: Clients) -> None:
         self.http = clients.bookstack
         self.settings = clients.settings
+        self.denylist = clients.settings.denylist
+        self.email_domain = clients.settings.knowledge.bookstack_email_domain
         self._permission_cache: dict[tuple[str, int], Any] = {}
 
     @cached_property
     def _usernames(self) -> dict[int, str]:
         return {
-            u["id"]: u["email"].removesuffix(EMAIL_DOMAIN)
-            for u in bookstack_pages(self.http, "/users")
-            if u["email"].endswith(EMAIL_DOMAIN)
+            user["id"]: user["email"].removesuffix(self.email_domain)
+            for user in bookstack_pages(self.http, "/users")
+            if user["email"].endswith(self.email_domain)
         }
 
     @cached_property
     def _roles(self) -> list[Any]:
-        return [get(self.http, f"/roles/{r['id']}") for r in bookstack_pages(self.http, "/roles")]
+        return [get(self.http, f"/roles/{role['id']}") for role in bookstack_pages(self.http, "/roles")]
 
     def identity(self) -> Identity:
         identity = Identity()
@@ -55,7 +54,7 @@ class BookStack:
 
     def documents(self, since: datetime | None) -> Iterator[Doc]:
         for page in bookstack_pages(self.http, "/pages"):
-            if page["draft"] or DEFAULT_DENYLIST.blocks("bookstack", page["book_slug"]):
+            if page["draft"] or self.denylist.blocks("bookstack", page["book_slug"]):
                 continue
             if since and datetime.fromisoformat(page["updated_at"]) <= since:
                 continue
@@ -77,15 +76,15 @@ class BookStack:
 
     def visibility(self, page: Any, cache: dict[tuple[str, int], Any]) -> frozenset[str]:
         levels = [("page", page["id"]), ("chapter", page["chapter_id"]), ("book", page["book_id"])]
-        entries = [self._permissions(kind, id_, cache) for kind, id_ in levels if id_]
+        entries = [self._permissions(kind, item_id, cache) for kind, item_id in levels if item_id]
         return frozenset(
             f"bookstack:role:{role['id']}" for role in self._roles if _role_can_view(role, entries)
         )
 
-    def _permissions(self, kind: str, id_: int, cache: dict[tuple[str, int], Any]) -> Any:
-        if (kind, id_) not in cache:
-            cache[(kind, id_)] = get(self.http, f"/content-permissions/{kind}/{id_}")
-        return cache[(kind, id_)]
+    def _permissions(self, kind: str, item_id: int, cache: dict[tuple[str, int], Any]) -> Any:
+        if (kind, item_id) not in cache:
+            cache[(kind, item_id)] = get(self.http, f"/content-permissions/{kind}/{item_id}")
+        return cache[(kind, item_id)]
 
     def check(self, doc_id: str, username: str | None) -> Check:
         page_id = int(doc_id.rsplit(":", 1)[1])
@@ -95,11 +94,11 @@ class BookStack:
         response.raise_for_status()
         page = response.json()
         book = get(self.http, f"/books/{page['book_id']}")
-        if DEFAULT_DENYLIST.blocks("bookstack", book["slug"]):
+        if self.denylist.blocks("bookstack", book["slug"]):
             return "gone"
         if username is None:
             return "ok"
-        roles = _user_roles(self.http, username)
+        roles = _user_roles(self.http, username + self.email_domain)
         return "ok" if roles & self.visibility(page, {}) else "denied"
 
 
@@ -114,9 +113,9 @@ def _role_can_view(role: Any, entries: list[Any]) -> bool:
     return "page-view-all" in role["permissions"]
 
 
-def _user_roles(http: httpx.Client, username: str) -> set[str]:
-    found = get(http, "/users", **{"filter[email]": username + EMAIL_DOMAIN})["data"]
+def _user_roles(http: httpx.Client, email: str) -> set[str]:
+    found = get(http, "/users", **{"filter[email]": email})["data"]
     if not found:
         return set()
     user = get(http, f"/users/{found[0]['id']}")
-    return {f"bookstack:role:{r['id']}" for r in user["roles"]}
+    return {f"bookstack:role:{role['id']}" for role in user["roles"]}

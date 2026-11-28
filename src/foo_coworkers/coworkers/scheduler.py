@@ -23,8 +23,7 @@ from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.coworkers.templates import Schedule, Template
 from foo_coworkers.observability import tracing
-
-POLL_SECONDS = 60
+from foo_coworkers.prompts import MESSAGES
 
 
 def run_key(schedule: Schedule, now: datetime) -> str:
@@ -35,39 +34,36 @@ def run_key(schedule: Schedule, now: datetime) -> str:
 
 def stale_report(hits: list[SearchHit], *, display_name: str) -> str:
     """The message the coworker posts: stale items, oldest first."""
-    stale = sorted((h for h in hits if h.stale), key=lambda h: h.updated_at)
+    stale = sorted((hit for hit in hits if hit.stale), key=lambda hit: hit.updated_at)
     if not stale:
-        return f"**{display_name}: weekly runbook check.** No stale runbooks found."
-    lines = [
-        f"**{display_name}: weekly runbook check.** {len(stale)} runbook(s) look stale. "
-        "Owners, please review and update them. Reply in this thread and @mention me "
-        "to compare a page with the repo's docs/runbook.md.",
-        "",
-        "| Runbook | Owner | Last updated | Why it looks stale |",
-        "|---|---|---|---|",
-    ]
-    for h in stale:
-        reason = (h.stale_reason or "").replace("|", "/")
-        lines.append(
-            f"| [{h.title}]({h.url}) | {h.owner or 'unknown'} | {h.updated_at:%Y-%m-%d} | {reason} |"
+        return MESSAGES.stale_report_none.format(display_name=display_name)
+    rows = [
+        MESSAGES.stale_report_row.format(
+            title=hit.title,
+            url=hit.url,
+            owner=hit.owner or MESSAGES.stale_report_unknown_owner,
+            updated_at=hit.updated_at,
+            reason=(hit.stale_reason or "").replace("|", "/"),
         )
-    return "\n".join(lines)
+        for hit in stale
+    ]
+    intro = MESSAGES.stale_report_intro.format(display_name=display_name, count=len(stale))
+    return "\n".join([intro, "", MESSAGES.stale_report_table, *rows])
 
 
 class BotPoster:
     """Posts as a coworker's bot with a token that lives for one post: the admin mints
     it, the post is made, the token is revoked. No bot secret is stored anywhere."""
 
-    def __init__(self, admin: Mattermost, mm_url: str) -> None:
+    def __init__(self, admin: Mattermost) -> None:
         self.admin = admin
-        self.mm_url = mm_url
 
     def post(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str:
         # Agent bots start with no team; a channel member must be a team member first.
         self.admin.api("POST", f"/teams/{team_id}/members", {"team_id": team_id, "user_id": bot_user_id})
         self.admin.api("POST", f"/channels/{channel_id}/members", {"user_id": bot_user_id})
         token = self.admin.api("POST", f"/users/{bot_user_id}/tokens", {"description": "scheduled post"})
-        bot = Mattermost(self.mm_url, token["token"])
+        bot = self.admin.with_token(token["token"])
         try:
             post = bot.api("POST", "/posts", {"channel_id": channel_id, "message": message})
         finally:
@@ -115,9 +111,9 @@ def run_scheduled(
         metadata={"coworker": config.name, "owner": config.owner, "trigger": "schedule"},
     ) as span:
         wanted = schedule.title_contains.lower()
-        hits = [h for h in index.stale(ctx=ctx, scope=config.scope) if wanted in h.title.lower()]
+        hits = [hit for hit in index.stale(ctx=ctx, scope=config.scope) if wanted in hit.title.lower()]
         readers = access.readers(ctx)
-        visible = [h for h in hits if access.all_can_read(readers, h.visibility)]
+        visible = [hit for hit in hits if access.all_can_read(readers, hit.visibility)]
         message = stale_report(visible, display_name=template.display_name)
         post_id = post(
             bot_user_id=config.bot_user_id,
@@ -127,7 +123,7 @@ def run_scheduled(
         )
         span.update(
             output={"post_id": post_id, "message": message},
-            metadata={"hits": len(hits), "visible": len(visible), "stale": sum(h.stale for h in visible)},
+            metadata={"hits": len(hits), "visible": len(visible), "stale": sum(hit.stale for hit in visible)},
         )
     registry.finish_run(config.name, key, post_id)
     return post_id
@@ -144,12 +140,12 @@ def run_due(
 ) -> list[str]:
     """Run every scheduled template whose current period has no report yet."""
     posted = []
-    for t in templates:
-        if t.schedule is None:
+    for template in templates:
+        if template.schedule is None:
             continue
-        channel = admin.channel(admin.team_id(t.schedule.team), t.schedule.channel)
+        channel = admin.channel(admin.team_id(template.schedule.team), template.schedule.channel)
         post_id = run_scheduled(
-            t,
+            template,
             index=index,
             access=access,
             registry=registry,
@@ -162,10 +158,10 @@ def run_due(
     return posted
 
 
-def loop(run: Callable[[], list[str]]) -> None:
-    """Call ``run`` every minute, forever. One scheduler process at a time: the run key
-    stops repeats after a restart, not two schedulers racing."""
+def loop(run: Callable[[], list[str]], poll_seconds: int) -> None:
+    """Call ``run`` every ``poll_seconds``, forever. One scheduler process at a time: the
+    run key stops repeats after a restart, not two schedulers racing."""
     while True:
         for post_id in run():
             print("posted", post_id, flush=True)
-        time.sleep(POLL_SECONDS)
+        time.sleep(poll_seconds)

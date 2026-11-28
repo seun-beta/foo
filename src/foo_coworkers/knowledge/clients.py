@@ -13,13 +13,18 @@ import httpx
 
 from foo_coworkers.settings import Settings
 
-TIMEOUT = 30.0
+# The largest page each API returns (protocol limits, not tuning).
+MM_PAGE_SIZE = 200
+GITEA_PAGE_SIZE = 50
+BOOKSTACK_PAGE_SIZE = 500
+REDMINE_PAGE_SIZE = 100
 
 
 class Clients:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.mm = httpx.Client(base_url=f"{settings.mm_url}/api/v4", timeout=TIMEOUT)
+        timeout = settings.knowledge.client_timeout
+        self.mm = httpx.Client(base_url=f"{settings.mm_url}/api/v4", timeout=timeout)
         login = self.mm.post(
             "/users/login",
             json={"login_id": settings.mm_admin_user, "password": settings.mm_admin_password},
@@ -29,19 +34,19 @@ class Clients:
         self.gitea = httpx.Client(
             base_url=f"{settings.gitea_url}/api/v1",
             auth=(settings.gitea_admin_user, settings.gitea_admin_password),
-            timeout=TIMEOUT,
+            timeout=timeout,
         )
         self.bookstack = httpx.Client(
             base_url=f"{settings.bookstack_url}/api",
             headers={
                 "Authorization": f"Token {settings.bookstack_token_id}:{settings.bookstack_token_secret}"
             },
-            timeout=TIMEOUT,
+            timeout=timeout,
         )
         self.redmine = httpx.Client(
             base_url=settings.redmine_url,
             headers={"X-Redmine-API-Key": settings.redmine_admin_api_key},
-            timeout=TIMEOUT,
+            timeout=timeout,
         )
 
     def close(self) -> None:
@@ -59,7 +64,7 @@ def mm_pages(client: httpx.Client, endpoint: str, **params: Any) -> list[Any]:
     """Mattermost lists: ``page`` from 0, ``per_page`` up to 200."""
     items: list[Any] = []
     page = 0
-    while batch := get(client, endpoint, page=page, per_page=200, **params):
+    while batch := get(client, endpoint, page=page, per_page=MM_PAGE_SIZE, **params):
         items.extend(batch)
         page += 1
     return items
@@ -69,7 +74,7 @@ def gitea_pages(client: httpx.Client, endpoint: str, **params: Any) -> list[Any]
     """Gitea lists: ``page`` from 1, ``limit`` up to 50."""
     items: list[Any] = []
     page = 1
-    while batch := get(client, endpoint, page=page, limit=50, **params):
+    while batch := get(client, endpoint, page=page, limit=GITEA_PAGE_SIZE, **params):
         items.extend(batch)
         page += 1
     return items
@@ -79,7 +84,7 @@ def bookstack_pages(client: httpx.Client, endpoint: str, **params: Any) -> list[
     """BookStack lists: ``{"data": [...], "total": n}`` with ``count`` and ``offset``."""
     items: list[Any] = []
     while True:
-        body = get(client, endpoint, count=500, offset=len(items), **params)
+        body = get(client, endpoint, count=BOOKSTACK_PAGE_SIZE, offset=len(items), **params)
         items.extend(body["data"])
         if not body["data"] or len(items) >= body["total"]:
             return items
@@ -89,7 +94,7 @@ def redmine_pages(client: httpx.Client, endpoint: str, key: str, **params: Any) 
     """Redmine lists: ``{key: [...], "total_count": n}`` with ``limit`` and ``offset``."""
     items: list[Any] = []
     while True:
-        body = get(client, endpoint, limit=100, offset=len(items), **params)
+        body = get(client, endpoint, limit=REDMINE_PAGE_SIZE, offset=len(items), **params)
         items.extend(body[key])
         if not body[key] or len(items) >= body["total_count"]:
             return items

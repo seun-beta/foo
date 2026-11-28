@@ -42,7 +42,7 @@ class FakeIndex:
     def __init__(self, conflicts: list[Conflict]) -> None:
         self._conflicts = conflicts
 
-    def search(self, query: str, *, ctx: CallContext, scope: Scope, k: int = 8) -> list[SearchHit]:
+    def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
         return []
 
     def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
@@ -83,7 +83,7 @@ CONFLICT_CASE: Case = {"id": "c", "kind": "conflict", "coworker": "runbook-flagg
 
 
 def conflict(*urls: str) -> Conflict:
-    return Conflict(topic="runbook identity", hits=tuple(hit(u) for u in urls), summary="")
+    return Conflict(topic="runbook identity", hits=tuple(hit(url) for url in urls), summary="")
 
 
 def test_conflict_must_name_every_expected_url_in_one_conflict() -> None:
@@ -108,18 +108,18 @@ def test_conflict_forbid_url_fails_on_a_leak_and_allows_no_conflicts() -> None:
 
 def test_ownership_without_expect_owner_rejects_a_stale_best_claim() -> None:
     case = {"id": "o", "entity": "billing", "user": "ada.ali", "stale_owner": "team-atlas"}
-    b = backends(claims=[claim("team-atlas", stale=True), claim("omar.nguyen")])
-    assert not check_ownership(case, b)[0]
-    assert isinstance(b.ownership, FakeGraph) and b.ownership.asked_as == ["ada.ali"]
+    fake = backends(claims=[claim("team-atlas", stale=True), claim("omar.nguyen")])
+    assert not check_ownership(case, fake)[0]
+    assert isinstance(fake.ownership, FakeGraph) and fake.ownership.asked_as == ["ada.ali"]
     assert not check_ownership(case, backends(claims=[claim("team-x", stale=True)]))[0]
     assert check_ownership(case, backends(claims=[claim("team-eng-billing"), claim("team-atlas")]))[0]
     assert check_ownership(case, backends(claims=[]))[0]
 
 
 def test_ownership_default_requester_is_lee() -> None:
-    b = backends(claims=[claim("team-eng-billing")])
-    assert check_ownership({"id": "o", "entity": "billing", "expect_owner": "team-eng-billing"}, b)[0]
-    assert isinstance(b.ownership, FakeGraph) and b.ownership.asked_as == ["lee.kowalski"]
+    fake = backends(claims=[claim("team-eng-billing")])
+    assert check_ownership({"id": "o", "entity": "billing", "expect_owner": "team-eng-billing"}, fake)[0]
+    assert isinstance(fake.ownership, FakeGraph) and fake.ownership.asked_as == ["lee.kowalski"]
 
 
 AGENT_CASE: Case = {
@@ -161,7 +161,7 @@ def test_channel_cases_are_skipped_without_asking(spans: list[tuple[str, dict[st
         raise AssertionError("must not ask")
 
     passed, _ = check_agent(
-        {**AGENT_CASE, "where": "channel"}, Live(ask=never, judge=lambda q, a, r: (True, ""))
+        {**AGENT_CASE, "where": "channel"}, Live(ask=never, judge=lambda question, answer, rubric: (True, ""))
     )
     assert passed is None
     assert spans == []

@@ -2,9 +2,9 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from foo_coworkers.denylist import DEFAULT_DENYLIST
-from foo_coworkers.mcp.guard import Refused
+from foo_coworkers.mcp.guard import RefusedError
 from foo_coworkers.mcp.redmine_server import RedmineError, RedmineTools
+from foo_coworkers.settings import get_settings
 from tests.mcp.conftest import HELP_IT, Env, headers, meta
 
 
@@ -24,12 +24,12 @@ class FakeRedmine:
 
 def make(env: Env) -> tuple[RedmineTools, FakeRedmine]:
     redmine = FakeRedmine()
-    return RedmineTools(env.guard, DEFAULT_DENYLIST, redmine, env.audit), redmine
+    return RedmineTools(env.guard, get_settings().denylist, redmine, env.audit), redmine
 
 
 def test_files_as_the_requesting_user_and_audits(env: Env) -> None:
-    t, redmine = make(env)
-    out = t.create_ticket(headers(), meta(HELP_IT, "O"), "it", "VPN broken", "after update")
+    redmine_tools, redmine = make(env)
+    out = redmine_tools.create_ticket(headers(), meta(HELP_IT, "O"), "it", "VPN broken", "after update")
     assert out == "Filed Ticket #1001: http://redmine/issues/1001"
     assert redmine.created == [("lee.kowalski", "it", "VPN broken")]
     [entry] = env.audit.entries
@@ -41,34 +41,34 @@ def test_files_as_the_requesting_user_and_audits(env: Env) -> None:
 
 
 def test_a_repeated_call_does_not_file_twice(env: Env) -> None:
-    t, redmine = make(env)
-    first = t.create_ticket(headers(), meta(), "it", "VPN broken", "after update")
-    again = t.create_ticket(headers(), meta(), "it", "VPN broken", "after update")
+    redmine_tools, redmine = make(env)
+    first = redmine_tools.create_ticket(headers(), meta(), "it", "VPN broken", "after update")
+    again = redmine_tools.create_ticket(headers(), meta(), "it", "VPN broken", "after update")
     assert len(redmine.created) == 1
     assert again.startswith("Already filed: Ticket #1001") and "1001" in first
-    t.create_ticket(headers(), meta(), "it", "VPN broken", "different text")
+    redmine_tools.create_ticket(headers(), meta(), "it", "VPN broken", "different text")
     assert len(redmine.created) == 2
 
 
 def test_a_failed_write_can_be_retried(env: Env) -> None:
-    t, redmine = make(env)
+    redmine_tools, redmine = make(env)
     redmine.fail_next = True
-    with pytest.raises(Refused, match="Refused by Redmine"):
-        t.create_ticket(headers(), meta(), "it", "VPN", "x")
-    assert t.create_ticket(headers(), meta(), "it", "VPN", "x").startswith("Filed")
-    assert [e.outcome for e in env.audit.entries] == ["refused", "ok"]
+    with pytest.raises(RefusedError, match="Refused by Redmine"):
+        redmine_tools.create_ticket(headers(), meta(), "it", "VPN", "x")
+    assert redmine_tools.create_ticket(headers(), meta(), "it", "VPN", "x").startswith("Filed")
+    assert [entry.outcome for entry in env.audit.entries] == ["refused", "ok"]
 
 
 @pytest.mark.parametrize(("project", "reason"), [("people", "restricted"), ("finance", "may not file")])
 def test_refuses_denylisted_or_out_of_scope_projects(env: Env, project: str, reason: str) -> None:
-    t, redmine = make(env)
-    with pytest.raises(Refused, match=reason):
-        t.create_ticket(headers(), meta(), project, "s", "d")
+    redmine_tools, redmine = make(env)
+    with pytest.raises(RefusedError, match=reason):
+        redmine_tools.create_ticket(headers(), meta(), project, "s", "d")
     assert redmine.created == []
 
 
 def test_refuses_without_context(env: Env) -> None:
-    t, redmine = make(env)
-    with pytest.raises(Refused, match="no trusted"):
-        t.create_ticket(headers(), None, "it", "s", "d")
+    redmine_tools, redmine = make(env)
+    with pytest.raises(RefusedError, match="no trusted"):
+        redmine_tools.create_ticket(headers(), None, "it", "s", "d")
     assert redmine.created == []

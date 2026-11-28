@@ -30,11 +30,12 @@ from foo_coworkers.contracts import (
     SearchHit,
 )
 from foo_coworkers.denylist import Denylist
+from foo_coworkers.prompts import MESSAGES
 
 log = logging.getLogger(__name__)
 
 
-class Refused(ToolError):
+class RefusedError(ToolError):
     """The call is refused. The message goes back to the model."""
 
 
@@ -85,23 +86,23 @@ class Guard:
         meta: Mapping[str, Any] | None,
         arguments: Mapping[str, Any],
     ) -> Iterator[Call]:
-        """Check the context, yield the call, then write its audit row. Raise ``Refused``
+        """Check the context, yield the call, then write its audit row. Raise ``RefusedError``
         inside the block to refuse; any other exception is audited as an error."""
         ctx = self._context(tool, headers, meta)
         try:
             coworker = self._registry.by_bot_user_id(ctx.bot_user_id)
         except KeyError:
             self._record(tool, ctx, arguments, "refused", "unknown coworker bot")
-            raise Refused("Refused: this agent is not a registered coworker.") from None
+            raise RefusedError(MESSAGES.unknown_coworker) from None
         call = Call(tool, ctx, coworker, arguments)
         try:
             self._check_channel(ctx)
             yield call
-        except Refused as e:
-            self._record(tool, ctx, arguments, "refused", str(e))
+        except RefusedError as error:
+            self._record(tool, ctx, arguments, "refused", str(error))
             raise
-        except Exception as e:
-            self._record(tool, ctx, arguments, "error", repr(e))
+        except Exception as error:
+            self._record(tool, ctx, arguments, "error", repr(error))
             raise
         self._record(tool, ctx, arguments, "ok", call.detail, tuple(call.doc_ids))
 
@@ -133,7 +134,9 @@ class Guard:
         shown: list[OwnerClaim] = []
         held_back = 0
         for claim in claims:
-            evidence = tuple(e for e in claim.evidence if self._access.all_can_read(readers, e.visibility))
+            evidence = tuple(
+                item for item in claim.evidence if self._access.all_can_read(readers, item.visibility)
+            )
             held_back += len(claim.evidence) - len(evidence)
             if evidence:
                 shown.append(replace(claim, evidence=evidence))
@@ -146,10 +149,10 @@ class Guard:
             return CallContext.from_request(
                 headers or {}, meta, secret=self._secret, lookup_username=self._directory.username
             )
-        except (ContextError, KeyError) as e:
+        except (ContextError, KeyError) as error:
             # No trusted context, so no audit row (AuditEntry needs one): log it instead.
-            log.warning("refused %s: no trusted context: %r", tool, e)
-            raise Refused("Refused: this call has no trusted Mattermost context.") from None
+            log.warning("refused %s: no trusted context: %r", tool, error)
+            raise RefusedError(MESSAGES.no_trusted_context) from None
 
     def _check_channel(self, ctx: CallContext) -> None:
         if ctx.channel_type == "D":
@@ -157,9 +160,9 @@ class Guard:
         try:
             name = self._directory.channel_name(ctx.channel_id)
         except KeyError:
-            raise Refused("Refused: unknown channel.") from None
+            raise RefusedError(MESSAGES.unknown_channel) from None
         if self._denylist.blocks("mattermost", name):
-            raise Refused("Refused: AI tools may not be used in this channel (restricted).")
+            raise RefusedError(MESSAGES.restricted_channel)
 
     def _record(
         self,
@@ -177,8 +180,5 @@ def audience_note(ctx: CallContext, held_back: int) -> str:
     """What to tell the model about results held back for this audience (D-18)."""
     if not held_back:
         return ""
-    where = "public channel" if ctx.channel_type == "O" else "channel"
-    return (
-        f"{held_back} more result(s) exist that not everyone in this {where} can see, so they are "
-        "not shown here. Tell the user to ask in a direct message with this assistant to see them."
-    )
+    where = MESSAGES.audience_where[ctx.channel_type]
+    return MESSAGES.audience_note.format(held_back=held_back, where=where)

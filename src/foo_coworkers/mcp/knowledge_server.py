@@ -15,12 +15,12 @@ from mcp.server.mcpserver import Context, MCPServer
 from foo_coworkers.contracts import KnowledgeIndex, OwnerClaim, OwnershipGraph, SearchHit
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
-from foo_coworkers.denylist import DEFAULT_DENYLIST
 from foo_coworkers.knowledge import build
 from foo_coworkers.mcp.audit import AuditStore
-from foo_coworkers.mcp.guard import Guard, Refused, audience_note
+from foo_coworkers.mcp.guard import Guard, RefusedError, audience_note
 from foo_coworkers.mcp.mattermost import MattermostDirectory
 from foo_coworkers.mcp.serve import serve
+from foo_coworkers.prompts import MESSAGES, server_prompts
 from foo_coworkers.settings import get_settings
 
 Headers = Mapping[str, str] | None
@@ -30,20 +30,25 @@ Meta = Mapping[str, Any] | None
 class KnowledgeTools:
     """The tools, independent of the MCP transport. Each returns JSON text for the model."""
 
-    def __init__(self, guard: Guard, index: KnowledgeIndex, graph: OwnershipGraph) -> None:
+    def __init__(
+        self, guard: Guard, index: KnowledgeIndex, graph: OwnershipGraph, search_results: int
+    ) -> None:
         self._guard = guard
         self._index = index
         self._graph = graph
+        self._search_results = search_results
 
     def search_knowledge(self, headers: Headers, meta: Meta, query: str) -> str:
         with self._guard.call("search_knowledge", headers, meta, {"query": query}) as call:
-            hits = self._index.search(query, ctx=call.ctx, scope=call.coworker.scope)
+            hits = self._index.search(
+                query, ctx=call.ctx, scope=call.coworker.scope, limit=self._search_results
+            )
             shown, held_back = self._guard.visible(call, hits)
-            call.doc_ids = [h.doc_id for h in shown]
+            call.doc_ids = [hit.doc_id for hit in shown]
             call.detail = f"shown={len(shown)} held_back={held_back}"
             return _dumps(
                 {
-                    "results": [_hit(h) for h in shown],
+                    "results": [_hit(hit) for hit in shown],
                     "held_back": held_back,
                     "note": audience_note(call.ctx, held_back),
                 }
@@ -61,11 +66,11 @@ class KnowledgeTools:
                         {
                             "topic": conflict.topic,
                             "summary": conflict.summary,
-                            "sources": [_hit(h) for h in shown],
+                            "sources": [_hit(hit) for hit in shown],
                             "held_back": held_back,
                         }
                     )
-                    call.doc_ids += [h.doc_id for h in shown]
+                    call.doc_ids += [hit.doc_id for hit in shown]
             call.detail = f"conflicts={len(conflicts)} held_back={total_held_back}"
             return _dumps(
                 {
@@ -80,12 +85,12 @@ class KnowledgeTools:
             try:
                 doc = self._index.get_document(doc_id, ctx=call.ctx, scope=call.coworker.scope)
             except KeyError:
-                raise Refused(f"No document {doc_id!r} is available to you here.") from None
+                raise RefusedError(MESSAGES.no_document.format(doc_id=doc_id)) from None
             shown, held_back = self._guard.visible(call, [doc])
             if not shown:
                 if held_back:
-                    raise Refused(audience_note(call.ctx, held_back))
-                raise Refused(f"No document {doc_id!r} is available to you here.")
+                    raise RefusedError(audience_note(call.ctx, held_back))
+                raise RefusedError(MESSAGES.no_document.format(doc_id=doc_id))
             call.doc_ids = [doc.doc_id]
             return _dumps(_hit(doc, text_key="text"))
 
@@ -96,7 +101,7 @@ class KnowledgeTools:
             return _dumps(
                 {
                     "entity": entity,
-                    "claims": [_claim(c) for c in claims],
+                    "claims": [_claim(claim) for claim in claims],
                     "disputed": len(claims) > 1,
                     "held_back": held_back,
                     "note": audience_note(call.ctx, held_back),
@@ -110,7 +115,11 @@ class KnowledgeTools:
             if not claims:
                 call.detail = f"no owner held_back={held_back}"
                 return _dumps(
-                    {"entity": entity, "route_to": None, "note": note or f"No owner is known for {entity!r}."}
+                    {
+                        "entity": entity,
+                        "route_to": None,
+                        "note": note or MESSAGES.no_owner.format(entity=entity),
+                    }
                 )
             best = claims[0]
             call.detail = f"route_to={best.who} held_back={held_back}"
@@ -121,8 +130,8 @@ class KnowledgeTools:
                     "channel": best.channel,
                     "confidence": best.confidence,
                     "stale": best.stale,
-                    "evidence": [e.url for e in best.evidence],
-                    "other_claims": [c.who for c in claims[1:]],
+                    "evidence": [item.url for item in best.evidence],
+                    "other_claims": [claim.who for claim in claims[1:]],
                     "held_back": held_back,
                     "note": note,
                 }
@@ -154,13 +163,13 @@ def _claim(claim: OwnerClaim) -> dict[str, Any]:
         "stale": claim.stale,
         "evidence": [
             {
-                "kind": e.kind,
-                "citation": e.url,
-                "detail": e.detail,
-                "visible_to": sorted(e.visibility),
-                "stale": e.stale,
+                "kind": item.kind,
+                "citation": item.url,
+                "detail": item.detail,
+                "visible_to": sorted(item.visibility),
+                "stale": item.stale,
             }
-            for e in claim.evidence
+            for item in claim.evidence
         ],
     }
 
@@ -169,43 +178,31 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-INSTRUCTIONS = (
-    "Foo Corp's company knowledge: wiki, tickets, code and chat. Cite every fact with the "
-    "result's citation URL. When sources conflict or are stale, show both sides; never pick "
-    "one silently."
-)
+PROMPTS = server_prompts("knowledge")
 
 
 def build_server(tools: KnowledgeTools) -> MCPServer:
-    server = MCPServer("foo-knowledge", instructions=INSTRUCTIONS)
+    """The MCP server; what the model reads about it comes from prompts/mcp/knowledge.yaml."""
+    server = MCPServer("foo-knowledge", instructions=PROMPTS.instructions)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["search_knowledge"])
     def search_knowledge(query: str, ctx: Context) -> str:
-        """Search Foo Corp's wiki, tickets, code and chat. Returns results with a citation
-        URL, last update, owner, who can see each one, and stale or conflict flags."""
         return tools.search_knowledge(ctx.headers, ctx.request_context.meta, query)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["find_conflicts"])
     def find_conflicts(topic: str, ctx: Context) -> str:
-        """Find sources that disagree about a topic (for example an old policy and a newer
-        one). Show the user every side with its citation and date."""
         return tools.find_conflicts(ctx.headers, ctx.request_context.meta, topic)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["get_document"])
     def get_document(doc_id: str, ctx: Context) -> str:
-        """Read the full text of one result from search_knowledge, by its doc_id."""
         return tools.get_document(ctx.headers, ctx.request_context.meta, doc_id)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["who_owns"])
     def who_owns(entity: str, ctx: Context) -> str:
-        """Who owns a service, repo or area, with the evidence for each claim. Several
-        claims mean the evidence disagrees: say so."""
         return tools.who_owns(ctx.headers, ctx.request_context.meta, entity)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["route_request"])
     def route_request(entity: str, ctx: Context) -> str:
-        """Where to send a request about a service, repo or area: the owning team and its
-        Mattermost channel."""
         return tools.route_request(ctx.headers, ctx.request_context.meta, entity)
 
     return server
@@ -218,11 +215,17 @@ def main() -> None:
         secret=settings.mcp_shared_secret,
         registry=DbCoworkerRegistry(knowledge.conn),
         access=knowledge.access,
-        denylist=DEFAULT_DENYLIST,
-        directory=MattermostDirectory(settings.mm_url, settings.mm_admin_user, settings.mm_admin_password),
+        denylist=settings.denylist,
+        directory=MattermostDirectory(
+            settings.mm_url,
+            settings.mm_admin_user,
+            settings.mm_admin_password,
+            settings.mcp.directory_timeout,
+        ),
         audit=AuditStore(connect),
     )
-    serve(build_server(KnowledgeTools(guard, knowledge.index, knowledge.graph)), settings.mcp_knowledge_port)
+    tools = KnowledgeTools(guard, knowledge.index, knowledge.graph, settings.knowledge.search_results)
+    serve(build_server(tools), settings.mcp.knowledge_port, settings.mcp)
 
 
 if __name__ == "__main__":

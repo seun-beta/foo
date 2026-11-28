@@ -7,13 +7,12 @@ import pytest
 
 from foo_coworkers.db import migrate
 from foo_coworkers.observability import tracing
-from tests.test_db import scratch_db  # noqa: F401  # re-exported fixture
 
 Conn = psycopg.Connection[tuple[object, ...]]
 
 
 @pytest.fixture
-def db(scratch_db: Conn) -> Conn:  # noqa: F811
+def db(scratch_db: Conn) -> Conn:
     """A throwaway foo-db database with all migrations applied."""
     migrate(scratch_db)
     return scratch_db

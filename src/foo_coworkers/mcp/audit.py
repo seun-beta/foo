@@ -9,6 +9,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from foo_coworkers.contracts import AuditEntry
+from foo_coworkers.db import fetch_value
 
 Connect = Callable[[], psycopg.Connection[tuple[object, ...]]]
 
@@ -48,17 +49,18 @@ class AuditStore:
         ``finish_write``. ``("running", None)``: the same write is in progress elsewhere.
         ``("done", result)``: it already ran; return its result instead of repeating it."""
         with self._connect() as conn:
-            inserted = conn.execute(
+            inserted = fetch_value(
+                conn,
                 "insert into audit.write_keys (key, tool, user_id) values (%s, %s, %s)"
                 " on conflict (key) do nothing returning key",
                 (key, tool, user_id),
-            ).fetchone()
-            if inserted:
+            )
+            if inserted is not None:
                 return ("new", None)
-            row = conn.execute("select result from audit.write_keys where key = %s", (key,)).fetchone()
-        if row is None or row[0] is None:  # still running (or just released after a failure)
+            result = fetch_value(conn, "select result from audit.write_keys where key = %s", (key,))
+        if result is None:  # still running (or just released after a failure)
             return ("running", None)
-        return ("done", str(row[0]))
+        return ("done", str(result))
 
     def finish_write(self, key: str, result: str) -> None:
         with self._connect() as conn:

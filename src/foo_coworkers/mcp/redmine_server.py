@@ -19,11 +19,12 @@ from mcp.server.mcpserver import Context, MCPServer
 
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
-from foo_coworkers.denylist import DEFAULT_DENYLIST, Denylist
+from foo_coworkers.denylist import Denylist
 from foo_coworkers.mcp.audit import AuditStore, WriteClaim
-from foo_coworkers.mcp.guard import Call, Guard, Refused
+from foo_coworkers.mcp.guard import Call, Guard, RefusedError
 from foo_coworkers.mcp.mattermost import MattermostDirectory
 from foo_coworkers.mcp.serve import serve
+from foo_coworkers.prompts import MESSAGES, server_prompts
 from foo_coworkers.settings import get_settings
 
 Headers = Mapping[str, str] | None
@@ -37,11 +38,12 @@ class RedmineError(Exception):
 class Redmine:
     """Redmine's REST API with the admin key, acting as one user per request."""
 
-    def __init__(self, url: str, admin_api_key: str) -> None:
+    def __init__(self, url: str, admin_api_key: str, timeout: float, error_chars: int) -> None:
         self.url = url.rstrip("/")
         self._client = httpx.Client(
-            base_url=self.url, headers={"X-Redmine-API-Key": admin_api_key}, timeout=20
+            base_url=self.url, headers={"X-Redmine-API-Key": admin_api_key}, timeout=timeout
         )
+        self._error_chars = error_chars
 
     def create_issue(self, *, as_user: str, project: str, subject: str, description: str) -> int:
         response = self._client.post(
@@ -50,7 +52,11 @@ class Redmine:
             json={"issue": {"project_id": project, "subject": subject, "description": description}},
         )
         if response.status_code in (403, 404, 422):
-            raise RedmineError(f"Redmine said {response.status_code}: {response.text[:300]}")
+            raise RedmineError(
+                MESSAGES.redmine_said.format(
+                    status=response.status_code, body=response.text[: self._error_chars]
+                )
+            )
         response.raise_for_status()
         issue_id: int = response.json()["issue"]["id"]
         return issue_id
@@ -89,40 +95,42 @@ class RedmineTools:
         arguments = {"project": project, "subject": subject, "description": description}
         with self._guard.call("create_ticket", headers, meta, arguments) as call:
             if not call.coworker.scope.allows("redmine", project):
-                raise Refused(f"Refused: this coworker may not file tickets in {project!r}.")
+                raise RefusedError(MESSAGES.ticket_project_out_of_scope.format(project=project))
             if self._denylist.blocks("redmine", project):
-                raise Refused(f"Refused: {project!r} is a restricted project.")
+                raise RefusedError(MESSAGES.ticket_project_restricted.format(project=project))
             key = write_key(call)
             state, previous = self._keys.claim_write(key, call.tool, call.ctx.user_id)
             if state == "done":
                 call.detail = "repeat of an earlier write"
-                return f"Already filed: {previous} (this exact request was filed before, so not filed again)."
+                return MESSAGES.ticket_already_filed.format(previous=previous)
             if state == "running":
-                raise Refused("Refused: the same ticket is being filed right now.")
+                raise RefusedError(MESSAGES.ticket_in_progress)
             try:
                 issue_id = self._redmine.create_issue(
                     as_user=call.ctx.username, project=project, subject=subject, description=description
                 )
-            except RedmineError as e:
+            except RedmineError as error:
                 self._keys.release_write(key)
-                raise Refused(f"Refused by Redmine: {e}") from None
+                raise RefusedError(MESSAGES.ticket_refused_by_redmine.format(error=error)) from None
             except Exception:
                 self._keys.release_write(key)
                 raise
-            result = f"Ticket #{issue_id}: {self._redmine.url}/issues/{issue_id}"
+            result = MESSAGES.ticket.format(issue_id=issue_id, url=self._redmine.url)
             self._keys.finish_write(key, result)
             call.detail = f"created #{issue_id}"
             call.doc_ids = [f"redmine:issue:{issue_id}"]
-            return f"Filed {result}"
+            return MESSAGES.ticket_filed.format(ticket=result)
+
+
+PROMPTS = server_prompts("redmine")
 
 
 def build_server(tools: RedmineTools) -> MCPServer:
-    server = MCPServer("foo-redmine", instructions="File Redmine tickets on behalf of the user who asked.")
+    """The MCP server; what the model reads about it comes from prompts/mcp/redmine.yaml."""
+    server = MCPServer("foo-redmine", instructions=PROMPTS.instructions)
 
-    @server.tool()
+    @server.tool(description=PROMPTS.tools["create_ticket"])
     def create_ticket(project: str, subject: str, description: str, ctx: Context) -> str:
-        """File a Redmine ticket as the user who asked. ``project`` is the Redmine project
-        identifier (for example ``it``). The user must approve the call first."""
         return tools.create_ticket(ctx.headers, ctx.request_context.meta, project, subject, description)
 
     return server
@@ -135,12 +143,26 @@ def main() -> None:
         secret=settings.mcp_shared_secret,
         registry=DbCoworkerRegistry(psycopg.connect(settings.db_url, autocommit=True)),
         access=_NoReads(),
-        denylist=DEFAULT_DENYLIST,
-        directory=MattermostDirectory(settings.mm_url, settings.mm_admin_user, settings.mm_admin_password),
+        denylist=settings.denylist,
+        directory=MattermostDirectory(
+            settings.mm_url,
+            settings.mm_admin_user,
+            settings.mm_admin_password,
+            settings.mcp.directory_timeout,
+        ),
         audit=audit,
     )
-    redmine = Redmine(settings.redmine_url, settings.redmine_admin_api_key)
-    serve(build_server(RedmineTools(guard, DEFAULT_DENYLIST, redmine, audit)), settings.mcp_redmine_port)
+    redmine = Redmine(
+        settings.redmine_url,
+        settings.redmine_admin_api_key,
+        settings.mcp.redmine_timeout,
+        settings.mcp.redmine_error_chars,
+    )
+    serve(
+        build_server(RedmineTools(guard, settings.denylist, redmine, audit)),
+        settings.mcp.redmine_port,
+        settings.mcp,
+    )
 
 
 class _NoReads:

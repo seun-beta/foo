@@ -17,6 +17,7 @@ from foo_coworkers.knowledge import build
 from foo_coworkers.settings import get_settings
 
 USAGE = "usage: python -m evals run [--live]"
+MARKS = {True: "PASS", False: "FAIL", None: "SKIP"}
 
 
 def run(live: bool) -> int:
@@ -29,12 +30,13 @@ def run(live: bool) -> int:
 
 
 def report(results: list[Result]) -> int:
-    for r in results:
-        mark = "SKIP" if r.passed is None else ("PASS" if r.passed else "FAIL")
-        print(f"{mark}  {r.dataset:<10} {r.case_id:<36} {r.detail[:150]}")
-    passed = sum(r.passed is True for r in results)
-    failed = sum(r.passed is False for r in results)
-    skipped = sum(r.passed is None for r in results)
+    detail_chars = get_settings().evals.detail_chars
+    for result in results:
+        mark = MARKS[result.passed]
+        print(f"{mark}  {result.dataset:<10} {result.case_id:<36} {result.detail[:detail_chars]}")
+    passed = sum(result.passed is True for result in results)
+    failed = sum(result.passed is False for result in results)
+    skipped = sum(result.passed is None for result in results)
     print(f"\n{passed} passed, {failed} failed, {skipped} skipped")
     return 1 if failed else 0
 

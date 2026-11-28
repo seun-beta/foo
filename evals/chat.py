@@ -7,9 +7,6 @@ import time
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.settings import get_settings
 
-POLL_SECONDS = 3
-TIMEOUT_SECONDS = 120
-
 
 def ask(user: str, coworker: str, question: str) -> str:
     mm = Mattermost.login(user, get_settings().mm_user_password)
@@ -26,12 +23,15 @@ def ask(user: str, coworker: str, question: str) -> str:
 def wait_for_reply(mm: Mattermost, root_id: str, bot_id: str) -> str:
     """The bot's reply in the thread, once its text has stopped changing (the plugin
     streams into one post)."""
+    evals = get_settings().evals
     last = ""
-    deadline = time.monotonic() + TIMEOUT_SECONDS
+    deadline = time.monotonic() + evals.chat_timeout_seconds
     while time.monotonic() < deadline:
-        time.sleep(POLL_SECONDS)
+        time.sleep(evals.chat_poll_seconds)
         posts = mm.api("GET", f"/posts/{root_id}/thread")["posts"].values()
-        replies = sorted((p for p in posts if p["user_id"] == bot_id), key=lambda p: p["create_at"])
+        replies = sorted(
+            (post for post in posts if post["user_id"] == bot_id), key=lambda post: post["create_at"]
+        )
         text = replies[-1]["message"].strip() if replies else ""
         if text and text == last:
             return text

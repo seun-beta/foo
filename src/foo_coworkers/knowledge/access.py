@@ -9,13 +9,14 @@ the memberships table.
 from __future__ import annotations
 
 from foo_coworkers.contracts import PUBLIC, CallContext, Visibility
+from foo_coworkers.db import fetch_value, fetch_values
 from foo_coworkers.knowledge.clients import Clients, mm_pages
 from foo_coworkers.knowledge.store import Conn
 
 
 def principals_of(conn: Conn, username: str) -> set[str]:
-    rows = conn.execute("select principal from knowledge.memberships where username = %s", (username,))
-    return {PUBLIC, f"user:{username}"} | {r[0] for r in rows}
+    held = fetch_values(conn, "select principal from knowledge.memberships where username = %s", (username,))
+    return {PUBLIC, f"user:{username}"} | set(held)
 
 
 class PgAccessChecker:
@@ -30,17 +31,18 @@ class PgAccessChecker:
             users = mm_pages(self.mm, "/users", in_channel=ctx.channel_id, active="true")
         else:
             users = mm_pages(self.mm, "/users", in_team=ctx.team_id, active="true")
-        return {u["username"] for u in users if not u.get("is_bot")}  # bots aren't an audience
+        return {user["username"] for user in users if not user.get("is_bot")}  # bots aren't an audience
 
     def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
         if PUBLIC in visibility:
             return True
-        rest = {u for u in readers if f"user:{u}" not in visibility}
+        rest = {username for username in readers if f"user:{username}" not in visibility}
         if not rest:
             return True
-        row = self.conn.execute(
+        can_read = fetch_value(
+            self.conn,
             "select count(distinct username) from knowledge.memberships"
             " where username = any(%s::text[]) and principal = any(%s::text[])",
             (sorted(rest), sorted(visibility)),
-        ).fetchone()
-        return row is not None and row[0] == len(rest)
+        )
+        return bool(can_read == len(rest))

@@ -1,8 +1,9 @@
 """Coworker templates: one YAML file per coworker in ``templates/`` (D-15, D-28).
 
 A template holds everything needed to create the agent in the Agents plugin (name,
-instructions, model, tool grants, channel and user access) plus what only our code
-uses: the accountable owner, the scope (contracts.Scope) and an optional schedule.
+model, tool grants, channel and user access, and ``instructions_file``: its
+instructions in ``prompts/coworkers/``) plus what only our code uses: the accountable
+owner, the scope (contracts.Scope) and an optional schedule.
 """
 
 from __future__ import annotations
@@ -13,10 +14,8 @@ from typing import Any, Literal, cast
 
 import yaml
 
+from foo_coworkers import prompts
 from foo_coworkers.contracts import Scope, Source
-from foo_coworkers.settings import ROOT
-
-TEMPLATES = ROOT / "templates"
 
 Access = Literal["all", "allow", "block", "none"]
 SOURCES: tuple[Source, ...] = ("bookstack", "redmine", "gitea", "mattermost")
@@ -56,7 +55,8 @@ class Template:
     schedule: Schedule | None = None
 
 
-def load_all(directory: Path = TEMPLATES) -> list[Template]:
+def load_all(directory: Path) -> list[Template]:
+    """Every template in ``directory`` (``settings.coworkers.templates_dir``)."""
     return [load(path) for path in sorted(directory.glob("*.yaml"))]
 
 
@@ -64,13 +64,14 @@ def load(path: Path) -> Template:
     data = yaml.safe_load(path.read_text())
     if not isinstance(data, dict):
         raise ValueError(f"{path.name}: expected a mapping")
-    template = parse(data)
+    template = parse(data, prompts.read(f"coworkers/{data['instructions_file']}"))
     if path.stem != template.name:
         raise ValueError(f"{path.name}: file name must match name {template.name!r}")
     return template
 
 
-def parse(data: dict[str, Any]) -> Template:
+def parse(data: dict[str, Any], instructions: str) -> Template:
+    """A template from its YAML ``data`` and the text of its instructions file."""
     schedule = data.get("schedule")
     return Template(
         name=str(data["name"]),
@@ -79,10 +80,10 @@ def parse(data: dict[str, Any]) -> Template:
         service=str(data["service"]),
         model=str(data["model"]),
         max_tool_turns=int(data["max_tool_turns"]),
-        instructions=str(data["instructions"]).strip(),
+        instructions=instructions.strip(),
         channels=_access_rule(data["channels"]),
         users=_access_rule(data["users"]),
-        tools={str(url): tuple(str(t) for t in names) for url, names in data["tools"].items()},
+        tools={str(url): tuple(str(tool) for tool in names) for url, names in data["tools"].items()},
         scope=scope_from_dict(data["scope"]),
         schedule=Schedule(**schedule) if schedule else None,
     )
@@ -92,7 +93,7 @@ def _access_rule(data: dict[str, Any]) -> AccessRule:
     access = data["access"]
     if access not in ACCESS:
         raise ValueError(f"unknown access {access!r}")
-    names = tuple(str(n) for n in data.get("names", ()))
+    names = tuple(str(name) for name in data.get("names", ()))
     if access in ("allow", "block") and not names:
         raise ValueError(f"access {access!r} needs names")
     return AccessRule(access=access, names=names)

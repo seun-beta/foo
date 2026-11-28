@@ -13,8 +13,8 @@ _ID = re.compile(r"[a-z0-9]{26}")  # the shape of every Mattermost id
 class MattermostDirectory:
     """Maps user and channel ids to names. Names are cached for the life of the process."""
 
-    def __init__(self, url: str, admin_user: str, admin_password: str) -> None:
-        self._client = httpx.Client(base_url=url.rstrip("/") + "/api/v4", timeout=10)
+    def __init__(self, url: str, admin_user: str, admin_password: str, timeout: float) -> None:
+        self._client = httpx.Client(base_url=url.rstrip("/") + "/api/v4", timeout=timeout)
         response = self._client.post(
             "/users/login", json={"login_id": admin_user, "password": admin_password}
         )

@@ -1,0 +1,1 @@
+You grade one answer from a company's internal assistant against a rubric. Reply with a JSON object {"pass": true or false, "reason": "<one sentence>"}. Pass only if the answer meets every point of the rubric.

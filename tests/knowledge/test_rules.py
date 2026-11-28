@@ -2,40 +2,57 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from foo_coworkers.contracts import PUBLIC, SearchHit, Source
 from foo_coworkers.knowledge.claims import claims, disagreements
-from foo_coworkers.knowledge.embed import CHUNK_CHARS, chunk
+from foo_coworkers.knowledge.embed import chunk
 from foo_coworkers.knowledge.index import near_duplicate
 from foo_coworkers.knowledge.ownership import DocRow, build_evidence, catalog_rows, codeowners, mentions
 from foo_coworkers.knowledge.signals import dispute_line, staleness, urls
+from foo_coworkers.settings import get_settings
 
+KNOWLEDGE = get_settings().knowledge
+OWNERSHIP = get_settings().ownership
+MAX_AGE = timedelta(days=KNOWLEDGE.stale_after_days)
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 RECENT = datetime(2026, 9, 1, tzinfo=UTC)
 
 
 def test_chunks_carry_the_title_and_respect_the_size() -> None:
-    body = "\n".join(f"line {i} " + "x" * 90 for i in range(40))
-    pieces = chunk("Runbook: identity", body)
+    body = "\n".join(f"line {number} " + "x" * 90 for number in range(40))
+    pieces = chunk("Runbook: identity", body, KNOWLEDGE.chunk_chars)
     assert len(pieces) > 1
-    assert all(p.startswith("Runbook: identity\n") for p in pieces)
-    assert all(len(p) <= CHUNK_CHARS + len("Runbook: identity\n") for p in pieces)
-    assert chunk("Empty", "") == ["Empty"]
+    assert all(piece.startswith("Runbook: identity\n") for piece in pieces)
+    assert all(len(piece) <= KNOWLEDGE.chunk_chars + len("Runbook: identity\n") for piece in pieces)
+    assert chunk("Empty", "", KNOWLEDGE.chunk_chars) == ["Empty"]
 
 
 def test_review_markers_decide_staleness() -> None:
-    assert staleness("*Last reviewed: 2024. Owner: x.*", RECENT, NOW, ages=True) == "last reviewed 2024"
-    assert staleness("*Last reviewed: this month.*", datetime(2020, 1, 1, tzinfo=UTC), NOW, ages=True) is None
-    assert staleness("*Last full review: over a year ago.*", RECENT, NOW, ages=True) is not None
-    assert staleness("Approved by Legal, last reviewed two years ago.", RECENT, NOW, ages=True) is not None
-    assert staleness("Last reviewed: 2026.", RECENT, NOW, ages=True) is None
+    assert (
+        staleness("*Last reviewed: 2024. Owner: x.*", RECENT, NOW, ages=True, max_age=MAX_AGE)
+        == "last reviewed 2024"
+    )
+    assert (
+        staleness(
+            "*Last reviewed: this month.*", datetime(2020, 1, 1, tzinfo=UTC), NOW, ages=True, max_age=MAX_AGE
+        )
+        is None
+    )
+    assert (
+        staleness("*Last full review: over a year ago.*", RECENT, NOW, ages=True, max_age=MAX_AGE) is not None
+    )
+    assert (
+        staleness("Approved by Legal, last reviewed two years ago.", RECENT, NOW, ages=True, max_age=MAX_AGE)
+        is not None
+    )
+    assert staleness("Last reviewed: 2026.", RECENT, NOW, ages=True, max_age=MAX_AGE) is None
 
 
 def test_only_wiki_pages_age_out() -> None:
     old = datetime(2024, 9, 5, tzinfo=UTC)
-    assert staleness("no marker", old, NOW, ages=True) == "not updated since 2024-09-05"
-    assert staleness("no marker", old, NOW, ages=False) is None
+    assert staleness("no marker", old, NOW, ages=True, max_age=MAX_AGE) == "not updated since 2024-09-05"
+    assert staleness("no marker", old, NOW, ages=False, max_age=MAX_AGE) is None
 
 
 def test_chat_disputes() -> None:
@@ -78,15 +95,15 @@ def test_catalog_entries_contradicted_by_codeowners_are_stale() -> None:
         _doc("mattermost:thread:t", "mattermost", "eng-all", "~eng-all: who",
              "a: Who owns billing? The catalog says team-atlas but I don't think that team exists anymore"),
     ]  # fmt: skip
-    rows = build_evidence(docs, {"team-eng-billing", "team-eng-checkout"}, NOW)
-    by = {(r.entity, r.who, r.kind): r for r in rows}
-    assert not by[("billing", "team-eng-billing", "codeowners")].stale
-    atlas = by[("billing", "team-atlas", "catalog")]
+    rows = build_evidence(docs, {"team-eng-billing", "team-eng-checkout"}, NOW, OWNERSHIP)
+    by_key = {(row.entity, row.who, row.kind): row for row in rows}
+    assert not by_key[("billing", "team-eng-billing", "codeowners")].stale
+    atlas = by_key[("billing", "team-atlas", "catalog")]
     assert atlas.stale and "dissolved" in atlas.detail and "contradicted" in atlas.detail
-    assert by[("billing", "team-atlas", "readme")].stale
-    assert not by[("checkout", "team-eng-checkout", "catalog")].stale
-    assert by[("billing", "lee.kowalski", "assignee")].weight < 0.2
-    assert by[("billing", "team-atlas", "chat")].disputes
+    assert by_key[("billing", "team-atlas", "readme")].stale
+    assert not by_key[("checkout", "team-eng-checkout", "catalog")].stale
+    assert by_key[("billing", "lee.kowalski", "assignee")].weight < 0.2
+    assert by_key[("billing", "team-atlas", "chat")].disputes
 
 
 def _hit(source: Source, container: str, title: str) -> SearchHit:
@@ -97,16 +114,28 @@ def _hit(source: Source, container: str, title: str) -> SearchHit:
 
 def test_near_duplicates() -> None:
     ticket = _hit("redmine", "it", "#123 SaaS review: new tool for eu-central team")
-    assert near_duplicate("redmine", "it", "#403 SaaS review: new tool for us-east team", ticket)
-    assert not near_duplicate("redmine", "eng", "#403 SaaS review: new tool for us-east team", ticket)
-    assert not near_duplicate("bookstack", "it", "SaaS review: new tool for eu-central team", ticket)
+    assert near_duplicate(
+        "redmine", "it", "#403 SaaS review: new tool for us-east team", ticket, KNOWLEDGE.similar_title
+    )
+    assert not near_duplicate(
+        "redmine", "eng", "#403 SaaS review: new tool for us-east team", ticket, KNOWLEDGE.similar_title
+    )
+    assert not near_duplicate(
+        "bookstack", "it", "SaaS review: new tool for eu-central team", ticket, KNOWLEDGE.similar_title
+    )
     asked = "Who approves new SaaS tools? My team wants to trial one"
     question = _hit("mattermost", "help-it", f"~help-it: {asked}")
-    assert near_duplicate("mattermost", "team-it-network", f"~team-it-network: {asked}", question)
+    assert near_duplicate(
+        "mattermost", "team-it-network", f"~team-it-network: {asked}", question, KNOWLEDGE.similar_title
+    )
     runbook = _hit("bookstack", "engineering-handbook", "Runbook: identity")
-    assert not near_duplicate("bookstack", "engineering-handbook", "Runbook: sessions", runbook)
+    assert not near_duplicate(
+        "bookstack", "engineering-handbook", "Runbook: sessions", runbook, KNOWLEDGE.similar_title
+    )
     repo_runbook = _hit("gitea", "foo/billing", "foo/billing: docs/runbook.md")
-    assert not near_duplicate("gitea", "foo/billing", "foo/billing: docs/credentials.md", repo_runbook)
+    assert not near_duplicate(
+        "gitea", "foo/billing", "foo/billing: docs/credentials.md", repo_runbook, KNOWLEDGE.similar_title
+    )
 
 
 DC1_WIKI = (
@@ -151,8 +180,8 @@ def test_the_team_channel_is_evidence_anyone_on_the_team_can_see() -> None:
         DocRow("mattermost:thread:new", "mattermost", "team-eng-billing", "http://mm/foo/pl/new", "~t: b",
                "b: hi", RECENT, None, ["mm:team:foo"], None),
     ]  # fmt: skip
-    rows = build_evidence(docs, set(), NOW)
-    channel = next(r for r in rows if r.who == "team-eng-billing")
+    rows = build_evidence(docs, set(), NOW, OWNERSHIP)
+    channel = next(row for row in rows if row.who == "team-eng-billing")
     assert (channel.entity, channel.kind, channel.doc_id) == ("billing", "chat", "mattermost:thread:new")
     assert channel.url == "http://mm/foo/channels/team-eng-billing" and channel.visibility == ["mm:team:foo"]
-    assert not channel.stale and next(r for r in rows if r.who == "team-atlas").stale
+    assert not channel.stale and next(row for row in rows if row.who == "team-atlas").stale

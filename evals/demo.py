@@ -17,8 +17,6 @@ from evals.chat import wait_for_reply
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.settings import get_settings
 
-TEAM = "foo"
-
 
 @dataclass(frozen=True)
 class Scenario:
@@ -60,17 +58,18 @@ SCENARIOS = [
 ]
 
 
-def ask(s: Scenario) -> str:
-    mm = Mattermost.login(s.user, get_settings().mm_user_password)
+def ask(scenario: Scenario) -> str:
+    mm = Mattermost.login(scenario.user, get_settings().mm_user_password)
     try:
-        bot = mm.user_id(s.coworker)
-        if s.channel is None:
+        bot = mm.user_id(scenario.coworker)
+        if scenario.channel is None:
             me = mm.api("GET", "/users/me")["id"]
             channel_id = mm.api("POST", "/channels/direct", [me, bot])["id"]
-            message = s.question
+            message = scenario.question
         else:
-            channel_id = mm.api("GET", f"/teams/name/{TEAM}/channels/name/{s.channel}")["id"]
-            message = f"@{s.coworker} {s.question}"
+            team = get_settings().evals.demo_team
+            channel_id = mm.api("GET", f"/teams/name/{team}/channels/name/{scenario.channel}")["id"]
+            message = f"@{scenario.coworker} {scenario.question}"
         post = mm.api("POST", "/posts", {"channel_id": channel_id, "message": message})
         return wait_for_reply(mm, post["id"], bot)
     finally:
@@ -78,12 +77,13 @@ def ask(s: Scenario) -> str:
 
 
 def main() -> None:
-    picks = [int(a) for a in sys.argv[1:]] or list(range(1, len(SCENARIOS) + 1))
-    for n in picks:
-        s = SCENARIOS[n - 1]
-        where = f"#{s.channel}" if s.channel else "DM"
-        print(f"\n=== {n}. {s.title}\n--- {s.user} -> @{s.coworker} ({where}): {s.question}\n")
-        print(ask(s))
+    picks = [int(arg) for arg in sys.argv[1:]] or list(range(1, len(SCENARIOS) + 1))
+    for number in picks:
+        scenario = SCENARIOS[number - 1]
+        where = f"#{scenario.channel}" if scenario.channel else "DM"
+        print(f"\n=== {number}. {scenario.title}")
+        print(f"--- {scenario.user} -> @{scenario.coworker} ({where}): {scenario.question}\n")
+        print(ask(scenario))
 
 
 if __name__ == "__main__":
