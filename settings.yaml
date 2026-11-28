@@ -50,6 +50,7 @@ ownership:
   disputed_factor: 0.5 # confidence factor of a claim that chat disputes
   confidence_digits: 3
   chat_detail_chars: 160 # chat evidence quotes this much of the thread's first line
+  ask_when_unclear: eng-all # route_request points here when every team claim is stale (D-52)
 
 # Our MCP servers (WS-2).
 mcp:

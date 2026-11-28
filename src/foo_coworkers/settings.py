@@ -79,6 +79,7 @@ class OwnershipSettings(Section):
     disputed_factor: float
     confidence_digits: int
     chat_detail_chars: int
+    ask_when_unclear: str
 
 
 class McpSettings(Section):

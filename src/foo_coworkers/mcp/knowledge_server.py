@@ -16,6 +16,7 @@ from foo_coworkers.contracts import KnowledgeIndex, OwnerClaim, OwnershipGraph, 
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import connect
 from foo_coworkers.knowledge import build
+from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.mcp.audit import AuditStore
 from foo_coworkers.mcp.guard import Guard, RefusedError, audience_note
 from foo_coworkers.mcp.mattermost import MattermostDirectory
@@ -31,12 +32,18 @@ class KnowledgeTools:
     """The tools, independent of the MCP transport. Each returns JSON text for the model."""
 
     def __init__(
-        self, guard: Guard, index: KnowledgeIndex, graph: OwnershipGraph, search_results: int
+        self,
+        guard: Guard,
+        index: KnowledgeIndex,
+        graph: OwnershipGraph,
+        search_results: int,
+        ask_when_unclear: str,
     ) -> None:
         self._guard = guard
         self._index = index
         self._graph = graph
         self._search_results = search_results
+        self._ask_when_unclear = ask_when_unclear
 
     def search_knowledge(self, headers: Headers, meta: Meta, query: str) -> str:
         with self._guard.call("search_knowledge", headers, meta, {"query": query}) as call:
@@ -121,6 +128,9 @@ class KnowledgeTools:
                         "note": note or MESSAGES.no_owner.format(entity=entity),
                     }
                 )
+            if claims[0].stale:  # current claims come first (D-49), so no team claim is current
+                call.detail = f"ownership unclear held_back={held_back}"
+                return _dumps(_unclear_route(entity, claims, self._ask_when_unclear, held_back, note))
             best = claims[0]
             call.detail = f"route_to={best.who} held_back={held_back}"
             return _dumps(
@@ -136,6 +146,29 @@ class KnowledgeTools:
                     "note": note,
                 }
             )
+
+
+def _unclear_route(
+    entity: str, claims: list[OwnerClaim], ask_in: str, held_back: int, note: str
+) -> dict[str, Any]:
+    """No route: every team claim rests on stale evidence (a dissolved team, a stale
+    catalog). The stale candidates with their evidence, and where to ask instead."""
+    stale = [claim for claim in claims if claim.stale]
+    unclear = TEXTS.ownership_unclear.format(
+        entity=entity,
+        candidates=TEXTS.ownership_unclear_joiner.join(claim.who for claim in stale),
+        ask_in=ask_in,
+    )
+    return {
+        "entity": entity,
+        "route_to": None,
+        "ownership": "unclear",
+        "ask_in": ask_in,
+        "stale_candidates": [_claim(claim) for claim in stale],
+        "other_claims": [claim.who for claim in claims if not claim.stale],
+        "held_back": held_back,
+        "note": " ".join(part for part in (unclear, note) if part),
+    }
 
 
 def _hit(hit: SearchHit, text_key: str = "snippet") -> dict[str, Any]:
@@ -224,7 +257,13 @@ def main() -> None:
         ),
         audit=AuditStore(connect),
     )
-    tools = KnowledgeTools(guard, knowledge.index, knowledge.graph, settings.knowledge.search_results)
+    tools = KnowledgeTools(
+        guard,
+        knowledge.index,
+        knowledge.graph,
+        settings.knowledge.search_results,
+        settings.ownership.ask_when_unclear,
+    )
     serve(build_server(tools), settings.mcp.knowledge_port, settings.mcp)
 
 

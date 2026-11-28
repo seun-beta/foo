@@ -38,6 +38,8 @@ class KnowledgeTexts:
     stale_contradicted: str
     reviewed_long_ago: str
     not_updated_since: str
+    ownership_unclear: str
+    ownership_unclear_joiner: str
 
 
 TEXTS = KnowledgeTexts(**read_yaml("knowledge.yaml"))

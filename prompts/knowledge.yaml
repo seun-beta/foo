@@ -41,3 +41,10 @@ stale_contradicted: "contradicted by the repo's CODEOWNERS"
 # Why a page or file is stale (src/foo_coworkers/knowledge/signals.py)
 reviewed_long_ago: "last reviewed {when}"
 not_updated_since: "not updated since {updated:%Y-%m-%d}"
+
+# route_request when every team claim it may show rests on stale evidence
+# (src/foo_coworkers/mcp/knowledge_server.py)
+ownership_unclear: >-
+  Ownership of {entity!r} is unclear: every team claim found rests on stale evidence
+  ({candidates}), so don't name any of them as the owner. Ask in ~{ask_in}.
+ownership_unclear_joiner: ", "
