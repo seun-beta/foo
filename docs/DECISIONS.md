@@ -44,6 +44,11 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-27 | Get the channel in code: small plugin patch sends it in `_meta` | Accepted (built, verified) |
 | D-28 | First build: four coworker templates | Accepted |
 | D-29 | Our index in its own pgvector container | Accepted |
+| D-30 | What we index and how ACLs mirror each source | Proposed (WS-1) |
+| D-31 | Ranking: RRF fusion, signals nudge but never bury | Proposed (WS-1) |
+| D-32 | Staleness and chat-dispute signals; conflicts from disputes and owner disagreement | Proposed (WS-1) |
+| D-33 | Ownership evidence: weights, noisy-OR, decay, ACL-filtered evidence | Proposed (WS-1) |
+| D-34 | Live check per citation; first build indexes every non-restricted channel | Proposed (WS-1) |
 
 ---
 
@@ -323,3 +328,41 @@ Our MCP servers:
 **Decision:** a separate `pgvector/pgvector:pg16` service in compose holds our data (index, ACL principals, graph, event queue, governance). The customer's Postgres (Mattermost, Gitea, Redmine) stays untouched.
 **Alternative:** swapping the shared Postgres to a pgvector image: one container fewer, but it changes the customer's database server.
 **Trade-off:** one more container and a second DB connection; in exchange, clean separation and safe resets of our data alone.
+
+## D-30 What we index, and how ACLs mirror each source
+**Status:** Proposed (WS-1)
+**Decision:** one document per useful unit: a BookStack page, a Redmine issue with its comments, a Gitea Markdown file or CODEOWNERS (no source code) and a pull request with its comments, a Mattermost **thread** (root plus replies, so "dc1 is gone" stays attached to the question). Principals strictly mirror the source, with no `public` shortcut:
+- Mattermost public channel → `mm:team:<team_id>` (anyone on the team can open it); private channel → `mm:channel:<id>`. DMs and group messages are never crawled. Bot posts are skipped so AI output never becomes a source.
+- Redmine → `redmine:project:<identifier>`; a public project's members are all active users (the "Non member" role can view issues); private projects use memberships with groups expanded; a private issue narrows to author and assignee.
+- Gitea → `gitea:repo:<owner>/<name>`; members of teams that include the repo, collaborators, everyone for a public repo.
+- BookStack → `bookstack:role:<id>`, resolved like BookStack does: nearest page/chapter/book role entry, then the nearest non-inheriting "everyone else" setting, then the role's `page-view-all`.
+**Why:** labs users and non-engineers have different accounts per system, so "public" would over-share; mirroring keeps one rule: readable iff the person holds a principal.
+**Note:** `mm:team:<id>` is a principal form the `contracts.py` docstring doesn't list yet.
+
+## D-31 Ranking: reciprocal rank fusion, signals nudge but never bury
+**Status:** Proposed (WS-1), refines D-14
+**Decision:** take the top 50 chunks by Postgres full-text (`ts_rank_cd`, OR of the query's lexemes) and the top 50 by vector distance, both pre-filtered by scope and principals; fuse with RRF (k=60) per document; then multiply by authority (wiki/repo 1.0, tickets 0.98, chat 0.96), freshness (1.0 → 0.95 at four years), activity (+2% × ln(1+chat links)), stale ×0.9 and disputed ×0.95.
+**Why:** a first version with strong penalties (stale ×0.5, chat ×0.6) pushed the stale identity runbook and the us-east answer out of the top 8, which hides exactly the conflicts D-14 wants shown. Relevance decides; signals only order similar items, and the flags travel with the hit.
+**Production:** learn the weights from click/citation data and evals.
+
+## D-32 Staleness and dispute signals; what counts as a conflict
+**Status:** Proposed (WS-1), refines D-14
+**Decision:**
+- **Stale:** a "Last reviewed" marker older than a year ("2024", "over a year ago", "two years ago"); wiki pages with no marker also go stale after a year untouched. **Repo files don't age out**: they change with the code (their README/runbook commits are from 2025-04 and still right).
+- **Disputed:** a chat thread that links an indexed item (URL match) and contains a dispute phrase ("is gone", "is from 2024", "out of date", "still right?", "is useless", ...). Stored in `knowledge.links`; a hit's `conflicts_with` lists the disputing threads the requester can see.
+- **`conflicts(topic)`:** each top hit that chat disputes, with its disputing threads (newest first, five shown, total counted), plus an ownership conflict when the evidence names more than one owning team.
+**Result on the seed:** exactly the 7 dc1 runbooks, the Service Catalog, the us-east answer and the Vendor DPA register are stale; 55 dispute links (the us-east answer alone: 18 threads).
+**Production:** an LLM or NLI check instead of a phrase list, and comparing claims across documents (wiki runbook vs repo runbook) rather than only chat disputes.
+
+## D-33 Ownership evidence and how claims are scored
+**Status:** Proposed (WS-1), refines D-13
+**Decision:** evidence rows rebuilt from the index after every crawl: CODEOWNERS 0.9, README "Owned by" 0.6, Service Catalog 0.4, Redmine assignees of issues naming the service 0.15, chat threads naming the service, an ownership word and a claimed owner 0.2 (or a dispute). Weights halve every two years. A claim's confidence is noisy-OR of its supporting evidence, halved if it rests only on stale evidence and halved again if chat disputes it. README and catalog entries are stale when the team doesn't exist (no Gitea team or channel of that name, or a CODEOWNERS `(team dissolved)` comment) or CODEOWNERS says otherwise. Team claims come first; assignees (people who work on it, not owners) are capped at three. `channel` = a Mattermost channel named like the team. Evidence carries its document's principals and `who_owns` drops what the requester can't read; stale reasons never quote another document (ada.ali can't read CODEOWNERS).
+**Seed check:** assignees are never members of the owning Gitea team, so they're weak "works on it" evidence only.
+
+## D-34 Live check per citation; first build indexes every non-restricted channel
+**Status:** Proposed (WS-1)
+**Decision:**
+- Every search hit and `get_document` is re-checked in its source before it's returned (D-07): Gitea and Redmine **as the user** (`Sudo`, `X-Redmine-Switch-User`); Mattermost by team/channel membership; BookStack by the user's roles against the page's live permissions. "Gone" (404, or now denylisted) deletes it from the index; "denied" drops it. Scheduled runs check existence only. Ownership evidence is filtered by the mirrored ACLs but not live-checked (up to ~20 calls per question).
+- The first build indexes **every non-restricted** public and private channel, not only opted-in ones (T-16 is still Proposed): the traps live in ~100 team channels. Switching to opt-in is a filter on `Mattermost._channels`.
+- The incremental crawl uses the start time of the last *successful* crawl of that source and refuses if there is none; the full crawl deletes anything the source no longer returns; every crawl purges what the denylist now blocks.
+

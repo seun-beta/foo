@@ -57,6 +57,7 @@ Scripts in `scripts/` (stdlib Python, run from project root):
   - Global setting `webhooks_enabled` defaults to 0; enable it under Admin → Settings → Integration.
   - Not covered: memberships, projects, users (the identity crawl handles those).
   - The SSRF validator blocks loopback, link-local, 0.0.0.0 and multicast, plus `webhook_blocklist`. `host.docker.internal` (0.250.250.254) is allowed.
+- **APIs the crawler uses (verified):** Mattermost sysadmin `GET /channels` lists every public and private channel (no DMs); `GET /users?in_team=<id>&active=true` pages 3k users in ~0.2s. BookStack `GET /content-permissions/{book|chapter|page}/{id}` returns role entries plus `fallback_permissions.inheriting`; `GET /roles/{id}` includes its users (id, name, slug, no email: map ids through `/users`). Gitea `GET /repos/{o}/{r}/commits?path=<file>&limit=1` gives a file's last commit; `/raw/{path}` returns text, not JSON. Redmine `updated_on=>=<ISO>` filters issues for incremental crawls (add `status_id=*`).
 - DB access for debugging (read-only please): Postgres `docker exec takehome-postgres-1 psql -U mmuser -d <mattermost|gitea|redmine>`; MariaDB `docker exec takehome-wiki-db-1 mariadb -ubookstack -pbookstackpass bookstack`.
 - Mattermost 12.1 is `linux/amd64` only (Rosetta on Apple Silicon); it's healthy about 30s after start.
 

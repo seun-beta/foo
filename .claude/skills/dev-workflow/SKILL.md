@@ -25,6 +25,8 @@ uv run python -m foo_coworkers.db migrate
 docker compose -p takehome up -d --wait foo-db
 docker exec -it takehome-foo-db-1 psql -U foo -d foo
 ```
+- **Knowledge layer (WS-1):** `uv run python -m foo_coworkers.knowledge crawl --full` (~2 min first time, ~1 min after: unchanged items aren't re-embedded) or `--incremental` (~15s). Try it: `... search "<q>" --as lee.kowalski`, `... conflicts "<topic>" --as ...`, `... who-owns billing --as ada.ali`. `tests/knowledge` runs one real full crawl into a throwaway database per session (~2.5 min); it needs the stack up.
+
 - If your shell has `VIRTUAL_ENV` set (pyenv), uv prints a warning and ignores it; harmless. `unset VIRTUAL_ENV` silences it.
 - New dependency: `uv add <pkg>` (or `uv add --dev`). Mention it in your report; the lead re-locks `uv.lock` on merge.
 

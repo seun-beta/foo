@@ -48,6 +48,16 @@ From the wiki page *Acceptable Use of AI Tools (DRAFT)* (**not in TASK.md**; sta
 7. **Bad data:** 35 Engineering issues have subject `(pending)` (several are referenced from chat as real work). Some descriptions contain unrendered template text like `#{TICKET:197}`. Many issues have description equal to subject.
 8. **Repeated incidents:** double charges on renewal (SEV1, the support refund and apology loop) and flaky tests blocking the merge queue. Fits the "retry idempotency" PRs.
 
+## Facts the knowledge layer relies on (WS-1, verified 2026-11-28)
+- The 17 private channels: `payroll`, `hr-cases`, `security-private`, `exec-private`, `team-exec-{staff,office-ceo,strategy}`, `team-fin-payroll`, `team-people-employee-relations`, and eight `team-legal-*`. There are **no** channels named `hr` or `security`; `team-eng-security-*` are public.
+- lee.kowalski and ada.ali are in **no** private channels. Lee's extra access over Ada is exactly the Gitea repos and the Redmine `eng` project; Ada has nothing Lee can't see. For a private-channel permission test use a `team-legal-*` member.
+- Gitea: all 40 repos are private. Teams `Owners`, `engineering-all` (1,210 members, read on all) and one `team-eng-<svc>` per repo (6 members, write). README and `docs/runbook.md` were committed 2025-04-07; CODEOWNERS changes ("after reorg") 2026-05/06. So repo files look old by date but are current.
+- BookStack: 3,020 users hold `Editor` (role 2, `page-view-all`); `People Ops` (role 5, 17 users) is the only role allowed on the confidential book, via book-level entity permissions.
+- Redmine: 3,021 users, no groups, no private issues; public projects are readable by everyone through the "Non member" role.
+- Redmine issue assignees are random with respect to teams: never a member of the owning Gitea team. Weak "works on it" evidence only.
+- Chat ownership replies are noise: "I think platform took it?" names no real team.
+- `d19-identity-test` holds probe messages from our own testing (e.g. "@ws2-probe Where is customer data stored?"), which show up in search.
+
 ## Act-as-user (verified)
 Gitea `Sudo: <login>` and Redmine `X-Redmine-Switch-User: <login>` with admin credentials return exactly what that person can see (e.g. `ada.ali`, Sales, sees no Redmine `eng` project and has no Gitea account). Use this to test permission behaviour as real employees: `lee.kowalski` (Eng Checkout), `ada.ali` (Sales Ops).
 

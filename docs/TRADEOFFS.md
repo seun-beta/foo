@@ -94,6 +94,38 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 
 ---
 
+### T-30 Mirror every source's ACLs exactly, no `public` shortcut 🟡 (D-30)
+- **Chose / over:** per-source principals with full membership lists (~84k membership rows) **over** marking "everyone can read" content `public`.
+- **Gained:** correct for people missing from a system (non-engineers have no Gitea; labs users differ), one uniform rule, cheap membership updates.
+- **Gave up:** a bigger memberships table and a slower identity crawl (~50s, mostly BookStack and Gitea paging).
+- **Revisit when:** SSO/SCIM groups exist (T-08); then principals become IdP groups.
+
+### T-31 Signals nudge ranking by ~10% at most 🟡 (D-31)
+- **Chose / over:** RRF relevance first, small multiplicative signals **over** strong freshness/staleness penalties.
+- **Gained:** stale-but-relevant items stay in the top results with their flags, so conflicts get shown (D-14).
+- **Gave up:** fresh, loosely related items don't jump ahead; weights are hand-set, not learned.
+- **Revisit when:** evals (D-24) or citation feedback give data to tune them.
+
+### T-32 Phrase-list dispute detection 🟡 (D-32)
+- **Chose / over:** "a chat thread links the doc and says it's wrong" with a phrase list **over** an LLM judging every thread.
+- **Gained:** deterministic, explainable, free, testable; catches all seeded disputes.
+- **Gave up:** recall on new phrasings, and a thread disputing one of two linked docs flags both.
+- **Revisit when:** real chat arrives; replace with an NLI/LLM classifier behind an eval set.
+
+### T-33 Live check on every citation, not on ownership evidence 🟡 (D-34)
+- **Chose / over:** re-asking the source for each returned hit **over** trusting the mirrored ACLs alone.
+- **Gained:** permission changes and deletes since the last crawl never leak; deleted items leave the index.
+- **Gave up:** 1–4 HTTP calls per hit (fine at k=8 locally); ownership evidence relies on the hourly identity crawl.
+- **Revisit when:** latency matters (cache checks for a minute) or sources rate-limit us.
+
+### T-34 Index every non-restricted channel in the first build 🟡 (D-34, T-16)
+- **Chose / over:** all public and private channels minus the denylist **over** opt-in channels only.
+- **Gained:** the planted traps (dc1, us-east, "who owns") are all findable; no opt-in workflow needed yet.
+- **Gave up:** T-16's "nobody agreed to AI reading this channel" guarantee.
+- **Revisit when:** the user decides T-16; opt-in is a one-line filter.
+
+---
+
 ## 3. Permissions and safety
 
 ### T-12 Act as the user with admin impersonation (for now) 🟡 (D-17)
