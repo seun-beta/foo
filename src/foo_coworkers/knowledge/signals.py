@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta
 
 from foo_coworkers.db import fetch_rows
 from foo_coworkers.knowledge.store import Conn
+from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.settings import KnowledgeSettings
 
 URL = re.compile(r"https?://[^\s)\]>|]+")
@@ -69,12 +70,12 @@ def staleness(
         when = marker.group(1).strip()
         year = YEAR.search(when)
         if year and date(int(year.group(1)), 12, 31) < now.date() - max_age:
-            return f"last reviewed {when}"
+            return TEXTS.reviewed_long_ago.format(when=when)
         if "year ago" in when or "years ago" in when:
-            return f"last reviewed {when}"
+            return TEXTS.reviewed_long_ago.format(when=when)
         return None
     if ages and now - updated_at > max_age:
-        return f"not updated since {updated_at:%Y-%m-%d}"
+        return TEXTS.not_updated_since.format(updated=updated_at)
     return None
 
 

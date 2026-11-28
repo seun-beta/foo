@@ -63,7 +63,11 @@ def test_conflicts_show_the_runbook_against_chat(crawled: Knowledge) -> None:
         for conflict in conflicts
         if any(hit.title == "Runbook: observability" for hit in conflict.hits)
     )
-    assert "disputed" in conflict.summary and "last reviewed 2024" in conflict.summary
+    # The newest chat thread and its date come first, then the stale page and why (D-52).
+    assert conflict.summary.startswith('Chat, 2026-08-17: "nico.patel: dc1 is gone"')
+    assert conflict.summary.endswith(
+        'Disputed item: "Runbook: observability" (bookstack, updated 2024-10-06); stale: last reviewed 2024.'
+    )
     assert {hit.source for hit in conflict.hits} == {"bookstack", "mattermost"}
     dates = [hit.updated_at for hit in conflict.hits]
     assert dates == sorted(dates, reverse=True)
@@ -78,7 +82,17 @@ def test_the_us_east_answer_is_stale_and_disputed(crawled: Knowledge) -> None:
     conflict = next(
         conflict for conflict in conflicts if answer.doc_id in {hit.doc_id for hit in conflict.hits}
     )
-    assert "18 chat thread(s)" in conflict.summary
+    # Leads with the newest thread, quoted as chat (a question), not as an approved answer.
+    assert conflict.summary.startswith(
+        "Chat, 2026-09-29: \"yuki.fernandes: Is the approved answer for 'where is my data stored?'"
+        " still right?"
+    )
+    assert "the latest of 18 chat thread(s)" in conflict.summary
+    assert "not an approved answer" in conflict.summary
+    assert conflict.summary.endswith(
+        'Disputed item: "Approved answer: Where is customer data stored?" (bookstack, updated'
+        " 2024-09-01); stale: last reviewed two years ago."
+    )
 
 
 def test_codeowners_beats_the_stale_catalog(crawled: Knowledge) -> None:

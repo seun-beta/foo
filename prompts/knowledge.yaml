@@ -1,0 +1,43 @@
+# Text the knowledge layer builds from data, which the models read in tool results
+# (D-54): conflict summaries (find_conflicts), ownership evidence details and stale
+# reasons (who_owns, route_request), and why a page or file is stale (search results).
+# Placeholders in {braces} are filled with str.format. Loaded by
+# src/foo_coworkers/knowledge/texts.py; every key is required.
+# Evidence details and stale reasons are stored in foo-db: after changing one, run
+# `crawl --incremental` so the stored rows pick it up.
+
+# Conflicts (src/foo_coworkers/knowledge/index.py).
+# A chat dispute leads with the newest chat thread and its date, quoted as chat (often a
+# question, never an approved answer), then the disputed item and why it is stale.
+dispute_summary: >-
+  Chat, {latest:%Y-%m-%d}: "{quote}" (the latest of {count} chat thread(s) that question
+  or dispute the item below; what chat says is not an approved answer). Disputed item:
+  "{title}" ({source}, updated {updated:%Y-%m-%d}){state}.
+dispute_stale: "; stale: {reason}"
+runbook_summary: 'Wiki "{title}" (updated {updated:%Y-%m-%d}{state}) disagrees with the repo {repo}: {parts}'
+runbook_stale: "; stale: {reason}"
+runbook_part: "{kind}: the wiki says '{wiki}' but {path} says '{repo}'"
+runbook_parts_joiner: "; "
+owner_summary: "Owner of {entity} disagrees: {claims}"
+owner_claim: "{who} ({kinds}{state})"
+owner_claim_stale: ", stale"
+owner_claims_joiner: " vs "
+
+# Ownership evidence (src/foo_coworkers/knowledge/ownership.py)
+codeowners_detail: "CODEOWNERS of {repo}: @{owner}"
+readme_detail: "README of {repo}: owned by {who}"
+catalog_detail: "{title}{note}: {service} owned by {who}"
+catalog_note: " ({reason})"
+assignee_detail: "assigned {title}"
+chat_says_detail: "chat says: {line}"
+chat_disputes_detail: "chat disputes: {line}"
+team_channel_detail: "team channel ~{team} exists (last active {active:%Y-%m-%d})"
+stale_detail: "{detail} [stale: {reasons}]"
+stale_reasons_joiner: "; "
+stale_dissolved: "{who} was dissolved"
+stale_no_such_team: "no team or channel named {who} exists"
+stale_contradicted: "contradicted by the repo's CODEOWNERS"
+
+# Why a page or file is stale (src/foo_coworkers/knowledge/signals.py)
+reviewed_long_ago: "last reviewed {when}"
+not_updated_since: "not updated since {updated:%Y-%m-%d}"

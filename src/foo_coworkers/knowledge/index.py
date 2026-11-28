@@ -37,6 +37,7 @@ from foo_coworkers.knowledge.embed import Embedder
 from foo_coworkers.knowledge.ownership import PgOwnershipGraph
 from foo_coworkers.knowledge.signals import dispute_line
 from foo_coworkers.knowledge.store import Conn, delete_document
+from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.settings import KnowledgeSettings
 
 WORD = re.compile(r"[\w./-]+")
@@ -329,11 +330,14 @@ class PgKnowledgeIndex:
             return None
         threads.sort(key=lambda thread: thread.updated_at, reverse=True)
         latest = threads[0]
-        quote = dispute_line(latest.snippet) or latest.title
-        state = f"; stale: {hit.stale_reason}" if hit.stale else ""
-        summary = (
-            f'"{hit.title}" ({hit.source}, updated {hit.updated_at:%Y-%m-%d}{state}) is disputed in'
-            f" {len(hit.conflicts_with)} chat thread(s); latest {latest.updated_at:%Y-%m-%d}: {quote}"
+        summary = TEXTS.dispute_summary.format(
+            latest=latest.updated_at,
+            quote=dispute_line(latest.snippet) or latest.title,
+            count=len(hit.conflicts_with),
+            title=hit.title,
+            source=hit.source,
+            updated=hit.updated_at,
+            state=TEXTS.dispute_stale.format(reason=hit.stale_reason) if hit.stale else "",
         )
         hits = sorted([hit, *threads], key=lambda item: item.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
@@ -370,16 +374,22 @@ class PgKnowledgeIndex:
         files = [disagreeing for disagreeing in files if self._live_ok(disagreeing.file, ctx)]
         if not files:
             return None
-        state = f"; stale: {page.stale_reason}" if page.stale else ""
         parts = [
-            f"{item.kind}: the wiki says '{item.wiki.line}' but {repo_path(disagreeing.file.doc_id)}"
-            f" says '{item.repo.line}'"
+            TEXTS.runbook_part.format(
+                kind=item.kind,
+                wiki=item.wiki.line,
+                path=repo_path(disagreeing.file.doc_id),
+                repo=item.repo.line,
+            )
             for disagreeing in files
             for item in disagreeing.found
         ]
-        summary = (
-            f'Wiki "{page.title}" (updated {page.updated_at:%Y-%m-%d}{state}) disagrees with the repo'
-            f" {files[0].file.container}: " + "; ".join(parts)
+        summary = TEXTS.runbook_summary.format(
+            title=page.title,
+            updated=page.updated_at,
+            state=TEXTS.runbook_stale.format(reason=page.stale_reason) if page.stale else "",
+            repo=files[0].file.container,
+            parts=TEXTS.runbook_parts_joiner.join(parts),
         )
         snippet_chars = self.settings.snippet_chars
         repo = [
@@ -408,11 +418,16 @@ class PgKnowledgeIndex:
         if not hits:
             return None
         parts = [
-            f"{claim.who} ({', '.join(sorted({item.kind for item in claim.evidence}))}"
-            f"{', stale' if claim.stale else ''})"
+            TEXTS.owner_claim.format(
+                who=claim.who,
+                kinds=", ".join(sorted({item.kind for item in claim.evidence})),
+                state=TEXTS.owner_claim_stale if claim.stale else "",
+            )
             for claim in claims
         ]
-        summary = f"Owner of {claims[0].entity} disagrees: " + " vs ".join(parts)
+        summary = TEXTS.owner_summary.format(
+            entity=claims[0].entity, claims=TEXTS.owner_claims_joiner.join(parts)
+        )
         hits.sort(key=lambda hit: hit.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
 
