@@ -1,0 +1,70 @@
+---
+name: mattermost-agents
+description: How to inspect, configure and build on the Mattermost Agents plugin (id mattermost-ai, v2.9.0) installed in the Foo Corp Mattermost. Covers its REST endpoints, config shape, embedded MCP server, remote MCP servers, tool approval, licensing and known gaps. Use when working on D-19 (building coworkers on the plugin), registering our MCP servers with it, creating or templating agents, configuring an LLM service, or debugging agent behaviour.
+---
+
+# Mattermost Agents plugin
+
+Plugin id `mattermost-ai`, **v2.9.0, running our patched build `2.9.0+foo.1`** (sends the channel to MCP servers in `_meta`, D-27, `plugin-patch/`) on Mattermost **12.1.0** with an auto-applied **Entry** licence ("behaves as Enterprise": unlimited agents, remote MCP servers, tool approval policies, semantic search). Why we're building on it: `docs/DECISIONS.md` D-19 and D-21. Plugin source (Go) is public: `git clone --depth 1 --branch v2.9.0 https://github.com/mattermost/mattermost-plugin-agents` (clone into the scratchpad); reading it answered most questions faster than the docs.
+
+## Current state (end of session 2, 2026-11-28)
+- LLM service `OpenAI` (type `openai`, id `ehzxathfgtysijwddywmqbj5uo`, default model `gpt-5.4-nano`, Responses API on). Key came from the gitignored `.env` (`OPENAI_API_KEY`). Use cheap models for tests.
+- **Plugin build `2.9.0+foo.1`** (patched, D-27). Rebuild/reinstall: `plugin-patch/build.sh && plugin-patch/install.sh`.
+- MCP server `d19-stub` → `http://host.docker.internal:8787/mcp` (D-19/D-27 spike, stateless HTTP), tools `whoami` (`ask`; dumps headers and `_meta`) and `whereami` (`auto_run_everywhere`; reports the channel from `_meta`). Test driver: `spikes/d19_identity/drive.py dm|channel "msg" [--root ID] [--accept-after S]`.
+- Agent `@d19-probe` (id `rnih6gcfnjbfxnpxfmjdf1bm9o`, bot user `b5ryh86cfjnwf83bj7do9tgtwy`, `gpt-5.4-nano`), granted only `whereami`.
+- `enableChannelMentionToolCalling: true` (needed for channel tool tests).
+- Test channel `d19-identity-test` (team `foo`, created by lee.kowalski; archive when done).
+- Mattermost `ServiceSettings.AllowedUntrustedInternalConnections = "host.docker.internal"` (was empty). `EnableOAuthServiceProvider = true` (Mattermost can be the OAuth IdP for our MCP servers). `EnableBotAccountCreation` and `EnableUserAccessTokens` are false, and the plugin needs neither.
+
+## API (verified)
+Helper: `scripts/plugin_api.py` (`pcall(method, path, body, user)`; CLI `plugin_api.py GET /admin/config`). Plugin routes need `X-Requested-With: XMLHttpRequest` plus the bearer token (the helper does both).
+
+| Route | Notes |
+|---|---|
+| `GET/PUT /admin/config` | Full replace. Keys: `services, bots, mcp, enableChannelMentionToolCalling, openTelemetryEndpoint, telemetryOutput, ...`. **IDs:** leave `id: ""` on new services/servers and the plugin mints one; a dashed UUID is rejected (400, "legacy UUID"). Keep existing ids on every PUT (they key OAuth grants and ABAC). Errors come back as a bare 400 with no body; read `api/api_config.go` `handleSaveConfig` for the cause. |
+| `GET /admin/mcp/tools` | Connects to every server **as the calling admin** and lists tools plus a per-server `error` string. Good connectivity test that costs no LLM tokens. |
+| `POST /admin/mcp/tools/cache/clear` | **Empty body** (any JSON body → 400). Clears the shared tool cache, but users' open MCP sessions keep their old tool list: also turn the server off and on again (`enabled` false → true in the config). `GET /mcp/tools` as a user shows what that user sees. |
+| `POST /agents/models/fetch` `{"serviceID"}` | Lists the provider's models; also validates the API key. |
+| `POST /agents` | `{username, displayName, serviceID, model, customInstructions, channelAccessLevel, userAccessLevel, enabledMCPTools:[{server_origin: <server baseURL>, tool_name}], autoEnableNewMCPTools, mcpDynamicToolLoading, maxToolTurns, ...}` (`api/api_agents.go` `AgentRequestFields`). Creates the bot user itself, **even with `EnableBotAccountCreation=false`**. `GET/PUT/DELETE /agents/:id`. |
+| `GET /conversations/:id` (as the requester) | The turns, including `tool_use` blocks with `id`, `status` (pending/success/rejected), `shared`. The bot post's `props.conversation_id` gives the id. |
+| `POST /post/:botpost/tool_call` `{"accepted_tool_ids":[...]}` | Accept (listed) / reject (omitted) pending calls. Only the requester. |
+| `POST /post/:botpost/tool_result` `{"accepted_tool_ids":[...]}` | Channel-only second step: listed results are **shared** with the channel, the rest **kept private**. |
+
+Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... --as lee.kowalski`) in a DM with the bot (`POST /channels/direct [user_id, bot_id]`) or `@agent-username` in a channel, then poll `GET /posts/<id>/thread` for the bot's post.
+
+## What a remote MCP server receives (verified, D-19)
+- **One MCP session per (user, server).** Every request carries `X-Mattermost-UserID: <requester id>` and `User-Agent: Mattermost-Bot/1.1`. Discovery from `admin/mcp/tools` uses the admin's id.
+- Header layering (`mcp/client.go` `remoteConnectionHeaders`): `X-Mattermost-UserID` < admin `headers` < `serviceAccountHeaders`. **Admin static headers override the user id header.** It's unsigned, so pair it with a shared-secret static header and keep the server off the public network.
+- **Stock 2.9.0: no channel, post, team or bot context.** `_meta` is only added for the embedded server (`bot_user_id`), see `prepareToolCallMetadata` in `mcp/user_clients.go`.
+- **Our patched build** adds `_meta` keys `com.mattermost/channel_id`, `channel_type`, `team_id`, `bot_user_id`, `requesting_user_id` to every remote tool call (verified: DM, channel, thread follow-up, approval flow, concurrent conversations, after restart). In Python FastMCP 1.x: `ctx.request_context.meta.model_dump()`.
+- Either way, the model sees the channel name in its system prompt (not in DMs) and will pass it if a tool asks, but a user prompt can make it lie (`gpt-5.4-nano` passed `exec-private` from another channel; `gpt-5.5` resisted 4/4 attempts, so it's model-dependent and never a guarantee).
+- Per-user OAuth only starts if the server answers 401 with OAuth metadata; otherwise just the header.
+- Tools are exposed to the model as `<server-name>__<tool>` (e.g. `d19_stub__whoami`).
+
+## Installing a modified plugin (verified)
+- `PluginSettings.EnableUploads` **can't be changed through the REST API** (`PUT /config/patch` → 403). Use local mode: `docker exec takehome-mattermost-1 mmctl --local config set PluginSettings.EnableUploads true`, then `mmctl --local plugin add /tmp/x.tar.gz --force`, then set it back to false (`plugin-patch/install.sh`).
+- Mattermost 12.1 ships Agents **prepackaged** (`/mattermost/prepackaged_plugins/mattermost-plugin-agents-v2.9.0-linux-amd64.tar.gz` + `.sig`; `AutomaticPrepackagedPlugins=true`). A build versioned `2.9.0+foo.1` counts as equal and is kept across restarts (verified). A higher prepackaged version in a future image will replace it.
+- The bundle has to look like the official one: `./mattermost-ai/...` paths and no macOS xattrs (`COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata`), or you get "Unable to find manifest for extracted plugin".
+- The build needs `server/manifest.go`: `cd build/manifest && go build -o ../bin/manifest . && cd ../.. && ./build/bin/manifest apply`. It takes the version from `plugin.json`, or from git tags (`0.0.0+` in a shallow clone), so copy the release `plugin.json` in first.
+- Config, agents and conversations live in the DB and survive a plugin swap.
+
+## Tool approval in practice (verified)
+- `auto_run_everywhere`: runs and shares results with no prompt, DM or channel.
+- `auto_run_in_dm`: automatic in DMs; in channels behaves like `ask`.
+- `ask` in a DM: Accept/Reject, then results are used.
+- `ask` in a channel: Accept/Reject → tool runs → results stay `shared:false` and the channel post stays empty → **Share / Keep private**. With Keep private, the channel reply is regenerated **without** the tool content (verified: the channel only saw a generic line).
+
+## From the docs (2.x; check against behaviour)
+- **Agents:** any user can create one by default (`manage_own_agent` on the System User role). Per agent: name, username, avatar, LLM service and model, custom instructions (up to 100k characters), max tool turns, vision, tools on/off. **Access:** channels (allow all / allow selected / block selected / block all) and users (allow or block users and teams). Agent admins. **MCPs:** auto-enable all tools, or pick specific ones. Export/import as JSON, which **omits service, model, access rules and credentials**.
+- **Triggers:** DMs and the Agents pane (tools on); channel @mentions (**no tools** unless `enableChannelMentionToolCalling`); a bot or plugin post with the `activate_ai` property starts a turn; webhook posts never trigger agents. **No cron or scheduled runs.**
+- **Tool approval:** set per tool **across the whole server**: *Ask every time* / *Auto run (DM)* / *Auto run (Everywhere)*. Accept/Reject buttons. Only the person who started a call can approve. In channels, "Auto run (DM)" tools still ask.
+- **Remote MCP servers:** added in System Console → Plugins → Agents → MCP, or via the config API. Streamable HTTP with SSE fallback; **no stdio**. Mattermost's outbound guard blocks private/reserved IPs, so every internal MCP host must be in `ServiceSettings.AllowedUntrustedInternalConnections` (error: "address forbidden, you may need to set AllowedUntrustedInternalConnections"). Auth: `X-Mattermost-UserID` header always; per-user OAuth **only if the server demands it**; static headers sent for everyone, or service-account headers (admin-only toggle per agent). Each tool can be enabled or disabled and given an approval policy.
+- **Embedded MCP server for outside clients:** `/plugins/mattermost-ai/mcp-server/mcp`, off by default. OAuth with dynamic client registration, or a personal access token as a bearer token.
+- **Semantic search:** posts only, from channels the user belongs to. Needs pgvector and an OpenAI-compatible embedding provider. Experimental.
+- **LLM Bridge:** for other Go plugins only (requires the `Mattermost-Plugin-ID` header). Not usable from Python.
+
+## Known gaps (why we still build things)
+No knowledge beyond Mattermost posts; approval isn't per coworker; **no channel context to remote MCP servers in the stock build** (our patch adds it, D-27); channel tool-calling is off by default; no scheduled or content triggers; templates lose access and model on export.
+
+## Docs
+https://docs.mattermost.com/agents/docs/managing_agents · /access_control · /mcp_integrations · /mcp_tools · /mcp_server · /admin_guide · /llm_bridge · /user_guide · /tool_approval · /channel_settings · /embedding_search

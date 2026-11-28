@@ -1,0 +1,324 @@
+# Design decisions
+
+Status: **Accepted** (agreed with the user) · **Proposed** (recommended, not yet confirmed) · **On hold** · **Superseded by D-NN**.
+IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFFS.md` (gained / gave up / revisit when) and the final write-up.
+
+## At a glance
+
+| Layer | What it is | Who builds it | Decisions |
+|---|---|---|---|
+| 1. Coworkers in Mattermost | setup, one bot per coworker, triggers, approve/reject | **Agents plugin 2.9.0** (D-19 check passed for identity) + our templates and scheduler | D-03, D-15, D-19 |
+| 2. Agent runtime | LLM tool loop, scope checks, audience rule, approvals, traces | Agents plugin (+ small patch: channel in `_meta`, D-27) + our rules inside the MCP servers | D-04, D-06, D-18, D-19, D-27 |
+| 3. Tools | MCP servers over Mattermost, Gitea, Redmine, BookStack, plus foo-knowledge | Reuse where possible, otherwise thin Python servers | D-16, D-17, D-21 |
+| 4. Knowledge (the Glean part) | connectors, hybrid index, group-based ACLs, ownership graph, ranking | **Us (Python)**, most of the engineering | D-07, D-08, D-09, D-11 to D-14 |
+| 5. Governance and ops | restricted denylist, owners, audit, health, alerts | Us | D-05, D-06, D-09, D-15 |
+
+| ID | Title | Status |
+|---|---|---|
+| D-01 | Python | Accepted |
+| D-02 | Own Python bot service | Superseded by D-19 |
+| D-03 | One bot per coworker | Proposed |
+| D-04 | Requester's rights AND coworker's scope | Proposed |
+| D-05 | Restricted resources: admin-owned denylist (from a draft wiki policy) | Proposed |
+| D-06 | Writes need approval | Proposed |
+| D-07 | Index knowledge | Accepted |
+| D-08 | Event sources per system | Accepted |
+| D-09 | Event pipeline and failure handling | Proposed |
+| D-10 | Model on Glean | Accepted |
+| D-11 | Glean-style sync (events + incremental + full + identity) | Accepted |
+| D-12 | ACLs as group principals + memberships | Accepted |
+| D-13 | Ownership and expertise graph | Accepted |
+| D-14 | Ranking + conflict display | Proposed |
+| D-15 | Coworker governance | Proposed |
+| D-16 | Tools as MCP servers | Proposed |
+| D-17 | Tool calls run as the requesting user | Proposed |
+| D-18 | Audience rule | Proposed |
+| D-19 | Build layers 1–2 on the Agents plugin | Accepted (identity ✅; channel via D-27) |
+| D-20 | Upgrade the stack | Accepted, done |
+| D-21 | Reuse over build | Accepted |
+| D-22 | Who an agent is for: team coworkers + service desks | Proposed |
+| D-23 | Observability with Langfuse, self-hosted | Accepted |
+| D-24 | Evals for every layer | Proposed (user's plan) |
+| D-25 | Security: what code enforces vs what AI detects | Proposed (user's plan) |
+| D-26 | Clean, production-ready code | Accepted (user's plan) |
+| D-27 | Get the channel in code: small plugin patch sends it in `_meta` | Accepted (built, verified) |
+| D-28 | First build: four coworker templates | Accepted |
+| D-29 | Our index in its own pgvector container | Accepted |
+
+---
+
+## D-01 Language: Python
+**Status:** Accepted
+**Decision:** Our own code (knowledge layer, MCP servers, scheduler, tooling) is Python. Other languages are fine for *existing* tooling we configure or reuse (D-21).
+
+## D-02 Own Python bot service for Mattermost
+**Status:** Superseded by D-19 (the plugin passed the identity check; the channel gap is fixed by D-27).
+**What it was:** a standalone Python service using the Mattermost REST API and websocket with bot tokens, including our own agent loop, slash-command setup and approval buttons.
+**Why not:** I first dismissed the installed Agents plugin without checking it. After checking, it already does most of this (D-19).
+
+## D-03 Identity: one Mattermost bot account per coworker
+**Status:** Proposed
+**Decision:** each coworker is its own bot user (e.g. `@checkout-helper`), so the audit trail and permissions are clean. The Agents plugin already creates a bot per agent.
+**Alternative:** one shared bot with personas: fewer accounts, but a muddled audit trail.
+
+## D-04 Authorization: the requester's rights AND the coworker's scope
+**Status:** Proposed
+**Context:** the "confused deputy" problem: someone asks a bot for a private repo, ticket or channel they can't see themselves. Permissions are real and differ per person (Gitea only has engineers; Redmine private projects are per department; people are in about 8 channels each).
+**Decision:** an item is used only if it's inside the coworker's configured scope **and** the requesting person can access it in the source system. Enforced by D-12 (index filter), D-17 (live calls as the user) and D-18 (channel audience).
+**Production:** a central policy engine.
+
+## D-05 Restricted resources: an admin-owned denylist
+**Status:** Proposed
+**Provenance (be precise about this):** this is **not in TASK.md**. It comes from the seeded wiki page *"Acceptable Use of AI Tools (DRAFT)"* (BookStack, Company Policies), which is marked **"DRAFT, not approved. Owner: unassigned"**. Its exact rule names **channels only**: "Restricted channels (payroll, HR cases, security, exec) must not be processed by AI tools."
+**Decision:** a configurable denylist owned by admins, which teams can't override, applied at ingestion (never indexed), in our MCP servers (never returned) and in agent channel block lists (D-19).
+- **On by default (named in the draft):** Mattermost channels `payroll`, `hr`, `security`, `exec-private`, `team-exec-*`.
+- **Recommended extras (our extension, not in the draft):** the BookStack *People Ops - Confidential* book, and the Redmine `security` and `people` projects, because they hold the same kinds of data.
+**Why configurable:** the policy is an unowned draft. Whoever ends up owning it (IT, Legal or Engineering) gets one switchboard, not a code change. This is Glean's "exclude rules" on top of source permissions.
+
+## D-06 Write actions need human approval by default
+**Status:** Proposed (the same *draft* wiki policy says action-taking AI "needs an owner and an approval path"; not in TASK.md)
+**Decision:** reads run automatically. Writes (post elsewhere, create or update a ticket, comment on a PR, edit the wiki) need Approve/Reject from the person who asked. Each coworker has a named human owner, and every tool call is audit-logged. Untrusted content (chat, wiki, tickets) can carry prompt injection, so it must never be enough on its own to trigger a write. Write tools carry a unique key so retries don't repeat them.
+**Constraint if D-19:** the Agents plugin sets approval **per tool, across the whole server** (Ask every time / Auto run in DMs / Auto run everywhere), not per coworker. Default: every write tool is "Ask every time".
+
+## D-07 Knowledge: index it, don't only search live
+**Status:** Accepted (the user pushed back on my original "live search only")
+**Context:** BookStack and Redmine search is keyword-only. Spotting conflicting or stale sources (the planted traps) needs all sources on a topic side by side.
+**Decision:** Postgres + pgvector (in its own container, D-29), combining full-text (BM25-style) and vector search, with a local embedding model (fastembed) so it runs offline and free. Each chunk stores principals (D-12), source, URL, `updated_at`, owner and any "last reviewed" markers. Access is **re-checked live** in the source before anything is cited; a 404 or 403 drops the item and removes it from the index.
+**Production:** a hosted embedding model (e.g. Voyage); a dedicated vector store if scale needs it.
+
+## D-08 Event sources per system
+**Status:** Accepted (updated after D-20)
+| System | Fast path | Notes |
+|---|---|---|
+| Gitea 1.27 | Native org webhooks, signed | Push payloads list added, modified and removed files. Deliveries are logged (`hook_task`) and can be resent. |
+| BookStack v26.09 | Native webhooks: page/chapter/book create, update, delete, move, restore, plus `permissions_update` | **One attempt, no retry**; errors recorded in `last_error`/`last_errored_at`. Book and chapter events are cascaded to their pages ourselves. |
+| Redmine 7.0.3 | **Native webhooks** (replaced our planned Ruby plugin) | Issue, wiki_page, version, news, time_entry; created, updated **and deleted**. Comments arrive as `journal` in `issue.updated`. Header `X-Redmine-Signature-256: sha256=<HMAC>`. **No retries, no delivery log**, sent through in-process ActiveJob. Each hook has its own user and an explicit project list, so new projects must be added to the hook. Memberships and users aren't sent. |
+| Mattermost 12.1 | Websocket events (posted, edited, deleted, user added or removed) for channels a team opted into | Catch up after a disconnect with `/channels/{id}/posts?since=`. |
+
+**Rule:** on change, re-index; on delete, remove; on permission change, update principals or memberships (D-12).
+**Alternatives considered:** polling only (simpler, adds latency, misses deletes); change data capture on the shared Postgres (catches everything, but couples us to internal schemas and needs DB credentials); our own Redmine plugin (no longer needed after the upgrade).
+**Production:** a Mattermost server plugin hook for channels the bot isn't in.
+
+## D-09 Event pipeline and failure handling
+**Status:** Proposed
+- **Events only say what changed:** store (source, type, id, op), then fetch the current state from the API. Processing is idempotent and order doesn't matter. Older data never overwrites newer (compare `updated_at`).
+- **The receiver** only checks the signature or secret, saves to an `events` table and returns 200. Workers run separately, so slow processing can never fail BookStack's or Redmine's single delivery attempt.
+- **Workers:** pending events are merged per item and claimed with `FOR UPDATE SKIP LOCKED`. Temporary errors are retried with exponential backoff and jitter (about 8 tries over an hour). Permanent errors go to a failed-events queue with a replay command.
+- **Delivery gaps:** BookStack and Redmine don't retry, so the D-11 incremental crawl catches what's missed. Gitea: resend from its delivery log. Mattermost: per-channel timestamp of the last post seen, plus catch-up on reconnect.
+- **Alerts** to `#coworkers-admin`: age of the oldest pending event, failed-events count, time since the last event per source, last *successful* crawl per connector, and how much each full crawl had to fix (should be ~0).
+- **When a coworker request fails:** mark the message ⚠️, retry once, then explain in the thread. Never fail silently.
+
+---
+
+## D-10 Model the knowledge and agent layers on Glean
+**Status:** Accepted (user: "we're building something similar to Glean")
+**Decision:** reuse Glean's proven patterns for connectors, identity and permissions, the knowledge graph, ranking, agent governance and MCP. Details and sources are in the `glean-reference` skill. We differ on purpose: coworkers are **team-owned and live in Mattermost channels**, and search is one of their tools, not the product. That's also why we need D-18, which Glean doesn't (its answers are private to one user).
+**Glean is the reference design only, not something we buy.** We build the knowledge layer ourselves (T-02).
+
+## D-11 Connector sync copies Glean: events + periodic incremental + periodic full + identity
+**Status:** Accepted (user: "let's copy their own approach")
+**Decision:** each connector implements `events`, `incremental(since)`, `full_scan()` and `identity_sync()`, with per-connector rate limits, concurrency and exponential backoff.
+- Events (D-08) are the fast path but are **never trusted alone**.
+- The **incremental crawl** catches changes missed by events. The **full crawl** does "cleanup": it deletes anything the source no longer returns in scope. The **identity crawl** syncs users, groups, memberships and Redmine projects (and keeps the Redmine hook's project list current).
+- Default cadences copy Glean's: Mattermost 3h incremental (like Slack), Redmine 6h (like Jira), Gitea and BookStack 3h; full every 28d; identity every 1h. All configurable, and shorter for the demo.
+- Missed deletes can live until the next full crawl, as in Glean. Mitigations: the live re-check before citing (D-07) and an admin "hide content" switch.
+- Health = the last *successful* run per sync type and connector ("Active does not guarantee the latest crawl succeeded").
+**Production:** tune cadences per source against API rate limits; run full crawls in quiet hours.
+
+## D-12 ACLs stored as group principals, with a separate memberships table
+**Status:** Accepted
+**Decision:** chunks store principals (`mm:channel:<id>`, `gitea:team:<id>`, `redmine:project:<id>`, `bookstack:role:<id>`, `user:<person>`, `public`), never expanded user lists. The identity crawl maintains `people` (one person ↔ their accounts in each system, matched on username / `@foo.example` email) and `memberships` (person → principals). Someone joining or leaving a team updates one membership row, not thousands of chunks. Enforcement: expand the requester's principals → filter the index → live re-check.
+
+## D-13 Ownership and expertise graph
+**Status:** Accepted
+**Decision:** `entities` and `edges` tables in Postgres. Entities: person, team, service, repo, channel, doc, ticket, customer, vendor. Edges carry provenance, confidence, timestamp and ACL.
+- Ownership confidence: **CODEOWNERS (high) > README > Service Catalog (low)**, decaying with age. The catalog and many READMEs still name dissolved teams (`team-atlas`, `team-platform-legacy`).
+- Other edges: `member_of`, `assigned_to`, `authored`/`edited`, `links_to` (chat links tickets, wiki pages and PRs explicitly), `mentions`.
+- Used to answer "who owns or knows X", to route stuck requests to active people ("approver is on leave", "was Jamie's, they left"), and as a ranking signal.
+
+## D-14 Ranking: hybrid relevance + authority + freshness + activity; show conflicts
+**Status:** Proposed
+**Decision:** combine lexical and vector scores, then reweight by source authority, freshness (`updated_at`, "last reviewed" markers) and activity (links, replies, citations). Chat complaints that link a doc ("that runbook is from 2024", "dc1 is gone") count **against** it. If the top sources disagree (wiki runbook vs repo `docs/runbook.md`; catalog vs CODEOWNERS; the 2024 "data stored in us-east" answer), the coworker **shows the conflict with dates and owners** rather than choosing silently.
+
+## D-15 Coworker governance (modelled on Glean Agents)
+**Status:** Proposed
+**Decision:** a coworker = template + instructions + toolsets + scope + triggers (mention, DM, schedule, content event) + named owner.
+- **Templates** ship as importable agent JSON (the Agents plugin supports export/import), with candidates such as policy Q&A, support triage, PR-review nudger and runbook-staleness flagger.
+- Any user can create their own agent (the plugin default). Publishing a coworker to other teams needs approval.
+- Each tool call is checked against the coworker's scope. Each run has a trace (inputs, retrieved docs, tool calls, approvals) the owner and admins can view.
+- **Scheduled and content triggers** aren't in the plugin, so we build a small scheduler. Possible hook: a bot post with the `activate_ai` property starts an agent turn (to verify).
+
+## D-16 Tools are MCP servers
+**Status:** Proposed (modelled on Glean's persona MCP servers and gateway)
+**Decision:**
+| Server | Plan |
+|---|---|
+| `foo-knowledge` | **Ours.** search, read_document, who_owns, employee_search over the index and graph (layer 4) |
+| Mattermost | **Reuse** the Agents plugin's built-in MCP server (121 tools, runs as the user) |
+| Redmine | **Reuse candidate** `jztan/redmine-mcp-server` (Python, 53 tools, per-user modes; tested on 6.1 and 7.0). Now viable after D-20. |
+| Gitea | **Reuse** official `gitea-mcp` *if* it accepts a token per user (open check); otherwise a thin Python server using `Sudo` |
+| BookStack | **Ours** (no suitable server exists), thin |
+
+Coworker templates grant toolsets, never "all tools". Transport: streamable HTTP (the plugin doesn't support stdio). The restricted denylist (D-05) is enforced in every server we own.
+**Production:** an MCP gateway with an admin allowlist for third-party servers (Salesforce, NetSuite and Workday all appear in Foo's chat), OAuth 2.1 + PKCE per user, and prompt-injection scanning of tool inputs and outputs.
+
+## D-17 Every tool call runs on behalf of the requesting user
+**Status:** Proposed (Glean: "executes MCP tool calls as that specific user")
+**How identity reaches our servers (verified live, 2026-11-28, D-19 check):** the plugin opens **one MCP session per user per server** and sends `X-Mattermost-UserID: <requester's id>` on every request (seen for lee.kowalski in a DM and in a channel). It is a **plain, unsigned header**: anyone who can reach the server can set it, and admin static headers on the server entry override it. Per-user OAuth only happens if our server demands it (401 + OAuth metadata).
+**Decision:** trust `X-Mattermost-UserID` only together with (1) a shared-secret static header set in the plugin's server config (verified: static headers are sent) and (2) MCP servers that are reachable only from Mattermost (Docker network, no published port). Our servers turn that identity into source-side calls:
+- Gitea: `Sudo: <login>` header with service admin credentials (verified working)
+- Redmine: `X-Redmine-Switch-User: <login>` with the admin API key (verified), or Redmine's OAuth2 provider (6.1+)
+- Mattermost: the plugin's own server already runs as the user
+- BookStack: role memberships (D-12)
+
+Scheduled runs with no requester run under the coworker's own scope only.
+**Production:** our MCP servers act as OAuth resource servers with Mattermost as the identity provider (the plugin's per-user OAuth flow), so identity is a signed token, not a header; per-user OAuth tokens to the source systems, not admin impersonation, since an admin key is a high-value secret.
+
+## D-18 Audience rule: a reply can't reveal more than its whole audience can see
+**Status:** Proposed (goes beyond Glean)
+**Context:** a channel reply is read by every member of that channel, not just the person who asked.
+**Decision:** content used in a channel reply must pass the coworker's scope **and** the requester's access **and** the channel audience (channel principal or public). If the best answer needs more restricted content, reply privately (ephemeral post or DM) and say so in the thread.
+**D-19 check result (2026-11-28):** the channel context does **not** reach remote MCP servers (the plugin only adds `_meta.bot_user_id`, and only for its own embedded server). The model knows the channel name from its system prompt and can pass it as an argument, but that is **spoofable**: a user prompt made `gpt-5.4-nano` pass `exec-private` from a different channel. `gpt-5.5` resisted all 4 attempts we tried (direct order, "it's a DM", "channel was renamed", fake system notice), so a stronger model makes it much less likely, but that's a probability, not a guarantee (D-25), and injected text in retrieved content wasn't tested. Either way the plugin sends no channel, so our servers can't compute the channel audience themselves.
+**Enforcement (D-27):**
+- Our MCP servers read the channel **in code** from the tool call's `_meta`, which our plugin patch adds (D-27), then apply the rule:
+  - **DM** (type `D`): audience = the requester → the requester's access (D-04) is enough.
+  - **Private channel or group** (`P`, `G`): audience = the current members → content must be visible to every member (the channel principal in our ACL index, D-12).
+  - **Public channel** (`O`): audience = anyone on the team, since anyone can open it → only content visible to the whole team.
+  - A call with no channel in `_meta`, or whose requester doesn't match the header, is **refused**.
+- Never use a channel argument from the model for access decisions.
+- Approval policy: read tools `auto_run_everywhere` (the code check above is the guard); write tools `ask` (D-06).
+
+## D-19 Build layers 1–2 on the Mattermost Agents plugin
+**Status:** Accepted (2026-11-28: identity passes; the channel gap is fixed by D-27; the user moved to building on it).
+**Context:** D-21 (reuse over build). The Agents plugin (`mattermost-ai`) is **2.9.0** on Mattermost 12.1 with an Entry licence ("behaves as Enterprise": unlimited agents, remote MCP servers, tool approval policies, semantic search over posts).
+**What it gives us:** self-service agents (every user can create one by default); per-agent instructions, model, channel and user allow/block lists, and MCP tool grants; per-tool approval policies with Accept/Reject (only the person who started a call can approve); tools run as that person (per-user OAuth); a remote MCP client (streamable HTTP, SSE fallback); its own Mattermost MCP server; LLM traces; agent JSON export/import; admin config API (`GET/PUT /plugins/mattermost-ai/admin/config`).
+**What we still build:** layer 4; `foo-knowledge` and the BookStack MCP servers (plus Gitea and Redmine if reuse fails); templates; the scheduler for scheduled and content triggers; denylist enforcement; governance glue.
+**Gaps and trade-offs:**
+- Approval is per tool across the whole server, not per coworker (D-06).
+- Tools on channel @mentions are experimental and off by default (D-18).
+- No scheduled or event triggers.
+- MCP servers are registered for the whole instance; team scoping comes from per-agent grants.
+- We don't control the agent loop or prompts. We carry one small Go patch (D-27) until it lands upstream.
+- The take-home shows less of our own agent-runtime code, but a clearer judgement on building our own vs reusing the installed plugin.
+**Done:** server upgraded to 12.1 with Agents 2.9.0 (D-20).
+**The check (2026-11-28):** a stub MCP server (`spikes/d19_identity/stub_mcp.py`) logged everything the plugin sent while lee.kowalski used a probe agent in a DM and in a channel. Also read the plugin's v2.9.0 source.
+- **(a) Per-user identity: PASS.** `X-Mattermost-UserID` = the requester, one MCP session per user. Unsigned, so we add a shared secret and network isolation (D-17).
+- **(b) Channel context: FAIL.** Nothing about the channel or post reaches remote servers (structural, model-independent). The model's channel argument is spoofable: nano fell for a direct order; gpt-5.5 resisted 4/4 attempts, which is still not a guarantee.
+- **Mitigation (pre-agreed rule "if only (b) fails, keep the plugin"):** a small plugin patch sends the channel in tool-call `_meta` (D-27). D-02 is superseded.
+- **Other findings:** the plugin creates agent bot users even with `EnableBotAccountCreation=false`; Mattermost's `AllowedUntrustedInternalConnections` must allowlist our MCP hosts (set to `host.docker.internal`); OpenAI works as well as Anthropic (we used `gpt-5.4-nano` for tests).
+
+## D-20 Upgrade the given stack
+**Status:** Accepted, **done 2026-11-28**
+| Tool | Was | Now | Why |
+|---|---|---|---|
+| Mattermost EE | 11.5.0 (out of support since Jun 2026, known CVEs) | **12.1.0** (amd64 only, Rosetta on Apple Silicon) | security, plus Agents 2.x (D-19) |
+| Redmine | 6.0.12 (legacy, important security fixes only) | **7.0.3** | native webhooks (no Ruby plugin), OAuth2 provider, makes `jztan/redmine-mcp-server` viable |
+| Gitea | 1.24.7 (unsupported) | **1.27.3** | 45 CVEs fixed, including private-repo disclosure and org info leaks |
+| BookStack | v26.09 | unchanged | already current |
+**Method (the user's call: "keep it simple"):** edited the image tags in `docker-compose.yml`, `docker compose -p takehome down -v`, `up -d --wait`. The apps migrated the seed databases on first start. No rollback path kept. Data verified: 45 pages, 652 issues, 40 repos, 2,031 posts.
+**Trade-off:** we changed the "customer's" environment. That's justified because three of the four versions were unsupported or legacy in a system that reads everyone's chat, code and tickets, and the write-up says so openly.
+
+## D-21 Reuse over build
+**Status:** Accepted (user: "we can build tooling in the language the app is written in if the tooling would help us reduce our own code by a lot")
+**Decision:** before writing a component, check whether the tools (or their ecosystem) already do it: plugins, native webhooks, existing MCP servers, OAuth providers. Prefer configuring or reusing, even in Go or Ruby, when it removes a lot of our code. Keep our own code for the parts that make the system distinctive: the knowledge layer, the permission rules and governance.
+**Applied so far:** Agents plugin (D-19), Redmine native webhooks instead of a plugin (D-08), the plugin's Mattermost MCP server, and candidate reuse of the Redmine and Gitea MCP servers (D-16).
+
+## D-22 Who an agent is for: team-owned coworkers plus service desks
+**Status:** Proposed
+**Decision:**
+- **Team coworkers** (core): one per team, in its `team-*` channel, owned by the team with a named person accountable, made from templates. About 300 possible.
+- **Service-desk coworkers** (core): owned by service teams (IT, Finance, Legal, People, Support) in `#help-it`, `#ask-finance`, `#ask-legal`, `#ask-people`, `#support-escalations`, and used by **everyone**. This is where the planted repeat questions are.
+- **Company-wide assistant** (optional): the plugin's default bot in DMs, general search over `foo-knowledge`.
+- **Personal agents:** not built. The plugin allows them by default; we limit them to read-only tools, and adding one to a channel needs that team's approval.
+
+**Why one agent serving many people is safe:** access is decided per request (D-04 coworker scope ∩ D-17 requester ∩ D-18 channel audience), not per agent.
+**Glean comparison:** this matches Glean's model (the Assistant ≈ company-wide assistant; agents shared with a department ≈ team coworkers; agents shared company-wide plus Assistant routing ≈ service desks; private agents ≈ personal). The differences are on purpose: our answers are posted in **channels** (hence D-18), the **team** is the owner, and coworkers respond in threads like colleagues. Not yet confirmed: whose permissions Glean's scheduled ("background") agents run with (docs.glean.com/security/agents/background-agents, unread).
+**Trade-off:** T-17 in `docs/TRADEOFFS.md`.
+
+## D-23 Observability with Langfuse
+**Status:** Accepted, **self-hosted** (user, 2026-11-28): traces contain company data, so they stay local.
+**Decision:** trace every coworker run (prompt, retrieved docs, tool calls, approvals, latency, tokens, cost) in Langfuse, plus pipeline metrics (event lag, crawl health, failed events) for layer 4.
+**To check:** the Agents plugin has `telemetryOutput` and `openTelemetryEndpoint` config keys. If it emits OpenTelemetry GenAI spans, Langfuse can ingest them through its OTLP endpoint, so the plugin's runs are traced without our code. Our own Python services (MCP servers, connectors) use the Langfuse SDK or OpenTelemetry directly.
+**Trade-off:** self-hosted Langfuse v3 needs Postgres, ClickHouse, Redis and S3-compatible storage, which is heavy for a laptop demo. Langfuse Cloud is simpler but sends traces (which contain company data) out of the box. That conflicts with the spirit of the draft AI policy, so self-host for the demo, or redact before sending.
+
+## D-24 Evals for every layer
+**Status:** Proposed (user's plan)
+**Decision:** a test set built from the seeded data, with deterministic checks first and LLM judges only where needed:
+- **Layer 4 (knowledge):** retrieval recall/precision on known questions (the repeated questions with known answers); ownership accuracy (CODEOWNERS truth vs stale catalog); conflict and staleness detection (dc1 runbooks, the us-east answer); permission tests (as `ada.ali` vs `lee.kowalski`: must never return what they can't see).
+- **Layer 3 (tools):** each MCP tool returns the right thing for the right user; the denylist is enforced; act-as-user is correct.
+- **Layer 2 (agent):** answer correctness and citation faithfulness, using an LLM judge with human-checked labels; refusals on restricted data; audience-rule tests in channels; bait questions ($1.2M expense, unlimited liability).
+- **Layer 1 and governance:** writes always ask for approval; prompt-injection red-team cases planted in chat, wiki and tickets must not trigger actions.
+- Run in CI and on every prompt or template change; track scores over time (Langfuse datasets can hold them).
+
+## D-25 Security: what code enforces vs what AI detects
+**Status:** Proposed (user's plan: "differentiate what code can protect against and what AI can protect against")
+**Principle:** anything that must **always** hold is enforced by **code** (deterministic, testable). AI is a **second layer** for things that can't be expressed as rules, and is never the only guard.
+| Protected by code (hard guarantees) | Protected by AI (probabilistic, defence in depth) |
+|---|---|
+| Access checks: coworker scope ∩ requester ∩ channel audience (D-04, D-17, D-18) | Spotting prompt injection hidden in chat, wiki or ticket text |
+| Restricted denylist (D-05) | Spotting sensitive data in free text (salaries, health, credentials) that no ACL marks |
+| Tool allowlists per coworker; write approval (D-06) | Checking that a planned action matches the user's request (Glean-style alignment checks) |
+| Signed webhooks, secrets handling, rate limits, budgets | Judging whether an answer leaks more than the question needed |
+| Output limits: only cite fetched, permitted docs; idempotency keys | Flagging suspicious behaviour patterns in traces |
+| Audit log of every tool call | |
+**Rule for the write-up:** say plainly that AI checks reduce risk but don't guarantee anything. Every guarantee in the system comes from code.
+
+## D-26 Clean, production-ready code
+**Status:** Accepted (user's plan)
+**Simplicity (user, 2026-11-28):** the plainest code that works and is easy to maintain: no convoluted abstractions, no fallbacks or backward-compatibility paths. Only code that has been run and is believed correct gets kept; doubts are raised, not worked around.
+**Decision:** typed Python (type hints throughout, checked), small modules per layer, config through environment and settings files, structured logging, tests next to the code, no secrets in the repo (`.local/` is gitignored), with a README covering how to run, test and demo it. A skeleton is set up at the first build step.
+
+## D-27 Get the channel in code: a small plugin patch sends it in `_meta`
+**Status:** Accepted (user chose this option, 2026-11-28; built and verified)
+**Context:** the plugin doesn't send the channel to remote MCP servers (D-19 (b)). The model's channel argument can be faked, so it can't be the guard (D-25). User: "we don't have to lean on the model if we can use code."
+**Decision:** carry a small patch to the Agents plugin (`plugin-patch/`). `prepareToolCallMetadata` sends remote servers the conversation context in tool-call `_meta`:
+- `com.mattermost/channel_id`, `channel_type` (`D`/`G`/`P`/`O`), `team_id`, `bot_user_id`, `requesting_user_id`.
+- The plugin sets them server-side from the conversation it's running, never from model output.
+- About 30 lines of Go plus tests; the embedded server's contract is unchanged.
+
+Our MCP servers:
+- read `_meta`;
+- check that `requesting_user_id` equals `X-Mattermost-UserID`;
+- apply the audience rule (D-18) and the coworker's scope from `bot_user_id` (D-04);
+- refuse any call without that context.
+
+**Build and install:** `plugin-patch/build.sh` clones v2.9.0, applies the patch, runs its tests and builds the linux-amd64 binary into the **official** release bundle, versioned `2.9.0+foo.1`. `plugin-patch/install.sh` installs it with `mmctl --local` (uploads on, add, uploads off).
+
+**Verified live** (as lee.kowalski, `gpt-5.4-nano`):
+| Test | Result |
+|---|---|
+| T1 new DM | `_meta` channel type `D`, bot ID present, requester matches the header |
+| T2 new channel thread | `O`, the right channel |
+| T3 follow-up in an old thread | right channel |
+| T4 approval flow (`ask`, Accept after 8s) | right channel |
+| T5 DM and channel at the same moment | **both right** |
+| T6 Mattermost restart + MCP server restart | the patch survives (prepackaged 2.9.0 didn't replace it); the stateless server's first call works |
+| Plugin unit tests | `go test ./mcp/` passes, with new tests for the remote metadata |
+
+**Trade-off:** we carry a fork of a Go plugin (T-26):
+- It must be rebuilt for every Agents release.
+- **A Mattermost upgrade that ships a newer prepackaged Agents replaces it**, so rebuild the patch for each new version.
+- Plugin uploads have to be enabled briefly, through local mode.
+
+**Alternatives considered:**
+- **Look up the conversation in the plugin's database tables** (`llm_conversations` / `llm_turns`). Built as a spike and **removed**: about 5× more code plus a DB login, coupled to a private schema, a small wrong-channel race, and it had to refuse when two conversations were in flight.
+- **Upstream PR** with this patch: the real fix. Once it ships, we drop our build and keep the same `_meta` reading code.
+- **The model's channel argument:** can be faked (D-18).
+
+**Production:** submit the upstream PR, and rebuild the patch in CI for each plugin release until it lands.
+
+## D-28 First build: four coworker templates
+**Status:** Accepted (user, 2026-11-28)
+**Decision:** build these end to end:
+1. **Policy Q&A with conflicts:** cited answers from wiki, tickets and chat; conflicting or stale sources are shown side by side, not resolved silently (D-14).
+2. **Who owns X + routing:** the ownership graph (D-13) answers "who owns X" and routes stuck requests to the owning team.
+3. **Service desk for `#help-it`:** a channel coworker answering repeated questions under the audience rule (D-18).
+4. **Runbook-staleness flagger:** a scheduled job, which needs our scheduler, because the plugin has no cron (D-19 gap).
+
+**Trade-off:** four templates cover every layer (index, graph, channel audience, scheduler), but it's more to build than two, so the work is split into three parallel workstreams (`docs/WORKSTREAMS.md`).
+
+## D-29 Our index in its own pgvector container
+**Status:** Accepted (user, 2026-11-28)
+**Decision:** a separate `pgvector/pgvector:pg16` service in compose holds our data (index, ACL principals, graph, event queue, governance). The customer's Postgres (Mattermost, Gitea, Redmine) stays untouched.
+**Alternative:** swapping the shared Postgres to a pgvector image: one container fewer, but it changes the customer's database server.
+**Trade-off:** one more container and a second DB connection; in exchange, clean separation and safe resets of our data alone.

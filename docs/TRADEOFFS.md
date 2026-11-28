@@ -1,0 +1,211 @@
+# Trade-offs
+
+Every choice below gave something up. Format: **Chose / over**, what we **gained**, what we **gave up**, and **revisit when** (what would change in production or at a different scale). Decision IDs point into `docs/DECISIONS.md`. Keep this current as decisions change; it becomes the trade-offs section of `DESIGN.md`.
+
+Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
+
+---
+
+## 1. Build our own vs reuse what exists (plugins, existing servers, products)
+
+### T-01 Build the chat and agent layer on the Mattermost Agents plugin 🟡 (D-19, D-21)
+- **Chose / over:** configure the installed Agents plugin (Go) **over** writing our own Python bot service.
+- **Gained:** self-service agent creation, per-agent instructions and access lists, Accept/Reject approval UI, per-user OAuth to MCP servers, LLM traces, agent export/import. That's most of layers 1–2 for free.
+- **Gave up:**
+  - Control of the agent loop and prompts.
+  - Approval is set **per tool across the whole server**, not per coworker.
+  - Tool calls on channel @mentions are off by default.
+  - No scheduled triggers.
+  - Coupled to plugin versions (2.x needed a Mattermost 12 upgrade).
+  - Any fix inside the plugin means a Go patch we carry (T-26).
+- **Check result:** per-user identity reaches our MCP servers (unsigned `X-Mattermost-UserID` header). Channel context does not, so a small plugin patch adds it to `_meta` (T-26).
+- **Revisit when:** at bigger scale, a thin custom plugin could fill the remaining gaps (scheduled triggers, per-coworker approval).
+
+### T-02 Build the knowledge layer ourselves, using Glean's patterns ✅ (D-07, D-10)
+- **Chose / over:** our own connectors, index, ACLs and graph, using Glean's patterns, **over** relying on the Agents plugin's built-in semantic search (Mattermost posts only, experimental) plus live tool calls.
+- **Gained:** knowledge from all four systems in one permission-aware index, an ownership graph and conflict display; the permission and freshness logic stays in our hands.
+- **Gave up:** the most engineering effort in the project: connectors, sync, ACL mirroring and ranking are ours to build and maintain, and ranking starts basic.
+- **Revisit when:** new sources are added (each needs a connector), or scale outgrows Postgres + pgvector (T-09, T-19).
+
+### T-03 Reuse existing MCP servers where possible 🟡 (D-16, D-21)
+- **Chose / over:** the plugin's built-in Mattermost server, `jztan/redmine-mcp-server`, and `gitea-mcp` (if it supports per-user tokens) **over** writing all servers ourselves.
+- **Gained:** much less code; well-tested tool surfaces (118 Mattermost tools, 53 Redmine tools).
+- **Gave up:**
+  - Uniform enforcement. A reused server applies **only the source tool's own permissions**. Any rule beyond those, such as our admin denylist (D-05, from a *draft* wiki policy and partly our own extension), isn't enforced there. Example: if admins put the Redmine `security` project on the denylist, a reused Redmine server running as a security-team member would still return it.
+  - So reused servers need a wrapper or allowlist in front, or a scoped service setup.
+  - Less control over tool names and descriptions, which affects how well the model picks tools.
+- **Revisit when:** if wrapping gets as big as writing a thin server, write our own. In production, put everything behind an **MCP gateway** that enforces the denylist centrally (Glean's approach).
+
+### T-04 Upgrade the stack we were given ✅ (D-20)
+- **Chose / over:** Mattermost 11.5 → 12.1, Redmine 6.0 → 7.0, Gitea 1.24 → 1.27 **over** building on the pinned versions.
+- **Gained:** supported, patched versions (Gitea alone fixed 45 CVEs, including private-repo disclosure); Agents 2.x; Redmine built-in webhooks (no Ruby plugin); Redmine OAuth2 provider.
+- **Gave up:** we changed the "customer's" environment, and we wiped and re-seeded with no rollback path (a deliberate "keep it simple" call).
+- **Revisit when:** in a real company this is a change-managed upgrade with backups, a staging run and a rollback plan, not `down -v`.
+
+---
+
+## 2. Knowledge layer
+
+### T-05 Index the content instead of searching live ✅ (D-07)
+- **Chose / over:** an index (Postgres + pgvector, keyword + vector) **over** calling each tool's search API at question time.
+- **Gained:** better recall (BookStack and Redmine search is keyword-only); every source on a topic side by side, which conflict and staleness detection needs; ranking under our control.
+- **Gave up:** freshness and permissions can drift between syncs; we store a copy of everyone's data (retention, T-21); more moving parts.
+- **Mitigation:** **live access check before citing** (a 404 or 403 drops the item), so the index finds candidates and the live check decides what's shown.
+
+### T-06 Glean-style sync: events + incremental + full + identity crawls ✅ (D-11)
+- **Chose / over:** webhooks as the fast path, plus 3h/6h incremental crawls, a 28-day full crawl and an hourly identity crawl, **over** webhooks only, polling only, or change data capture on the database.
+- **Gained:** correctness despite unreliable webhooks. BookStack and Redmine try **once, never retry**, and Mattermost only sends events for channels the bot is in.
+- **Gave up:**
+  - A missed delete can stay in the index until the next full crawl, up to 28 days (Glean accepts the same).
+  - Crawls cost API calls.
+  - Change data capture would catch everything, but couples us to internal database schemas and needs DB credentials.
+- **Revisit when:** if deletes must disappear fast (legal holds, retention), shorten the full crawl for that source or add delete-specific hooks.
+
+### T-07 Treat events as notifications and fetch the latest state ✅ (D-09)
+- **Chose / over:** store only "item X changed" and fetch the current state **over** indexing the webhook payload.
+- **Gained:** idempotent, order doesn't matter, duplicates are harmless, and a forged or old payload can't poison the index.
+- **Gave up:** one extra API call per event, and more pressure on source rate limits during bursts (merging events per item helps).
+
+### T-08 Store access rules as groups plus a memberships table ✅ (D-12)
+- **Chose / over:** principals like "channel X / Gitea team Y / Redmine project Z" on each chunk **over** expanded user lists.
+- **Gained:** someone joining or leaving a team updates one row, not thousands of chunks.
+- **Gave up:**
+  - Group expansion happens at query time.
+  - Everything depends on **identity mapping** (matching one person across four systems). Here that's by username and email, which is weak: renames and duplicates (`ada.berg` vs `ada.berg2`) break it.
+- **Revisit when:** in production, match identities through SSO/SCIM, not usernames.
+
+### T-09 Local embeddings, pgvector in our own container 🟡 (D-07, D-29)
+- **Chose / over:** fastembed (local) and pgvector **over** a hosted embedding API and a dedicated vector database.
+- **Gained:** free, offline, no data leaves the box (it matters that the AI policy says not to paste data into public AI tools). Our data sits in its own pgvector container, so the customer's Postgres stays untouched (D-29).
+- **Gave up:** embedding quality, scale headroom, and one more container to run.
+- **Revisit when:** past a few million chunks, or if retrieval quality evals show a gap. Note that the Agents plugin's own post search sends every post to an embedding provider, which is a privacy trade-off we avoid.
+
+### T-10 Ownership as an evidence-weighted graph ✅ (D-13)
+- **Chose / over:** "owns" edges with a confidence and a source (CODEOWNERS > README > Service Catalog, decaying with age) **over** trusting one source of truth.
+- **Gained:** correct answers despite the stale catalog and READMEs naming dissolved teams (`team-atlas`, `team-platform-legacy`); provenance we can show.
+- **Gave up:** answers become probabilistic ("most likely team-eng-recommendations, per CODEOWNERS, updated Mar 2026"), and the confidence weights are hand-tuned.
+- **Revisit when:** with real usage data, learn the weights; let owners confirm and correct ownership (a feedback loop).
+
+### T-11 Show conflicts instead of picking a winner 🟡 (D-14)
+- **Chose / over:** "the wiki runbook (2024) says SSH to dc1; the repo runbook (2026) says kubectl; dc1 is decommissioned" **over** quietly returning the top result.
+- **Gained:** honest answers, and it surfaces stale docs (which the seed data is full of).
+- **Gave up:** longer and noisier answers; users sometimes just want one answer.
+- **Revisit when:** if conflict detection is reliable, collapse to "use X (Y is stale)", and auto-file a "stale doc" ticket to the owner.
+
+---
+
+## 3. Permissions and safety
+
+### T-12 Act as the user with admin impersonation (for now) 🟡 (D-17)
+- **Chose / over:** Gitea `Sudo` and Redmine `X-Redmine-Switch-User` with admin credentials **over** per-user OAuth tokens to every system.
+- **Gained:** true per-user permissions today, verified working, with no OAuth setup in four systems.
+- **Gave up:** **the admin key becomes the most valuable secret in the system.** If it leaks, someone can act as anyone.
+- **Revisit when:** in production, use per-user OAuth (Redmine 6.1+ has a provider, Gitea and Mattermost already have one), short-lived tokens, and no admin keys in the agent path.
+
+### T-13 Audience rule: a reply can't reveal more than the channel can see 🟡 (D-18)
+- **Chose / over:** limiting channel answers to what everyone in that channel can see **over** answering with whatever the asker can see (Glean's model, where answers are private).
+- **Gained:** no leaks through channel replies. This goes beyond Glean, because our coworkers speak in shared channels.
+- **Gave up:** channel answers can be less complete, and moving the rest to a DM adds friction.
+- **Revisit when:** if users mostly get the "answered privately" message, the coworker is in the wrong channel, or the docs need wider sharing.
+
+### T-24 *(dropped: the Share / Keep private second layer was removed; D-27's code check is the guard)*
+
+### T-26 Carry a small Agents plugin patch for the channel context 🟡 (D-27)
+- **Chose / over:** a small patch to the Agents plugin that sends channel, team, bot and requester in tool-call `_meta` **over** looking the conversation up in the plugin's database tables (spiked, then removed), or trusting the model's channel argument.
+- **Gained:**
+  - The audience rule and the coworker's scope are **enforced in code** (D-25), exactly and with no race (two conversations at once both resolve).
+  - About 30 lines of Go instead of about 150 lines of SQL and Python plus a DB login.
+  - The same change is the upstream PR.
+- **Gave up:**
+  - We own a fork of a Go plugin: rebuild it per release (`plugin-patch/build.sh`), and briefly enable plugin uploads through local mode to install it.
+  - **A Mattermost upgrade that ships a newer Agents replaces it**, and our servers then refuse tool calls until the patch is rebuilt.
+- **Revisit when:** upstream merges the change (drop the fork; our server code stays the same).
+
+### T-25 Trust the plugin's user header, guarded by a shared secret 🟡 (D-17)
+- **Chose / over:** `X-Mattermost-UserID` + a shared-secret static header + a network-isolated MCP server **over** per-user OAuth with Mattermost as the IdP right now.
+- **Gained:** zero OAuth setup; works today (verified).
+- **Gave up:** the header is unsigned. Anyone with the secret and network access can claim to be any user, so the secret is effectively an admin key.
+- **Revisit when:** production. Our servers become OAuth resource servers with Mattermost as the IdP (the plugin already runs the per-user flow), so identity is a signed token.
+
+### T-14 An admin-owned denylist for restricted resources 🟡 (D-05)
+- **Context:** not in TASK.md. It comes from the seeded wiki page *"Acceptable Use of AI Tools (DRAFT)"*, which is **not approved and has no owner**, and names restricted **channels** (payroll, HR, security, exec). Extending it to the Redmine security and people projects and the People Ops – Confidential book is **our recommendation**, not the draft's.
+- **Chose / over:** a configurable denylist that sits on top of source permissions (the draft's channels on by default, our extras recommended) **over** relying only on each tool's own permissions, or hard-coding the draft.
+- **Gained:** respects the direction the company is heading, keeps the most sensitive data out of the riskiest path, and gives the eventual policy owner one place to change it.
+- **Gave up:** legitimate uses (e.g. the security team can't use a coworker on its own channel while it's on the list); one more thing every MCP server has to enforce.
+- **Revisit when:** someone owns and finalises the policy. Possibly allow a dedicated, audited coworker inside those teams.
+
+### T-15 Writes need approval by default 🟡 (D-06)
+- **Chose / over:** Approve/Reject for every write **over** autonomous actions.
+- **Gained:** matches the *draft* wiki policy ("an owner and an approval path"; not in TASK.md, but it's basic safety for agents that take actions anyway); prompt injection can't trigger a write by itself.
+- **Gave up:** friction. Proactive workflows (e.g. auto-filing "stale runbook" tickets) need a human click. The plugin can't express "autonomous for this coworker only".
+- **Revisit when:** a tool has a clean track record and the action can be undone; allow auto-run for low-risk writes.
+
+### T-16 Only index channels a team has opted into 🟡 (D-08)
+- **Chose / over:** indexing only channels where a coworker was added **over** indexing all public channels.
+- **Gained:** no surprises ("nobody agreed to AI reading this channel"), fits the policy, and the bot only needs to be in the channels it serves.
+- **Gave up:** coverage. Useful answers sitting in non-opted-in public channels are invisible.
+- **Revisit when:** if Legal and the org agree, index all public channels using a Mattermost server-plugin hook.
+
+---
+
+## 4. Product shape
+
+### T-17 Team-owned coworkers plus service desks 🟡 (D-22)
+- **Chose / over:** one coworker per team (in its `team-*` channel) plus company-wide service-desk coworkers (IT, Finance, Legal, People, Support) **over** one agent per person, or one agent for everyone.
+- **Gained:** shared team context, clear ownership (the "who owns AI tooling?" question the exec channels keep asking), and service desks that take on the repeated questions. Safe because access is enforced per request, not per agent.
+- **Gave up:** up to ~300 configurations to manage, and team coworkers aren't private assistants.
+- **Revisit when:** demand for personal assistants is high. The plugin already allows personal agents; we'd limit them to read-only tools.
+
+### T-18 Templates instead of blank setups 🟡 (D-15)
+- **Chose / over:** importable templates (policy Q&A, triage, PR nudger, runbook checker) **over** free-form setup.
+- **Gained:** a team is set up in minutes, with safe defaults (scoped tools, approvals on).
+- **Gave up:** flexibility. The plugin's export also drops access rules and model, so our setup has to re-apply them.
+
+---
+
+## 5. Operations
+
+### T-19 Postgres for everything (events queue, index, graph) 🟡 (D-09)
+- **Chose / over:** Postgres tables and `SKIP LOCKED` workers **over** a separate queue (Kafka, SQS) and a separate graph database.
+- **Gained:** one system to run, transactional consistency, and simple local setup.
+- **Gave up:** throughput headroom and some query flexibility.
+- **Revisit when:** event volume or graph queries outgrow it.
+
+### T-20 Accept Redmine's fire-and-forget webhooks 🟡 (D-08)
+- **Chose / over:** Redmine 7's built-in webhooks (in-process job runner, no retries) **over** our own plugin with an outbox.
+- **Gained:** no Ruby code.
+- **Gave up:** deliveries are lost if Redmine restarts or we're down. The incremental crawl catches up within 6 hours.
+- **Revisit when:** in production, give Redmine a real background job queue (e.g. Solid Queue) and shorten the Redmine incremental crawl.
+
+### T-21 Retention of copied data 🟡
+- **Chose / over:** the index **inherits each source's retention** (deletes propagate through events and full crawls) **over** keeping our own copies indefinitely.
+- **Gained:** follows the Data Retention Policy ("automated systems are subject to the same retention as the data they process").
+- **Gave up:** missed deletes can sit for up to 28 days (T-06).
+- **Revisit when:** Legal answers its open question about bots that summarise chat. Summaries and traces may need their own retention rules.
+
+---
+
+## 6. Quality, observability, security
+
+### T-22 Self-hosted Langfuse vs Langfuse Cloud ✅ (D-23)
+- **Chose / over:** self-hosted for the demo **over** the cloud service.
+- **Gained:** traces (full of company data) never leave the machine.
+- **Gave up:** heavy local setup (Postgres, ClickHouse, Redis, S3-compatible storage).
+- **Revisit when:** in production, use a company-approved hosted option with data processing agreements in place, or redact traces before sending.
+
+### T-23 Code for guarantees, AI for detection 🟡 (D-25)
+- **Chose / over:** every hard security property in code, with AI checks layered on top **over** relying on the model (system prompts, AI judges) to keep data safe.
+- **Gained:** guarantees that can be tested and explained; the model can be fooled without causing a breach.
+- **Gave up:** AI layers add latency and cost and produce false positives; some risks (subtle leaks, novel injections) are only partly covered.
+
+## Improvements for production (running list)
+- Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
+- Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).
+- MCP servers in stateless HTTP mode, so a restart doesn't break every user's session (the plugin doesn't reconnect on "session not found").
+- An MCP gateway that enforces the denylist and audit centrally; allowlisted third-party servers such as Salesforce, NetSuite and Workday (T-03).
+- Identity from SSO/SCIM, not username matching (T-08).
+- A real job queue for Redmine; tuned crawl cadences and quiet-hours full crawls (T-06, T-20).
+- A Mattermost server-plugin hook for full event coverage (T-16).
+- Retrieval and answer-quality evals; red-team prompt-injection tests through chat, wiki and tickets.
+- Per-team cost budgets and rate limits; dashboards for event lag, crawl health and failed events.
+- Hosted embeddings or a dedicated vector store once scale or quality needs it (T-09).

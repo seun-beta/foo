@@ -1,0 +1,113 @@
+diff --git a/mcp/user_clients.go b/mcp/user_clients.go
+index 5a77363..2c50ab4 100644
+--- a/mcp/user_clients.go
++++ b/mcp/user_clients.go
+@@ -738,26 +738,53 @@ func sanitizeDisplayTitle(title string) string {
+ 	return llm.SanitizeNonPrintableChars(strings.TrimSpace(title))
+ }
+ 
++// Tool-call context keys sent to remote MCP servers in _meta. They are set by
++// the plugin from the conversation it is running, never from model output, so
++// a server can use them for access decisions (e.g. who else can read a reply
++// posted in this channel).
++const (
++	MetaKeyChannelID        = "com.mattermost/channel_id"
++	MetaKeyChannelType      = "com.mattermost/channel_type"
++	MetaKeyTeamID           = "com.mattermost/team_id"
++	MetaKeyBotUserID        = "com.mattermost/bot_user_id"
++	MetaKeyRequestingUserID = "com.mattermost/requesting_user_id"
++)
++
+ // prepareToolCallMetadata prepares metadata to be sent with MCP tool calls.
+-// bot_user_id is sourced from llm.Context for AI-generated-content tracking
+-// and is only injected for the embedded server.
++// The embedded server gets bot_user_id for AI-generated-content tracking.
++// Remote servers get the conversation context (channel, team, bot, requester).
+ func (c *UserClients) prepareToolCallMetadata(client *Client, llmContext *llm.Context) map[string]any {
+ 	if llmContext == nil {
+ 		return nil
+ 	}
+ 
+-	// Only inject metadata for the embedded server.
+-	if client.config.Name != EmbeddedClientKey {
+-		return nil
++	if client.config.Name == EmbeddedClientKey {
++		if llmContext.BotUserID == "" {
++			return nil
++		}
++		return map[string]any{
++			"bot_user_id": llmContext.BotUserID,
++		}
+ 	}
+ 
+-	if llmContext.BotUserID == "" {
+-		return nil
++	meta := map[string]any{}
++	if ch := llmContext.Channel; ch != nil {
++		meta[MetaKeyChannelID] = ch.Id
++		meta[MetaKeyChannelType] = string(ch.Type)
++		if ch.TeamId != "" {
++			meta[MetaKeyTeamID] = ch.TeamId
++		}
+ 	}
+-
+-	return map[string]any{
+-		"bot_user_id": llmContext.BotUserID,
++	if llmContext.BotUserID != "" {
++		meta[MetaKeyBotUserID] = llmContext.BotUserID
++	}
++	if u := llmContext.RequestingUser; u != nil {
++		meta[MetaKeyRequestingUserID] = u.Id
++	}
++	if len(meta) == 0 {
++		return nil
+ 	}
++	return meta
+ }
+ 
+ func (c *UserClients) clearOAuthNeededForServer(client *Client) {
+diff --git a/mcp/user_clients_test.go b/mcp/user_clients_test.go
+index e3fa59d..5a08daf 100644
+--- a/mcp/user_clients_test.go
++++ b/mcp/user_clients_test.go
+@@ -637,10 +637,39 @@ func TestPrepareToolCallMetadata_EmbeddedSetsBotUserID(t *testing.T) {
+ 	require.Equal(t, map[string]any{"bot_user_id": "bot-user-id"}, embeddedMeta)
+ 
+ 	remoteMeta := clients.prepareToolCallMetadata(remoteClient, llmContext)
+-	require.Nil(t, remoteMeta)
++	require.Equal(t, map[string]any{MetaKeyBotUserID: "bot-user-id"}, remoteMeta)
+ 
+ 	emptyBot := llm.NewContext()
+ 	require.Nil(t, clients.prepareToolCallMetadata(embeddedClient, emptyBot))
++	require.Nil(t, clients.prepareToolCallMetadata(remoteClient, emptyBot))
++}
++
++func TestPrepareToolCallMetadata_RemoteGetsConversationContext(t *testing.T) {
++	llmContext := llm.NewContext()
++	llmContext.BotUserID = "bot-user-id"
++	llmContext.Channel = &model.Channel{Id: "channel-id", Type: model.ChannelTypePrivate, TeamId: "team-id"}
++	llmContext.RequestingUser = &model.User{Id: "user-id"}
++
++	clients := &UserClients{}
++	remoteClient := &Client{config: ServerConfig{Name: "remote-server"}}
++	embeddedClient := &Client{config: ServerConfig{Name: EmbeddedClientKey}}
++
++	require.Equal(t, map[string]any{
++		MetaKeyChannelID:        "channel-id",
++		MetaKeyChannelType:      "P",
++		MetaKeyTeamID:           "team-id",
++		MetaKeyBotUserID:        "bot-user-id",
++		MetaKeyRequestingUserID: "user-id",
++	}, clients.prepareToolCallMetadata(remoteClient, llmContext))
++
++	// The embedded server keeps its existing contract.
++	require.Equal(t, map[string]any{"bot_user_id": "bot-user-id"}, clients.prepareToolCallMetadata(embeddedClient, llmContext))
++
++	// DMs have no team.
++	llmContext.Channel = &model.Channel{Id: "dm-id", Type: model.ChannelTypeDirect}
++	meta := clients.prepareToolCallMetadata(remoteClient, llmContext)
++	require.Equal(t, "D", meta[MetaKeyChannelType])
++	require.NotContains(t, meta, MetaKeyTeamID)
+ }
+ 
+ func testClientWithTools(name, baseURL string, toolNames ...string) *Client {

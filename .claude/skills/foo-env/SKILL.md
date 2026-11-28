@@ -1,0 +1,63 @@
+---
+name: foo-env
+description: Start, reset, log into and query the local Foo Corp stack (Mattermost, Gitea, BookStack, Redmine). Use whenever you need to call any of the four services' APIs, act as an admin or a normal employee, check service health, snapshot the data, or recover after a `docker compose down -v` reset.
+---
+
+# Foo Corp local environment
+
+All services bind to localhost. Compose project name is **`takehome`** (containers are `takehome-<svc>-1`).
+
+| Service | Web / API root | Admin | API auth used by scripts |
+|---|---|---|---|
+| Mattermost 12.1 | http://localhost:8065 · `/api/v4` | `admin` / `Foo-Admin-2026!` | `POST /users/login` → `Token` header → `Bearer` |
+| Gitea 1.27.3 | http://localhost:3000 · `/api/v1` | `foo-admin` / `Foo-Admin-2026!` | HTTP Basic |
+| BookStack v26.09 | http://localhost:6875 · `/api` | `admin@foo.example` / `Foo-Admin-2026!` | `Token <id>:<secret>` from `.local/bookstack_token` |
+| Redmine 7.0.3 | http://localhost:3080 (append `.json`) | `admin` / `Foo-Admin-2026!` | HTTP Basic (REST API is enabled) |
+
+Every employee: `<first>.<last>` / `Foo-User-2026!` (BookStack login is the email `<user>@foo.example`).
+
+## Commands
+
+```sh
+docker compose -p takehome up -d --wait      # start (first start restores ./seed, <1 min)
+docker compose -p takehome down -v           # FULL RESET: wipes all data (then re-run bookstack_token.sh). Confirm with the user.
+for u in 8065/api/v4/system/ping 3000/api/healthz 6875/login 3080/; do
+  echo "$u $(curl -s -o /dev/null -w '%{http_code}' http://localhost:$u)"; done   # health
+```
+
+Scripts in `scripts/` (stdlib Python, run from project root):
+
+- `foo_api.py <mm|gitea|bookstack|redmine> <METHOD> <path> [json] [--as user]`: authenticated call; `--as lee.kowalski` acts as a normal employee (not BookStack). Importable: `from foo_api import call`.
+- `snapshot.py`: read-only dump of all content to `.local/snapshot/{posts,pages,issues,repos}.jsonl` (~20s). Grep these before hitting the APIs repeatedly.
+- `bookstack_token.sh [name]`: mints an admin BookStack API token through the web UI and saves it to `.local/bookstack_token`. **State-changing**; only needed after a reset or if the token is missing.
+
+`.local/` is gitignored and holds local secrets and snapshots. Never commit it.
+
+## Gotchas
+
+- **Mattermost bot accounts and personal access tokens are DISABLED** (`ServiceSettings.EnableBotAccountCreation=false`, `EnableUserAccessTokens=false`). The Agents plugin doesn't need them (it creates agent bots itself).
+- **Outbound calls from Mattermost to internal hosts** (MCP servers, webhooks) need the host in `ServiceSettings.AllowedUntrustedInternalConnections`. Set to `host.docker.internal` on 2026-11-28 (D-19); a `down -v` reset loses it. Set it with `foo_api.py mm PUT /config/patch '{"ServiceSettings":{"AllowedUntrustedInternalConnections":"host.docker.internal"}}'`.
+- Versions were upgraded on 2026-11-28 (D-20) by editing `docker-compose.yml` directly: Mattermost 12.1.0, Gitea 1.27.3, Redmine 7.0.3; BookStack unchanged. The seed restores and migrates cleanly on these versions.
+- The Mattermost **Agents plugin** (`mattermost-ai`) **v2.9.0** is active on an auto-applied **Entry** licence (behaves as Enterprise), as **our patched build `2.9.0+foo.1`** (D-27), configured with an OpenAI service and the D-19 probe agent. A `down -v` reset wipes all of that: re-run `plugin-patch/build.sh && plugin-patch/install.sh`, then reconfigure. See the `mattermost-agents` skill.
+- Mattermost can act as an **OAuth provider** (`EnableOAuthServiceProvider=true`).
+- The Mattermost image has **no shell or curl** (`docker exec ... sh` fails), but `docker exec takehome-mattermost-1 mmctl --local ...` works (local mode, full admin, used for protected settings like `PluginSettings.EnableUploads`). `docker cp` in and out works too.
+- Pagination differs: Mattermost `?page=&per_page=200` (0-based); Gitea `?page=&limit=50` (1-based); BookStack `?count=&offset=`; Redmine `?limit=100&offset=`. Redmine hides closed issues unless `status_id=*`.
+- `foo_api.py` logs in to Mattermost on every process start, so each call from the CLI creates a session. Import `call` in one process for bulk work.
+- Gitea accounts exist **only for engineers** (~1.5k of 3k users). Non-engineers get `401 user does not exist`, so treat that as "no access", not an error.
+- **Acting as a user with admin credentials** (verified): Gitea header `Sudo: <login>` with admin basic auth; Redmine `X-Redmine-API-Key: <admin key>` + `X-Redmine-Switch-User: <login>` (admin key: `select t.value from tokens t join users u on u.id=t.user_id where u.login='admin' and t.action='api'` in the redmine DB). Mattermost and BookStack have no equivalent: check channel membership or roles through the API instead.
+- Containers reach the host at `host.docker.internal` (for webhooks into our service).
+- Webhook support: Gitea and BookStack have native webhooks. BookStack makes **one attempt, no retry** and records `last_error`/`last_errored_at` on the `webhooks` row. Gitea logs deliveries in `hook_task`.
+- **Redmine 7 webhooks** (read from source in `app/models/webhook.rb`, `lib/redmine/acts/webhookable.rb`):
+  - Models: issue, news, time_entry, version, wiki_page. Each sends `created`, `updated` **and `deleted`**.
+  - Payload: `{type: "issue.updated", timestamp, data: {issue: <API show JSON rendered as the hook's user>, journal: {...}}}`. Comments arrive as the `journal` on `issue.updated`.
+  - Signature: `X-Redmine-Signature-256: sha256=<HMAC-SHA256 hex of body>` (GitHub-style).
+  - **No retries and no delivery log.** Failures are only logged as a warning.
+  - Sent through ActiveJob with the default in-process `:async` adapter, so queued deliveries are lost on restart.
+  - A hook belongs to a **user plus an explicit project list**. It fires only if that user can see the object and has the `use_webhooks` permission, so **new projects must be added to the hook**.
+  - Global setting `webhooks_enabled` defaults to 0; enable it under Admin → Settings → Integration.
+  - Not covered: memberships, projects, users (the identity crawl handles those).
+  - The SSRF validator blocks loopback, link-local, 0.0.0.0 and multicast, plus `webhook_blocklist`. `host.docker.internal` (0.250.250.254) is allowed.
+- DB access for debugging (read-only please): Postgres `docker exec takehome-postgres-1 psql -U mmuser -d <mattermost|gitea|redmine>`; MariaDB `docker exec takehome-wiki-db-1 mariadb -ubookstack -pbookstackpass bookstack`.
+- Mattermost 12.1 is `linux/amd64` only (Rosetta on Apple Silicon); it's healthy about 30s after start.
+
+For what's *in* the data (teams, channels, traps, restricted resources), use the `foo-data-map` skill. For the Agents plugin, use `mattermost-agents`.

@@ -1,0 +1,29 @@
+# Agents plugin patch: tool-call context for remote MCP servers
+
+**Why:** the Mattermost Agents plugin (v2.9.0) tells remote MCP servers *who* is asking (`X-Mattermost-UserID`) but not *where*. Without the channel, our servers can't enforce the rule that a channel reply must not reveal more than everyone in that channel can see (`docs/DECISIONS.md` D-18, D-27).
+
+**What:** `prepareToolCallMetadata` (`mcp/user_clients.go`) now also sends, for remote servers, in the tool call's `_meta`:
+
+| Key | Value |
+|---|---|
+| `com.mattermost/channel_id` | channel the conversation is in |
+| `com.mattermost/channel_type` | `D` direct, `G` group, `P` private, `O` public |
+| `com.mattermost/team_id` | team (absent for DMs and groups) |
+| `com.mattermost/bot_user_id` | the agent's bot user, i.e. which coworker is calling |
+| `com.mattermost/requesting_user_id` | requester (must equal `X-Mattermost-UserID`) |
+
+The plugin sets these from the conversation it is running, never from model output. The embedded Mattermost server's existing `bot_user_id` is unchanged. Patch: 67 lines added, 11 removed, including tests. It's meant to go upstream as a PR.
+
+**Build and install** (from the project root):
+
+```sh
+plugin-patch/build.sh     # clone v2.9.0, apply patch, test, build linux-amd64, repackage the official bundle
+plugin-patch/install.sh   # mmctl local mode: uploads on → add → uploads off
+```
+
+**Gotchas:**
+- Version `2.9.0+foo.1`: semver ignores `+build` when comparing, so Mattermost treats it as equal to the prepackaged 2.9.0 and keeps ours across restarts (verified). **A Mattermost upgrade that ships a newer Agents will replace it**, so rebuild the patch for the new version.
+- `PluginSettings.EnableUploads` can't be changed through the REST API (403); `install.sh` uses `mmctl --local`.
+- Package with `COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata` and the official `./mattermost-ai/` layout, or Mattermost says "Unable to find manifest for extracted plugin".
+- Go: `GOTOOLCHAIN=auto` (Go ≥ 1.21) downloads the 1.26.x the plugin needs.
+- A `docker compose down -v` wipes the installed plugin along with everything else. Re-run both scripts.
