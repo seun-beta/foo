@@ -7,14 +7,18 @@ description: How to write, run, register and test our Python MCP servers (foo-kn
 
 Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel audience: D-18. Plugin details: the `mattermost-agents` skill.
 
-## Python SDK
-- PyPI `mcp` **2.x renamed `FastMCP` to `MCPServer`** (`from mcp.server.mcpserver import MCPServer`), and other APIs changed. Pick one major per server and pin it. The D-19 spike pins `mcp>=1.20,<2` and uses `from mcp.server.fastmcp import FastMCP`. **Product code uses 2.x, pinned `mcp>=2.3,<3` in `pyproject.toml`** (`from mcp.server.mcpserver import MCPServer`); read the migration guide (py.sdk.modelcontextprotocol.io/v2/migration). The 1.x notes below (stateless_http, transport_security, request_context) need re-checking against 2.x.
-- Transport: **streamable HTTP** (the plugin has no stdio; SSE is only a fallback). The spike serves `mcp.streamable_http_app()` with uvicorn on `0.0.0.0:8787`, path `/mcp`.
-- FastMCP turns on DNS-rebinding (Host header) protection by default. The plugin calls with `Host: host.docker.internal:8787`, so either set `TransportSecuritySettings(allowed_hosts=[...])` or disable it (spike only).
-- Inside a tool, `ctx.request_context.request` is the Starlette request (headers), and `ctx.request_context.meta` is the `_meta` (always `None` from the plugin for remote servers).
+## Python SDK (2.x, verified 2026-11-28 with `mcp` 2.3.0)
+- PyPI `mcp` **2.x renamed `FastMCP` to `MCPServer`**. Product code pins `mcp>=2.3,<3`; the D-19 spike still uses 1.x (`from mcp.server.fastmcp import FastMCP`), so don't copy its imports.
+- Server: `server = MCPServer("name", instructions=...)`, tools with `@server.tool()`. Sync tools run in a worker thread (`anyio.to_thread`), so blocking httpx/psycopg calls are fine. Raise `mcp.server.mcpserver.exceptions.ToolError` (we subclass it as `Refused`) to return `isError` with your message to the model.
+- Inside a tool (`ctx: Context` parameter, `from mcp.server.mcpserver import Context`):
+  - **headers:** `ctx.headers` (a Starlette `Headers`, case-insensitive; `None` on stdio).
+  - **`_meta`:** `ctx.request_context.meta` is a plain dict (a `TypedDict`), not a pydantic model: no `.model_dump()`.
+- HTTP app: `server.streamable_http_app(stateless_http=True, transport_security=TransportSecuritySettings(allowed_hosts=[...]))`, served with uvicorn; path `/mcp`. `run()`/`host=`/`port=` no longer go on the constructor.
+- **Host-header protection:** with no `transport_security` and the default `host="127.0.0.1"`, 2.x turns protection on for localhost names only, so the plugin's `Host: host.docker.internal:<port>` gets rejected. Pass `allowed_hosts=["host.docker.internal:<port>", "localhost:<port>", "127.0.0.1:<port>"]` (what `foo_coworkers/mcp/serve.py` does).
+- Client for tests: `mcp.Client(streamable_http_client(url, http_client=create_mcp_http_client(headers={...})))`, then `await c.call_tool(name, args, meta={...})` sends `_meta`.
 
 ## Networking
-- Mattermost (in Docker) reaches a host process at `http://host.docker.internal:<port>/mcp`. In compose, use the service name instead.
+- Mattermost (in Docker) reaches a host process at `http://host.docker.internal:<port>/mcp`. **Binding the server to `127.0.0.1` works** (Docker Desktop forwards to host loopback; verified), so don't bind `0.0.0.0`. In compose, use the service name instead.
 - Mattermost blocks private and reserved IPs for outbound calls. Every MCP host must be listed in `ServiceSettings.AllowedUntrustedInternalConnections` (space-separated hostnames/CIDRs). It's set to `host.docker.internal` now. A compose service name (e.g. `foo-knowledge`) will need adding too.
 
 ## Identity (verified, D-17)
@@ -24,7 +28,8 @@ Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel aud
 - Discovery (`tools/list` from `GET /admin/mcp/tools`) arrives as the admin. Don't filter the tool list by user, because the plugin caches tool lists.
 
 ## Channel context: read it from `_meta` (D-27)
-- Our **patched** Agents plugin (`plugin-patch/`) sends every remote tool call `_meta` keys `com.mattermost/channel_id`, `channel_type` (`D`/`G`/`P`/`O`), `team_id`, `bot_user_id`, `requesting_user_id`. In FastMCP 1.x: `ctx.request_context.meta.model_dump()`.
+- Our **patched** Agents plugin (`plugin-patch/`) sends every remote tool call `_meta` keys `com.mattermost/channel_id`, `channel_type` (`D`/`G`/`P`/`O`), `team_id`, `bot_user_id`, `requesting_user_id`. In 2.x: `ctx.request_context.meta` (a dict).
+- **DMs and group DMs carry no `team_id`** (the patch only sends it when the channel has a team; verified in a live DM). `CallContext.from_request` currently requires it, so every DM call is refused until the contract treats `team_id` as optional for `D`/`G` (reported to the lead by WS-2).
 - **Rules:**
   - Require `requesting_user_id == X-Mattermost-UserID`.
   - Take the coworker's scope from `bot_user_id` (D-04).
@@ -34,11 +39,22 @@ Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel aud
 - Approval policy: read tools → `auto_run_everywhere` (the `_meta` check is the guard); write tools → `ask` (D-06).
 
 ## Sessions
-- Run servers in **stateless HTTP mode** (the stub now does, and its first call after a restart works) (`stateless_http=True` in FastMCP 1.x). With in-memory sessions, a server restart makes each user's next call fail with `session not found`: the plugin only reconnects on a closed connection, so the call fails and the next one reconnects.
+- Run servers in **stateless HTTP mode** (`stateless_http=True` on `streamable_http_app` in 2.x). With in-memory sessions, a server restart makes each user's next call fail with `session not found`: the plugin only reconnects on a closed connection, so the call fails and the next one reconnects.
+
+## Our servers (WS-2)
+| Server | Port | Tools | Run |
+|---|---|---|---|
+| `foo-knowledge` | 8790 | `search_knowledge`, `find_conflicts`, `get_document`, `who_owns`, `route_request` (all `auto_run_everywhere`) | `uv run python -m foo_coworkers.mcp.knowledge_server` |
+| `foo-redmine` | 8791 | `create_ticket` (`ask`) | `uv run python -m foo_coworkers.mcp.redmine_server` |
+- Every tool goes through `foo_coworkers/mcp/guard.py` (`Guard.call(...)` context manager): context → coworker → denylisted channel → tool body → audit row. Results pass `Guard.visible()` (scope, denylist, audience rule).
+- Register (idempotent, keeps ids, toggles off/on, prints each server's tools as the plugin sees them): `uv run python scripts/register_mcp.py`.
+- Dev wiring until WS-1/WS-3 merge: fakes in `foo_coworkers/mcp/fakes.py`, coworkers from `.local/mcp_dev_coworkers.json` (`{"<bot_user_id>": {"name", "owner", "scope": {"sources": [...], "projects": [...]}}}`).
+- Audit rows: `docker exec takehome-foo-db-1 psql -U foo -d foo -c "select * from audit.tool_calls order by id desc limit 10"`.
+- An `ask` tool in a channel: after Accept, the result waits for **Share / Keep private** before the bot replies, so a script that only accepts sees no reply.
 
 ## Register and test loop
 1. Run the server (`uv run path/to/server.py`).
-2. Add or update it in the plugin config with `plugin_api.py` (keep existing `id`s; new entries use `id: ""`), with `tool_configs` for each tool's policy.
+2. Add or update it in the plugin config (`scripts/register_mcp.py` for ours; otherwise `plugin_api.py`, keeping existing `id`s; new entries use `id: ""`), with `tool_configs` for each tool's policy.
 3. `plugin_api.py GET /admin/mcp/tools` → check the server's `error` is null and the tools are listed (no LLM cost).
 4. Grant the tools to an agent (`enabledMCPTools: [{server_origin: <baseURL>, tool_name}]`).
 5. Post as a test user (DM or `@agent` in `d19-identity-test`), poll the thread, read your server's log. `spikes/d19_identity/drive.py dm|channel "msg" [--root ID] [--accept-after S]` does this for lee.kowalski.

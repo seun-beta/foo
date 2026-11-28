@@ -44,6 +44,11 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-27 | Get the channel in code: small plugin patch sends it in `_meta` | Accepted (built, verified) |
 | D-28 | First build: four coworker templates | Accepted |
 | D-29 | Our index in its own pgvector container | Accepted |
+| D-35 | Write idempotency key computed by the server | Proposed (WS-2) |
+| D-36 | Reuse checks: our own thin Redmine write server; no Gitea server yet | Proposed (WS-2) |
+| D-37 | Refuse tool calls made from a denylisted channel | Proposed (WS-2) |
+| D-38 | MCP servers listen on 127.0.0.1 with Host-header checks | Proposed (WS-2) |
+| D-39 | Audit log: one row per tool call in foo-db | Proposed (WS-2) |
 
 ---
 
@@ -322,3 +327,37 @@ Our MCP servers:
 **Decision:** a separate `pgvector/pgvector:pg16` service in compose holds our data (index, ACL principals, graph, event queue, governance). The customer's Postgres (Mattermost, Gitea, Redmine) stays untouched.
 **Alternative:** swapping the shared Postgres to a pgvector image: one container fewer, but it changes the customer's database server.
 **Trade-off:** one more container and a second DB connection; in exchange, clean separation and safe resets of our data alone.
+
+## D-35 Write idempotency key computed by the server
+**Status:** Proposed (WS-2)
+**Decision:** a write tool's key is a SHA-256 of (coworker bot, requester, channel, tool, arguments), computed by our server, never by the model. Before writing, the server claims the key in `audit.write_keys`: a new key runs the write and stores its result; a finished key returns the earlier result ("Already filed: Ticket #N") without writing again; a key still running is refused; a failed write releases its key so a retry can run.
+**Alternatives:** a key the model passes as an argument (the model can drop or reuse it); the plugin's LLM tool-call id (not sent today; would need another line in our plugin patch).
+**Trade-off:** T-35.
+
+## D-36 Reuse checks: our own thin Redmine write server; no Gitea server yet
+**Status:** Proposed (WS-2; D-16, D-21)
+**Checks (2026-11-28):**
+- **`jztan/redmine-mcp-server` 2.24.0 works on Redmine 7.0.3, per user** (verified: `trusted-header` mode with the admin key + `X-Redmine-Switch-User`; lee.kowalski lists `eng`, ada.ali doesn't). But it takes the user's **login** in a header (`X-Forwarded-User`) and the plugin sends the Mattermost **user id**, so it needs a translating proxy; it doesn't check our `_meta` context, denylist, scope or audit; and it exposes 57 tools.
+- **`gitea-mcp` (main, read from source):** per-user only in its **OAuth mode** (Gitea is the authorization server, every user consents once in a browser; the plugin supports a static OAuth client id, so it should fit, not tried live). A static token from the plugin is one shared identity for everyone, and there is no `Sudo` support (`GITEA_EXTRA_HEADERS` is static).
+**Decision:** for the four templates (D-28), write one thin server, **`foo-redmine`**, with one tool `create_ticket` (`ask` policy, runs as the user through `X-Redmine-Switch-User`, with the same guard as foo-knowledge). No Gitea server for now: the templates read Gitea (CODEOWNERS, runbooks) through the index.
+**Revisit when:** a template needs many Redmine or Gitea tools. Then put the reused server behind a small proxy that maps the user id to the login and runs our guard, or use gitea-mcp's OAuth mode.
+**Trade-off:** T-36.
+
+## D-37 Refuse tool calls made from a denylisted channel
+**Status:** Proposed (WS-2; extends D-05)
+**Decision:** our servers look up the conversation's channel name (from `_meta` `channel_id`, as the admin) and refuse every tool call made inside a denylisted channel (`payroll`, `hr`, `security`, `exec-private`, `team-exec-*`). Results from denylisted containers are also dropped, even if the index returns them.
+**Why:** the draft policy says restricted channels must not be processed by AI tools. Agent channel block lists can be changed by agent owners; this check can't.
+**Trade-off:** T-37.
+
+## D-38 MCP servers listen on 127.0.0.1 with Host-header checks
+**Status:** Proposed (WS-2; D-17)
+**Decision:** our servers bind `127.0.0.1` (verified: Docker Desktop forwards `host.docker.internal` from the Mattermost container to the host's loopback). DNS-rebinding protection stays on, allowing only `host.docker.internal:<port>`, `localhost:<port>` and `127.0.0.1:<port>`. Stateless streamable HTTP.
+**Production:** run the servers on the compose network with no published port (the shared secret alone is effectively an admin key, T-25).
+**Trade-off:** T-38.
+
+## D-39 Audit log: one row per tool call in foo-db
+**Status:** Proposed (WS-2; D-15)
+**Decision:** `audit.tool_calls` gets a row for every call with trusted context: tool, requester, channel and type, team, coworker bot, arguments, outcome (`ok` / `refused` / `error`), a short detail (for example `shown=2 held_back=1`) and the doc ids used. Calls with no trusted context (wrong secret, no `_meta`) can't fill an `AuditEntry`, so they go to the server log only.
+**Production:** pre-context refusals to an alerting log as well (they're either misconfiguration or an attack); retention per the Data Retention Policy.
+**Trade-off:** T-39.
+
