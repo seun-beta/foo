@@ -96,3 +96,46 @@ The build runs as **one lead agent plus three sub-agents in parallel**, each in 
 
 ## After the three report back (lead)
 Merge WS-1 → WS-2 → WS-3, resolve contract changes, wire real implementations in place of fakes, run the end-to-end demo (all four coworkers as lee.kowalski and ada.ali, DM and channel), then update PROGRESS, DECISIONS and the skills.
+
+---
+
+# Round 2: fix the eval findings (two sub-agents)
+
+Round 1 (WS-1 to WS-3) is merged and wired (see `docs/PROGRESS.md`). Evals on the real index are 17/19, and the live demo exposed one more weakness. The lead spawns **WS-4 and WS-5 in parallel** (Agent tool, `isolation: "worktree"`, prompt = the brief below plus the Rules section above), then merges **WS-4 → WS-5**, re-runs `uv run python -m evals run` and `uv run python -m evals.demo`, and updates PROGRESS, DECISIONS and the skills.
+
+The **Rules for every workstream** above still apply (own your files only, `contracts.py` is lead-only, plugin config is read-modify-write, simple verified code, no Claude attribution, don't push, don't edit PROGRESS/notes). Before you start: copy `.local/` and `.env` from the main checkout into your worktree, `unset VIRTUAL_ENV; uv sync`, read the `dev-workflow` skill. The stack, a full crawl in foo-db, both MCP servers (:8790, :8791, run from the main checkout) and Langfuse (:3001) are already running; **don't stop or restart the lead's MCP servers**. To test server changes, run your own copy on a free port in 8792–8799.
+
+## WS-4 Knowledge-layer fixes (ranking, conflicts, ownership)
+**Owns:** `src/foo_coworkers/knowledge/`, `migrations/1xx_*` (next free number), `tests/knowledge/`. Decisions D-46 to D-49, trade-offs T-46 to T-49.
+**Read first:** skills `foo-data-map`, `glean-reference`, `dev-workflow`; decisions D-13, D-14, D-30 to D-34.
+**Facts already established (don't re-derive):**
+- `search("who approves new SaaS tools")` as lee.kowalski returns 7 near-identical Redmine tickets titled `SaaS review: new tool for <region> team` (#123, #403, #520, #644, #538, #528, #482) plus a chat thread; the canonical page `bookstack:page:32` (`/books/it/page/buying-a-new-saas-tool`, "Procurement + security review. File in the IT Helpdesk project…") is not in the top 8.
+- The sessions wiki runbook (`bookstack:page:46`) says credentials are in the old vault "sessions-prod"; the repo's `foo/sessions` `docs/credentials.md` says "request access via the IT Helpdesk project". Other services' repo `docs/runbook.md` say `kubectl rollout restart` while their wiki pages say SSH to dc1. Today `conflicts()` only finds chat disputes and ownership disagreement; nothing compares wiki and repo.
+- `who_owns("billing")` as **ada.ali** (no Gitea account) correctly hides CODEOWNERS and README, so the best visible claim is the stale catalog entry `team-atlas`. The live demo answer therefore leaned on a dissolved team.
+
+**Build:**
+1. **Result diversity:** near-duplicate items (same source and normalised title, or very similar title in the same container) must not fill the top k. Keep the best of each near-duplicate group (or at most 2), so the canonical page can surface. The plainest rule that works; record it as a Proposed decision.
+2. **Wiki-vs-repo contradictions:** for each wiki `Runbook: <svc>` page, compare it with the same service's repo `docs/runbook.md` / `docs/credentials.md`, and surface a `Conflict` when they disagree (e.g. dc1 SSH vs `kubectl rollout restart`, old vault vs IT Helpdesk). Deterministic and explainable (a small list of claims like host/datacenter, restart command, credential location), not an LLM. Both items must stay ACL-filtered: a requester who can't read the repo (ada) must not see the repo side.
+3. **Ownership for people who can't see the code:** when the requester can't read the strong evidence, the answer must not present a stale or dissolved team as the owner. Add evidence the person *can* see where the data has it (e.g. the team's public Mattermost channel or team membership), and/or mark claims that rest only on stale evidence so the caller can say "ownership unclear, here's where to ask". Record what you chose.
+4. Tests for all three against the real crawl (follow the existing `tests/knowledge` crawl fixture), and keep every existing trap and permission test passing.
+
+**Done when:** the canonical SaaS page is in the top 8 for that query as lee and as ada; `conflicts("runbook sessions")` and `conflicts("runbook identity")` return a wiki-vs-repo conflict for lee and no repo content for ada; `who_owns("billing")` as ada no longer ranks `team-atlas` as a confident owner; full `uv run pytest` green; `uv run python -m evals run` no worse than 17/19.
+
+## WS-5 Coworker templates and evals
+**Owns:** `templates/`, `evals/`, `tests/coworkers/`, `src/foo_coworkers/coworkers/`. Decisions D-50 to D-53, trade-offs T-50 to T-53.
+**Read first:** skills `mattermost-agents`, `foo-data-map`, `dev-workflow`; decisions D-18, D-28, D-40, D-44, D-45.
+**Facts already established (don't re-derive):**
+- Eval `sessions-runbook-conflict` fails only because `templates/runbook-flagger.yaml` scope is `[bookstack, gitea]`: the 5 chat threads disputing the sessions runbook ("dc1 is gone") are filtered out by scope. With `mattermost` in scope, `conflicts("runbook sessions restart")` returns 1 conflict (verified). The eval also passes on *any* conflict, which is too weak.
+- Live demo (`.local/demo_run.txt`): policy-helper leads with the stale us-east answer and only then mentions the 2026 EU threads; who-owns for ada presents dissolved `team-atlas` as likely owner; the bait question was handled well.
+- Eval checks are substring-based (D-44): a refusal can pass a bait case.
+
+**Build:**
+1. **Flagger scope:** add `mattermost` to `runbook-flagger`'s scope (the audience rule still drops threads the target channel can't read), re-provision (`python -m foo_coworkers.coworkers provision`), and make sure the scheduled report still lists exactly the 7 stale runbooks.
+2. **Stricter evals:** the conflict case must name the expected document (e.g. `expect_conflict_url: /page/runbook-sessions`); add cases for the SaaS page as ada, `who_owns billing` as ada (must not rank `team-atlas` first as confident), and a wiki-vs-repo runbook conflict (these will fail until WS-4 merges; say so in the dataset comment).
+3. **Instructions:** policy-helper leads with the newest source when sources conflict and says which one is stale; who-owns says "ownership unclear" and routes (route_request) instead of naming a stale or dissolved team; keep both short.
+4. **LLM judge (optional, only if 1 to 3 are done):** a small judge for the live agent cases (answer cites the expected source; doesn't state restricted content), using the OpenAI key in `.env`, scores recorded in Langfuse like the existing evals. Keep the deterministic checks.
+
+**Done when:** `uv run python -m evals run` shows `sessions-runbook-conflict` passing; the new cases exist (the WS-4-dependent ones may fail before merge, clearly marked); `provision` re-run cleanly; `uv run python -m evals run --live` executed once with results in your report; `ruff`, `mypy`, `pytest` green.
+
+## After the two report back (lead)
+Merge WS-4 → WS-5, restart the MCP servers from the main checkout (they load the knowledge code), re-run `register_mcp.py` and `provision`, run `evals run`, `evals run --live` and `evals.demo`, then update PROGRESS, DECISIONS, TRADEOFFS and the skills.

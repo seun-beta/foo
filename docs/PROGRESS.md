@@ -25,11 +25,10 @@ _Last updated: 2026-11-28 · session 3_
 - Scheduler: real report of the 7 stale dc1 runbooks posted in `ws3-scheduler-test`; a second run posts nothing.
 
 ## Next (in order)
-1. **Eval failures (real findings):** (a) near-duplicate "SaaS review" tickets bury the canonical wiki page: add result diversity (cap hits per container) and re-run the trap tests; (b) wiki-vs-repo runbook comparison isn't built (only chat disputes make conflicts).
-2. **Non-engineer ownership answers:** when CODEOWNERS is hidden, use public evidence of the team (its channel, the team itself) or route without naming a stale owner.
-3. Prompt polish: policy-helper should lead with the newest source when sources conflict.
-4. Later: event webhooks (D-08, D-09), security hardening (D-25), LLM-judge evals, `DESIGN.md` write-up, upstream PR from `plugin-patch/`.
-5. Still Proposed, to confirm with the user: D-03 to D-06, D-09, D-14 to D-18, D-22, D-24, D-25, D-30 to D-45.
+1. **Round 2 in [WORKSTREAMS.md](WORKSTREAMS.md#round-2-fix-the-eval-findings-two-sub-agents):** spawn WS-4 (knowledge: result diversity, wiki-vs-repo conflicts, ownership for people who can't see code) and WS-5 (templates + evals: flagger scope, stricter evals, instructions, optional LLM judge) in parallel worktrees; merge WS-4 → WS-5; re-run evals and the demo.
+   - Diagnosis behind it: the SaaS eval is a real ranking bug (near-duplicate tickets); the sessions-conflict eval fails only because the flagger's scope has no chat (verified: with chat, the conflict appears).
+2. Later: event webhooks (D-08, D-09), security hardening (D-25), `DESIGN.md` write-up, upstream PR from `plugin-patch/`.
+3. Still Proposed, to confirm with the user: D-03 to D-06, D-09, D-14 to D-18, D-22, D-24, D-25, D-30 to D-45.
 
 ## Open questions for the user
 - Do reviewers need to run it without an OpenAI key?
