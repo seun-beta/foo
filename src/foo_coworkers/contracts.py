@@ -59,7 +59,7 @@ class CallContext:
     username: str
     channel_id: str
     channel_type: ChannelType
-    team_id: str
+    team_id: str  # "" for DMs and group DMs (D, G)
     bot_user_id: str
 
     @property
@@ -92,15 +92,20 @@ class CallContext:
             raise ContextError("missing _meta conversation context")
         values: dict[str, str] = {}
         for key in _META_KEYS:
-            value = meta.get(META_PREFIX + key)
-            if not isinstance(value, str) or not value:
-                raise ContextError(f"missing _meta key {META_PREFIX}{key}")
+            value = meta.get(META_PREFIX + key, "")
+            if not isinstance(value, str):
+                raise ContextError(f"_meta key {META_PREFIX}{key} is not a string")
             values[key] = value
-        if values["requesting_user_id"] != user_id:
-            raise ContextError("_meta requesting_user_id does not match X-Mattermost-UserID")
         channel_type = values["channel_type"]
         if channel_type not in ("D", "G", "P", "O"):
             raise ContextError(f"unknown channel type {channel_type!r}")
+        # DMs and group DMs have no team; channels always do.
+        required = [k for k in _META_KEYS if not (k == "team_id" and channel_type in ("D", "G"))]
+        for key in required:
+            if not values[key]:
+                raise ContextError(f"missing _meta key {META_PREFIX}{key}")
+        if values["requesting_user_id"] != user_id:
+            raise ContextError("_meta requesting_user_id does not match X-Mattermost-UserID")
         return cls(
             user_id=user_id,
             username=lookup_username(user_id),
@@ -193,6 +198,7 @@ class Evidence:
     kind: Literal["codeowners", "catalog", "assignee", "chat"]
     url: str
     detail: str
+    visibility: Visibility  # who may see this evidence (the audience rule applies, D-18)
     stale: bool = False
 
 
@@ -225,7 +231,9 @@ class KnowledgeIndex(Protocol):
 
 class OwnershipGraph(Protocol):
     def who_owns(self, entity: str, *, ctx: CallContext) -> list[OwnerClaim]:
-        """Claims, best first. Several claims mean the evidence disagrees."""
+        """Claims, best first. Several claims mean the evidence disagrees. Evidence the
+        requester can't read is left out; the caller applies the audience rule to the
+        rest and drops claims left without evidence."""
         ...
 
 
