@@ -296,6 +296,30 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** one more contract method; the title filter is a plain substring.
 - **Revisit when:** reports need more than "stale + title" (e.g. per-team digests): add a filter object, not more search tuning.
 
+### T-50 The flagger reads all non-restricted chat 🟡 (D-50)
+- **Chose / over:** `mattermost` in the flagger's scope with no channel filter **over** listing the ~40 `team-eng-*` channels.
+- **Gained:** the "dc1 is gone" disputes count as conflict evidence wherever they were posted; no channel list to maintain.
+- **Gave up:** a wider scope for a scheduled coworker; follow-up answers in the report thread can cite chat from any public channel (the audience rule still applies).
+- **Revisit when:** chat noise starts creating false conflicts: limit to engineering channels.
+
+### T-51 Evals that name the document, the requester and the stale owner 🟡 (D-51)
+- **Chose / over:** URL-level expectations and a per-case requester **over** "any conflict" and "always as lee".
+- **Gained:** a conflict on the wrong document, or an ownership answer that only looks right for engineers, now fails; ACL leaks in conflicts are caught.
+- **Gave up:** cases depend on exact URLs and the seed; the "no expect_owner" ownership rule accepts an empty answer, so it can't tell a good "unclear" from a broken graph (the live who-owns case covers that).
+- **Revisit when:** the seed or URL scheme changes; or add an expected route channel once WS-4 gives one.
+
+### T-52 A fixed answer order in the instructions 🟡 (D-52)
+- **Chose / over:** a prescribed sentence order for conflicts **over** a general "say which is newer" rule, and **over** a bigger model.
+- **Gained:** on `gpt-5.4-nano` the newer source now comes first (it didn't with the general rule, or with `gpt-5.4-mini`).
+- **Gave up:** stiffer answers; still model behaviour, not a guarantee.
+- **Revisit when:** the MCP tool returns conflicts already ordered and labelled ("current" vs "stale"), so the model only has to copy them.
+
+### T-53 An LLM judge as a second gate 🟡 (D-53)
+- **Chose / over:** substring checks AND a `gpt-5.4-mini` judge on a per-case rubric **over** either alone.
+- **Gained:** catches what substrings can't (stale answer first, a missing policy citation, a refusal that happens to contain "approval"); its reason is in the report and in Langfuse.
+- **Gave up:** costs tokens per run, not fully repeatable, and only as good as the rubric (a vague rubric passed a weak answer). Not calibrated against human labels yet.
+- **Revisit when:** a labelled set exists: measure judge agreement, pin the judge model, and run the judge on sampled production traces.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).

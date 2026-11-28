@@ -1,7 +1,8 @@
 """Evals CLI (run from the project root).
 
     python -m evals run              knowledge + ownership datasets against the real index
-    python -m evals run --live       ... plus the agent dataset, live through the plugin
+    python -m evals run --live       ... plus the agent dataset, live through the plugin,
+                                     graded by substring checks and an LLM judge
 
 Needs a crawled index (python -m foo_coworkers.knowledge crawl --full).
 """
@@ -10,8 +11,8 @@ from __future__ import annotations
 
 import sys
 
-from evals import chat
-from evals.runner import Backends, Result, run_all
+from evals import chat, judge
+from evals.runner import Backends, Live, Result, run_all
 from foo_coworkers.knowledge import build
 from foo_coworkers.settings import get_settings
 
@@ -22,7 +23,7 @@ def run(live: bool) -> int:
     knowledge = build(get_settings())
     try:
         backends = Backends(index=knowledge.index, ownership=knowledge.graph, access=knowledge.access)
-        return report(run_all(backends, chat.ask if live else None))
+        return report(run_all(backends, Live(ask=chat.ask, judge=judge.judge) if live else None))
     finally:
         knowledge.close()
 

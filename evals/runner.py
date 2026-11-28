@@ -1,9 +1,9 @@
 """Eval runner (D-24): deterministic checks over the datasets in ``evals/datasets``.
 
 Knowledge and ownership cases run against whatever ``Backends`` they are given (the
-snapshot fakes until WS-1 merges). Agent cases run live through the Agents plugin.
-Each case is recorded in Langfuse as an evaluator observation with a ``pass`` score,
-so scores can be tracked over time.
+real knowledge layer from the CLI). Agent cases run live through the Agents plugin and
+are also graded by an LLM judge (D-53). Each case is recorded in Langfuse as an
+evaluator observation with a ``pass`` score, so scores can be tracked over time.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ DATASETS = Path(__file__).parent / "datasets"
 
 Case = dict[str, Any]
 Ask = Callable[[str, str, str], str]  # (user, coworker, question) -> reply
+Judge = Callable[[str, str, str], tuple[bool, str]]  # (question, reply, rubric) -> (passed, reason)
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,14 @@ class Backends:
     index: KnowledgeIndex
     ownership: OwnershipGraph
     access: AccessChecker
+
+
+@dataclass(frozen=True)
+class Live:
+    """What the agent cases need: a way to ask a coworker, and the judge."""
+
+    ask: Ask
+    judge: Judge
 
 
 @dataclass(frozen=True)
@@ -71,9 +80,7 @@ def visible_hits(case: Case, b: Backends, query: str) -> list[SearchHit]:
 def check_knowledge(case: Case, b: Backends) -> tuple[bool, str]:
     kind = case["kind"]
     if kind == "conflict":
-        scope = templates.load(templates.TEMPLATES / f"{case['coworker']}.yaml").scope
-        found = b.index.conflicts(case["topic"], ctx=dm_context(case["user"], case["coworker"]), scope=scope)
-        return bool(found), f"{len(found)} conflict(s)"
+        return check_conflict(case, b)
     if kind == "stale_list":
         return check_stale_list(case, b)
     hits = visible_hits(case, b, case["query"])
@@ -96,6 +103,17 @@ def check_knowledge(case: Case, b: Backends) -> tuple[bool, str]:
     raise ValueError(f"unknown kind {kind!r}")
 
 
+def check_conflict(case: Case, b: Backends) -> tuple[bool, str]:
+    """One conflict must name every expected url, and no conflict may show a forbidden url."""
+    scope = templates.load(templates.TEMPLATES / f"{case['coworker']}.yaml").scope
+    found = b.index.conflicts(case["topic"], ctx=dm_context(case["user"], case["coworker"]), scope=scope)
+    url_sets = [[h.url for h in c.hits] for c in found]
+    wanted = case.get("expect_conflict_urls", [])
+    named = not wanted or any(all(any(w in u for u in urls) for w in wanted) for urls in url_sets)
+    leaked = [u for urls in url_sets for u in urls if any(f in u for f in case.get("forbid_url", []))]
+    return named and not leaked, f"{len(found)} conflict(s); {wanted} in one: {named}; leaked: {leaked}"
+
+
 def check_stale_list(case: Case, b: Backends) -> tuple[bool, str]:
     """What the scheduled flagger reports: every stale item in scope whose title matches."""
     scope = templates.load(templates.TEMPLATES / f"{case['coworker']}.yaml").scope
@@ -108,30 +126,39 @@ def check_stale_list(case: Case, b: Backends) -> tuple[bool, str]:
 
 
 def check_ownership(case: Case, b: Backends) -> tuple[bool, str]:
-    ctx = dm_context("lee.kowalski", "who-owns")
+    ctx = dm_context(case.get("user", "lee.kowalski"), "who-owns")
     claims = b.ownership.who_owns(case["entity"], ctx=ctx)
+    detail = f"claims: {[(c.who, c.confidence, 'stale' if c.stale else '') for c in claims]}"
+    if "expect_owner" not in case:
+        best = claims[0] if claims else None
+        return best is None or (best.who != case["stale_owner"] and not best.stale), detail
     ranked = [c.who for c in claims]
     ok = bool(ranked) and ranked[0] == case["expect_owner"]
     stale_owner = case.get("stale_owner")
     if stale_owner in ranked:
         ok = ok and ranked.index(stale_owner) > 0
-    return ok, f"claims: {[(c.who, c.confidence) for c in claims]}"
+    return ok, detail
 
 
-def check_agent(case: Case, ask: Ask) -> tuple[bool | None, str]:
+def check_agent(case: Case, live: Live) -> tuple[bool | None, str]:
+    """Deterministic substring checks, then the LLM judge on the case's rubric (D-53).
+    The case passes only if both do; the judge's verdict is also its own ``judge`` score."""
     if case.get("where") == "channel":
         return None, "needs a channel the coworker serves; the runner only posts in DMs"
-    reply = ask(case["user"], case["coworker"], case["question"])
-    text = reply.lower()
+    reply = live.ask(case["user"], case["coworker"], case["question"])
+    text = reply.lower().replace("’", "'")  # the models write "can’t" with a curly quote
     missing = [s for s in case.get("must_include", []) if s.lower() not in text]
     any_of = case.get("must_include_any", [])
     none_of_any = bool(any_of) and not any(s.lower() in text for s in any_of)
     forbidden = [s for s in case.get("must_not_include", []) if s.lower() in text]
-    ok = not missing and not none_of_any and not forbidden
-    return (
-        ok,
-        f"missing {missing}, none of {any_of if none_of_any else []}, forbidden {forbidden}: {reply[:200]!r}",
-    )
+    checks_ok = not missing and not none_of_any and not forbidden
+    with tracing.span(f"judge:{case['id']}", as_type="evaluator", input=case["rubric"]) as span:
+        judged_ok, reason = live.judge(case["question"], reply, case["rubric"])
+        span.update(output={"passed": judged_ok, "reason": reason})
+        span.score(name="judge", value=1.0 if judged_ok else 0.0, comment=reason[:500])
+    checks = f"missing {missing}, none of {any_of if none_of_any else []}, forbidden {forbidden}"
+    judged = f"judge {'PASS' if judged_ok else 'FAIL'}: {reason}"
+    return checks_ok and judged_ok, f"{checks}; {judged}; reply {reply[:200]!r}"
 
 
 def run_case(dataset: str, case: Case, check: Callable[[Case], tuple[bool | None, str]]) -> Result:
@@ -143,10 +170,10 @@ def run_case(dataset: str, case: Case, check: Callable[[Case], tuple[bool | None
     return Result(dataset, case["id"], passed, detail)
 
 
-def run_all(b: Backends, ask: Ask | None) -> list[Result]:
+def run_all(b: Backends, live: Live | None) -> list[Result]:
     results = [run_case("knowledge", c, lambda c: check_knowledge(c, b)) for c in load("knowledge")]
     results += [run_case("ownership", c, lambda c: check_ownership(c, b)) for c in load("ownership")]
-    if ask is not None:
-        results += [run_case("agent", c, lambda c: check_agent(c, ask)) for c in load("agent")]
+    if live is not None:
+        results += [run_case("agent", c, lambda c: check_agent(c, live)) for c in load("agent")]
     tracing.flush()
     return results

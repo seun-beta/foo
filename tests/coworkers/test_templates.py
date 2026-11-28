@@ -52,6 +52,13 @@ def test_parse_builds_scope_and_strips_instructions() -> None:
     assert t.schedule is None
 
 
+def test_flagger_scope_includes_chat_so_runbook_disputes_count() -> None:
+    # The "dc1 is gone" threads are what makes the sessions runbook a conflict (D-50).
+    flagger = templates.load(templates.TEMPLATES / "runbook-flagger.yaml")
+    assert flagger.scope.sources == {"bookstack", "gitea", "mattermost"}
+    assert flagger.scope.allows("mattermost", "team-eng-subscriptions")
+
+
 def test_scope_round_trips() -> None:
     scope = templates.scope_from_dict(
         {"sources": ["gitea", "redmine"], "projects": ["it"], "repos": ["foo/a"]}

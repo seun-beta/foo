@@ -1,6 +1,9 @@
 # Layer 4 ownership cases (trap 2, D-13). CODEOWNERS is the truth; the service
 # catalog names teams that no longer exist. The best claim must be expect_owner; if
 # stale_owner is given, a claim for it may appear but must rank below expect_owner.
+# `user` is the requester (default lee.kowalski, who can read the repos). A case with
+# no expect_owner checks only that the best claim is neither stale_owner nor stale (no
+# claims at all is fine: the coworker then says ownership is unclear).
 - id: webhooks
   entity: webhooks
   expect_owner: team-eng-webhooks
@@ -28,3 +31,9 @@
 - id: checkout-agrees
   entity: checkout
   expect_owner: team-eng-checkout
+# needs WS-4: ada has no Gitea account, so CODEOWNERS and the README are hidden from her
+# and the best visible claim was the dissolved team-atlas (live demo, scenario 4)
+- id: billing-as-ada
+  entity: billing
+  user: ada.ali
+  stale_owner: team-atlas
