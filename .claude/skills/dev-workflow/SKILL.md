@@ -19,6 +19,7 @@ description: How to set up, lint, type-check, test and run our Python code (src/
 | `src/foo_coworkers/coworkers/`, `src/foo_coworkers/observability/`, `templates/`, `evals/`, `migrations/3xx_*`, `tests/coworkers/`, `docker-compose.langfuse.yml` | coworkers, scheduler, Langfuse, evals | WS-3 |
 
 ## Commands (from the project root)
+Run the checks (format, ruff, mypy, pytest) **once, at the end of a task**, not after each edit. Use `pytest -q`.
 ```sh
 uv sync                                  # Python 3.12 venv in .venv (pinned by .python-version)
 uv run ruff format . && uv run ruff check .
@@ -46,8 +47,8 @@ docker exec -it takehome-foo-db-1 psql -U foo -d foo
 
 ## foo-db (D-29)
 - `pgvector/pgvector:pg16`, `localhost:5433`, db/user/password `foo`/`foo`/`foopass`, volume `foodb`. Resetting our data alone: `docker compose -p takehome rm -sf foo-db && docker volume rm takehome_foodb` (never `down -v`, which wipes the customer's systems too).
-- Schemas: `knowledge` (WS-1, `1xx`), `audit` (WS-2, `2xx`), `coworkers` (WS-3, `3xx`). Each stream's first migration creates its schema. `000_extensions.sql` enables `vector`.
-- Migrations: plain SQL, `migrations/NNN_name.sql`, run in name order, one transaction each, recorded in `public.schema_migrations`, never re-run. Don't edit an applied migration; add a new one.
+- Schemas: `knowledge` (`1xx`), `audit` (`2xx`), `coworkers` (`3xx`), `sync` (`4xx`), `security` (`5xx`). Each stream's first migration creates its schema. `000_extensions.sql` enables `vector`.
+- Migrations: plain SQL, `migrations/NNN_name.sql`, run in name order, one transaction each, recorded in `public.schema_migrations`, never re-run. Full dev mode: edit a migration in place when that's simpler, then reset foo-db (above), `migrate` and `crawl --full`. No compatibility migrations.
 - Tests that need a database: the `scratch_db` fixture in `tests/conftest.py` (a throwaway database, dropped afterwards); `tests/coworkers` adds `db` (migrated).
 
 ## Event-driven sync (WS-6, D-57)
@@ -108,14 +109,14 @@ docker compose -f docker-compose.langfuse.yml up -d --wait     # own project "la
 - The web image has no wget/curl/hostname and Next.js listens on `$HOSTNAME` only, hence the node `fetch` healthcheck.
 
 ## Ports
-MCP servers 8790–8799 (spike stub 8787) · Langfuse UI 3001 · OTel collector gRPC 4317 (Langfuse project) · foo-db 5433 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
+MCP servers 8790–8799 (lead 8790–8791, sub-agents 8792–8799) · Langfuse UI 3001 · OTel collector gRPC 4317 (Langfuse project) · foo-db 5433 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
 
 ## MCP SDK
-`mcp>=2.3,<3`: `from mcp.server.mcpserver import MCPServer, Context` (2.x renamed FastMCP). The D-19 spike still uses 1.x; don't copy its imports blindly. See the `mcp-servers` skill.
+`mcp>=2.3,<3`: `from mcp.server.mcpserver import MCPServer, Context` (2.x renamed FastMCP). See the `mcp-servers` skill.
 
 ## Rules
 - Simple, verified code (CLAUDE.md, D-26): no fallbacks, no backward compatibility, missing trusted context → refuse.
-- `ruff` + `mypy` + `pytest` clean before committing. Ruff selects `E F I B UP SIM PLC0415 N C90 RET PIE` with `max-complexity = 8`: imports at the top only (no `# noqa` for imports), PEP 8 names (exceptions end in `Error`), short functions.
+- `ruff` + `mypy` + `pytest` clean before committing (one pass at the end, not per edit). Ruff selects `E F I B UP SIM PLC0415 N C90 RET PIE` with `max-complexity = 8`: imports at the top only (no `# noqa` for imports), PEP 8 names (exceptions end in `Error`), short functions.
 - The user's code style rules (round 3a): clear names (no single letters, no `row[4]`: query with `db.fetch_rows(conn, <dataclass>, ...)` or `fetch_values`), every setting in `settings.py`/`settings.yaml`, no prompt text in Python (put it in `prompts/`), lookup tables or one function per case instead of `if/elif` chains on a type.
 - Commits: plain messages. **No Claude attribution of any kind** (no `Co-Authored-By`, no "Generated with").
 - Never commit `.local/` or `.env`.

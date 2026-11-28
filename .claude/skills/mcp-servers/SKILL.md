@@ -61,7 +61,6 @@ Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel aud
 2. Add or update it in the plugin config (`scripts/register_mcp.py` for ours; otherwise `plugin_api.py`, keeping existing `id`s; new entries use `id: ""`), with `tool_configs` for each tool's policy.
 3. `plugin_api.py GET /admin/mcp/tools` → check the server's `error` is null and the tools are listed (no LLM cost).
 4. Grant the tools to an agent (`enabledMCPTools: [{server_origin: <baseURL>, tool_name}]`).
-5. Post as a test user (DM or `@agent` in `d19-identity-test`), poll the thread, read your server's log. `spikes/d19_identity/drive.py dm|channel "msg" [--root ID] [--accept-after S]` does this for lee.kowalski.
+5. Post as a test user (DM or `@agent` in a test channel), poll the thread, read your server's log. Run your own copy on a free port in 8792–8799, never the lead's 8790–8791.
 6. After changing a server's tools: `POST /admin/mcp/tools/cache/clear` (empty body) **and** turn the server off and on again in the config (`enabled` false → true). Users' open sessions keep the old tool list until then.
 
-The stub (`spikes/d19_identity/stub_mcp.py`) logs every HTTP request and tool call to `.local/d19_stub.jsonl`. Copy its `HeaderLogger` middleware when debugging a new server.

@@ -4,7 +4,7 @@ Take-home: build a system that lets any of Foo Corp's ~300 teams set up "agentic
 
 The user's interview will cover **a demo of the system, the architecture, the trade-offs and improvements**. `notes.md` and `need_to_remember.md` are the user's own files (interview prep and planned workstreams): **don't edit them**. Instead, end meaningful chunks of work with a short **"For your notes"** list of talking points.
 
-**Work happens across many short sessions. Start every session with the `session-handoff` skill.** State lives in `docs/PROGRESS.md` (where we are), `docs/DECISIONS.md` (why) and `docs/TRADEOFFS.md` (gained / gave up / revisit when). Parallel build plan and sub-agent briefs: `docs/WORKSTREAMS.md`. Don't rely on chat history.
+**Work happens across many short sessions. Start every session with the `session-handoff` skill.** State lives in `docs/PROGRESS.md` (where we are), `docs/DECISIONS.md` (why) and `docs/TRADEOFFS.md` (gained / gave up / revisit when). How to brief a sub-agent (template and rules to paste in): `docs/WORKSTREAMS.md`. Don't rely on chat history.
 
 ## Skills (`.claude/skills/`)
 - `session-handoff`: start and end routine; keep PROGRESS and DECISIONS current.
@@ -19,8 +19,9 @@ The user's interview will cover **a demo of the system, the architecture, the tr
 Mattermost 12.1.0 + Agents 2.9.0 (our patched build `2.9.0+foo.1`, `plugin-patch/`, D-27) · Gitea 1.27.3 · Redmine 7.0.3 · BookStack v26.09. Compose project `takehome`.
 
 ## Conventions
-- **Simple, verified code (user rule):** write the plainest code that does the job: short functions, standard library and well-known packages, no clever abstractions, frameworks or speculative generality, no fallbacks or backward-compatibility paths. Only keep code you have run and believe is correct; if you think something is wrong or you're unsure, stop and say so instead of shipping it or working around it.
+- **Simple, verified code (user rule):** write the plainest code that does the job: short functions, standard library and well-known packages, no clever abstractions, frameworks or speculative generality, no fallbacks or backward-compatibility paths. **Full dev mode:** there are no users, so change schemas, settings and data formats directly, edit migrations in place and rebuild foo-db from scratch; don't be over-careful. Only keep code you have run and believe is correct; if you think something is wrong or you're unsure, stop and say so instead of shipping it or working around it.
 - **Reuse over build (D-21):** check whether the tools or their ecosystem already do it (plugins, native webhooks, existing MCP servers) before writing code; another language is fine if it removes a lot of our code.
+- **Checks only at the end:** run ruff, mypy and pytest once, when the work is done, not after each change.
 - Python. Local secrets and snapshots go in `.local/` (gitignored); never commit them.
 - The seeded services are the customer's systems: don't modify their data unless the task needs it, and ask before destructive actions (`docker compose down -v` wipes everything).
 - Record every design decision in `docs/DECISIONS.md` as it's made (status Proposed until the user agrees), and its trade-off in `docs/TRADEOFFS.md`.

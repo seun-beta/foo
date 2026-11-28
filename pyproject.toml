@@ -29,7 +29,7 @@ packages = ["src/foo_coworkers"]
 [tool.ruff]
 line-length = 110
 target-version = "py312"
-extend-exclude = ["spikes", "plugin-patch", ".claude"]
+extend-exclude = ["plugin-patch", ".claude"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "PLC0415", "N", "C90", "RET", "PIE"]

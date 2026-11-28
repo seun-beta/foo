@@ -235,7 +235,7 @@ Scheduled runs with no requester run under the coworker's own scope only.
 - We don't control the agent loop or prompts. We carry one small Go patch (D-27) until it lands upstream.
 - The take-home shows less of our own agent-runtime code, but a clearer judgement on building our own vs reusing the installed plugin.
 **Done:** server upgraded to 12.1 with Agents 2.9.0 (D-20).
-**The check (2026-11-28):** a stub MCP server (`spikes/d19_identity/stub_mcp.py`) logged everything the plugin sent while lee.kowalski used a probe agent in a DM and in a channel. Also read the plugin's v2.9.0 source.
+**The check (2026-11-28):** a stub MCP server (spike, since removed) logged everything the plugin sent while lee.kowalski used a probe agent in a DM and in a channel. Also read the plugin's v2.9.0 source.
 - **(a) Per-user identity: PASS.** `X-Mattermost-UserID` = the requester, one MCP session per user. Unsigned, so we add a shared secret and network isolation (D-17).
 - **(b) Channel context: FAIL.** Nothing about the channel or post reaches remote servers (structural, model-independent). The model's channel argument is spoofable: nano fell for a direct order; gpt-5.5 resisted 4/4 attempts, which is still not a guarantee.
 - **Mitigation (pre-agreed rule "if only (b) fails, keep the plugin"):** a small plugin patch sends the channel in tool-call `_meta` (D-27). D-02 is superseded.

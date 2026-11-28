@@ -18,6 +18,7 @@ This project is built across many short Claude Code sessions to avoid context ro
 ## Start of session
 
 1. Read `docs/PROGRESS.md` fully, then the **at-a-glance tables** at the top of `docs/DECISIONS.md`. Read a decision in full only if your task touches it.
+   - Sub-agents: brief them from the `docs/WORKSTREAMS.md` template; name the D/T entries and skills to read, and don't paste whole docs.
 2. Check the stack is up (see the `foo-env` skill's health command) if the task needs it.
 3. In 3 to 5 lines, tell the user what you understand the current state and next step to be, and confirm before doing big work. Don't re-open decisions marked **Accepted** unless the user asks.
 

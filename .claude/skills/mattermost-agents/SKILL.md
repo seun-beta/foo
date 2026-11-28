@@ -10,7 +10,7 @@ Plugin id `mattermost-ai`, **v2.9.0, running our patched build `2.9.0+foo.1`** (
 ## Current state (end of session 2, 2026-11-28)
 - LLM service `OpenAI` (type `openai`, id `ehzxathfgtysijwddywmqbj5uo`, default model `gpt-5.4-nano`, Responses API on). Key came from the gitignored `.env` (`OPENAI_API_KEY`). Use cheap models for tests.
 - **Plugin build `2.9.0+foo.1`** (patched, D-27). Rebuild/reinstall: `plugin-patch/build.sh && plugin-patch/install.sh`.
-- MCP server `d19-stub` → `http://host.docker.internal:8787/mcp` (D-19/D-27 spike, stateless HTTP), tools `whoami` (`ask`; dumps headers and `_meta`) and `whereami` (`auto_run_everywhere`; reports the channel from `_meta`). Test driver: `spikes/d19_identity/drive.py dm|channel "msg" [--root ID] [--accept-after S]`.
+- MCP server entry `d19-stub` → `http://host.docker.internal:8787/mcp` is a leftover from the D-19/D-27 spike: the spike code is removed and nothing listens there. Remove the entry in the hand-in cleanup.
 - Agent `@d19-probe` (id `rnih6gcfnjbfxnpxfmjdf1bm9o`, bot user `b5ryh86cfjnwf83bj7do9tgtwy`, `gpt-5.4-nano`), granted only `whereami`.
 - `enableChannelMentionToolCalling: true` (needed for channel tool tests).
 - Test channel `d19-identity-test` (team `foo`, created by lee.kowalski; archive when done).
@@ -40,7 +40,7 @@ Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... -
 - **Our patched build** adds `_meta` keys `com.mattermost/channel_id`, `channel_type`, `team_id`, `bot_user_id`, `requesting_user_id` to every remote tool call (verified: DM, channel, thread follow-up, approval flow, concurrent conversations, after restart). In Python FastMCP 1.x: `ctx.request_context.meta.model_dump()`.
 - Either way, the model sees the channel name in its system prompt (not in DMs) and will pass it if a tool asks, but a user prompt can make it lie (`gpt-5.4-nano` passed `exec-private` from another channel; `gpt-5.5` resisted 4/4 attempts, so it's model-dependent and never a guarantee).
 - Per-user OAuth only starts if the server answers 401 with OAuth metadata; otherwise just the header.
-- Tools are exposed to the model as `<server-name>__<tool>` (e.g. `d19_stub__whoami`).
+- Tools are exposed to the model as `<server-name>__<tool>` (e.g. `foo_knowledge__search`).
 
 ## Installing a modified plugin (verified)
 - `PluginSettings.EnableUploads` **can't be changed through the REST API** (`PUT /config/patch` → 403). Use local mode: `docker exec takehome-mattermost-1 mmctl --local config set PluginSettings.EnableUploads true`, then `mmctl --local plugin add /tmp/x.tar.gz --force`, then set it back to false (`plugin-patch/install.sh`).
