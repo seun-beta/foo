@@ -22,9 +22,13 @@ def db(scratch_db: Conn) -> Conn:  # noqa: F811
 class FakeSpan:
     def __init__(self) -> None:
         self.updates: list[dict[str, Any]] = []
+        self.scores: list[dict[str, Any]] = []
 
     def update(self, **kwargs: Any) -> None:
         self.updates.append(kwargs)
+
+    def score(self, **kwargs: Any) -> None:
+        self.scores.append(kwargs)
 
 
 @pytest.fixture

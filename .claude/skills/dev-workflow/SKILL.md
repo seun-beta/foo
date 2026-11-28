@@ -68,6 +68,9 @@ uv run python -m evals.demo
 - `provision` needs foo-db migrated (`coworkers` schema) and the scheduler's target channel to exist (`ws3-scheduler-test`, team `foo`).
 - Evals run against the real knowledge layer (`foo_coworkers.knowledge.build`), so they need a crawled index; live evals log in as seeded employees with `FOO_MM_USER_PASSWORD`.
 - Tests that touch tracing use the `spans` fixture in `tests/coworkers/conftest.py`, so they never call Langfuse.
+- `--live` also runs the LLM judge (`evals/judge.py`, `gpt-5.4-mini`, `OPENAI_API_KEY`, D-53): every agent case needs a `rubric`, and passes only if the substring checks and the judge both pass. Write rubrics that name the expected link and facts; a vague rubric lets the judge pass weak answers. Substring checks treat `’` as `'` (the models write "can’t").
+- After editing a template's instructions, re-run `provision` before a live eval; the plugin uses what was last provisioned.
+- Scratch scripts outside the repo that `import evals` need `PYTHONPATH=.` (only `src/` is installed).
 
 ## Langfuse (D-23, D-41)
 ```sh

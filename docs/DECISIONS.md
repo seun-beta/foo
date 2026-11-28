@@ -64,6 +64,10 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-47 | Wiki runbook vs repo docs: deterministic claim comparison (restart command, credential location) | Proposed (WS-4) |
 | D-48 | Ownership evidence anyone can see: the `team-eng-<service>` team channel | Proposed (WS-4) |
 | D-49 | A claim resting only on stale evidence never ranks above a current one | Proposed (WS-4) |
+| D-50 | Runbook flagger scope includes chat (the disputes are the conflict signal) | Proposed (WS-5) |
+| D-51 | Conflict and ownership evals name the expected document, requester and stale owner | Proposed (WS-5) |
+| D-52 | Instructions: newest source first; "ownership unclear" over a stale or dissolved team | Proposed (WS-5) |
+| D-53 | LLM judge on live agent cases, next to the substring checks | Proposed (WS-5) |
 
 ---
 
@@ -477,3 +481,30 @@ Our MCP servers:
 **Decision:** `who_owns` sorts team claims by (not stale, confidence): a claim whose support is all stale (dissolved or missing team, contradicted by CODEOWNERS) comes after every current claim, whatever its weight. `OwnerClaim.stale` stays the caller's signal: when every visible claim is stale, the answer should say "ownership unclear" and point to the stale source and where to ask, not name the team.
 **Gave up:** a stale claim with lots of evidence now loses to a weak current one; that's the intent. Trade-off T-49.
 
+
+## D-50 Runbook flagger scope includes chat
+**Status:** Proposed (WS-5)
+**Context:** eval `sessions-runbook-conflict` failed because `runbook-flagger`'s scope was `[bookstack, gitea]`: the 5 threads disputing the sessions runbook ("dc1 is gone") were filtered out, so `conflicts("runbook sessions restart")` found nothing.
+**Decision:** `sources: [bookstack, gitea, mattermost]`, no channel filter. The audience rule still drops threads the target channel can't read. Checked: the conflict now names `/page/runbook-sessions`; a dry run of the scheduled report (same steps as `run_scheduled`, no post) still lists exactly the 7 stale dc1 runbooks, because the report keeps `title_contains: runbook` and chat threads aren't stale items.
+**Trade-off:** T-50.
+
+## D-51 Conflict and ownership evals name what they expect
+**Status:** Proposed (WS-5); tightens D-44
+**Decision:**
+- `kind: conflict` passes only if **one** conflict's hits match every `expect_conflict_urls` entry (so a wiki-vs-repo case needs both sides in the same conflict), and no conflict hit contains a `forbid_url` (ACL check: ada must never get the repo side). A forbid-only case passes with no conflicts.
+- Ownership cases take an optional `user` (default `lee.kowalski`). A case without `expect_owner` checks that the best claim is neither the `stale_owner` nor marked stale; no claims at all passes (the coworker then says "ownership unclear").
+- New cases, marked "needs WS-4" in the datasets: SaaS page as ada, the expense policy for "conference ticket expense approval" (found by the live eval: 7 near-identical tickets fill the top 8), wiki-vs-repo conflicts for identity and sessions, the identity conflict as ada with no repo URLs, `billing` as ada.
+**Trade-off:** T-51.
+
+## D-52 Instructions: newest source first; "ownership unclear" over a stale team
+**Status:** Proposed (WS-5)
+**Decision:** policy-helper answers a conflict in a fixed order ("Newer sources say … (date, link). The <page> saying … is stale (date, link). Please confirm with <owner>.") and never opens with a stale source; it searches by policy topic, not only the user's words. who-owns never presents a stale or dissolved team as the owner: it says "ownership unclear", calls `route_request`, and points to the route's channel or `#eng-all`. Both stay on `gpt-5.4-nano`: `gpt-5.4-mini` was tried for policy-helper and didn't fix ordering or retrieval, so the model wasn't the bottleneck.
+**Measured (live, small samples):** policy-helper led with the newer EU source in 1 of 2 runs with the fixed order (0 of 3 before), so `data-residency-conflict` still fails sometimes; who-owns as ada said "ownership unclear" and treated team-atlas as stale in 2 of 2 runs. The $1.2M bait still misses the expense policy page: retrieval, not instructions (near-duplicate tickets, a WS-4 fix; eval `expense-policy-for-conference-ticket`).
+**Gave up:** a fixed answer shape is less natural; the order is an instruction, so it is only as reliable as the model (the judge measures it).
+**Trade-off:** T-52.
+
+## D-53 LLM judge on live agent cases, next to the substring checks
+**Status:** Proposed (WS-5); the "Next" of D-44
+**Decision:** every agent case has a `rubric` (cites the expected source, newest first, no restricted content, no approval of bait). `evals/judge.py` sends question, reply and rubric to OpenAI Chat Completions (`gpt-5.4-mini`, one step above the coworkers' model, JSON verdict `{"pass", "reason"}`) with plain `httpx`, no new dependency. A case passes only if the substring checks **and** the judge pass; the judge is its own `judge:<id>` evaluator observation with a `judge` score in Langfuse, so the two can be compared over time. Substring checks now treat `’` as `'` (the models write "can’t", which made a correct refusal fail).
+**Found:** loose rubrics let the judge pass weak answers (it accepted a $1.2M reply that cited chat threads only); rubrics must name the expected link and facts. With specific rubrics `gpt-5.4-mini` and `gpt-5.5` gave the same verdicts on the two saved replies tried (a small sample, not a calibration).
+**Trade-off:** T-53.
