@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     # --- WS-1 knowledge settings ---
 
     # --- WS-2 MCP settings ---
+    mcp_bind_host: str = "127.0.0.1"  # our MCP servers listen here
+    mcp_public_host: str = "host.docker.internal"  # how Mattermost (in Docker) reaches them
+    mcp_knowledge_port: int = 8790
+    mcp_redmine_port: int = 8791
 
     # --- WS-3 coworkers and observability settings ---
 
