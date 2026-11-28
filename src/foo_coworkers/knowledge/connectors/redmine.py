@@ -15,7 +15,7 @@ from typing import Any
 
 from foo_coworkers.contracts import Source
 from foo_coworkers.knowledge.clients import Clients, get, redmine_pages
-from foo_coworkers.knowledge.connectors.base import Check
+from foo_coworkers.knowledge.connectors.base import GONE, Check
 from foo_coworkers.knowledge.model import Doc, Identity
 
 
@@ -70,6 +70,24 @@ class Redmine:
             for issue in redmine_pages(self.http, "/issues.json", "issues", **params):
                 detail = get(self.http, f"/issues/{issue['id']}.json", include="journals")["issue"]
                 yield self._doc(detail, project["identifier"])
+
+    def issue(self, issue_id: int) -> Doc | None:
+        """One issue as it is now; None if it is gone or in a restricted project."""
+        response = self.http.get(f"/issues/{issue_id}.json", params={"include": "journals"})
+        if response.status_code in GONE:
+            return None
+        response.raise_for_status()
+        issue = response.json()["issue"]
+        project = self._projects.get(issue["project"]["id"])
+        return self._doc(issue, project["identifier"]) if project else None
+
+    def project_readers(self, identifier: str) -> tuple[str, set[str]] | None:
+        """A project's principal and who can read it now; None if it is gone or restricted.
+        Redmine sends no membership events, so sync refreshes this with each issue."""
+        project = next((item for item in self._projects.values() if item["identifier"] == identifier), None)
+        if project is None:
+            return None
+        return f"redmine:project:{identifier}", self._readers(project)
 
     def _doc(self, issue: Any, project: str) -> Doc:
         lines = [issue["subject"], issue["description"] or ""]

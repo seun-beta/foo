@@ -17,7 +17,7 @@ import httpx
 
 from foo_coworkers.contracts import Source
 from foo_coworkers.knowledge.clients import Clients, bookstack_pages, get
-from foo_coworkers.knowledge.connectors.base import Check
+from foo_coworkers.knowledge.connectors.base import GONE, Check
 from foo_coworkers.knowledge.model import Doc, Identity
 
 
@@ -59,6 +59,26 @@ class BookStack:
             if since and datetime.fromisoformat(page["updated_at"]) <= since:
                 continue
             yield self._doc(get(self.http, f"/pages/{page['id']}"), page["book_slug"])
+
+    def page(self, page_id: int) -> Doc | None:
+        """One page as it is now; None if it is gone, a draft or in a restricted book."""
+        response = self.http.get(f"/pages/{page_id}")
+        if response.status_code in GONE:
+            return None
+        response.raise_for_status()
+        page = response.json()
+        book = get(self.http, f"/books/{page['book_id']}")
+        if page["draft"] or self.denylist.blocks("bookstack", book["slug"]):
+            return None
+        return self._doc(page, book["slug"])
+
+    def book_page_ids(self, book_slug: str) -> list[int]:
+        """The ids of the pages in a book now (none if the book is gone)."""
+        books = get(self.http, "/books", **{"filter[slug]": book_slug})["data"]
+        if not books:
+            return []
+        pages = bookstack_pages(self.http, "/pages", **{"filter[book_id]": books[0]["id"]})
+        return [page["id"] for page in pages]
 
     def _doc(self, page: Any, book_slug: str) -> Doc:
         owner = self._usernames.get(page["owned_by"]["id"])

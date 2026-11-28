@@ -69,6 +69,10 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-52 | Instructions: newest source first; "ownership unclear" over a stale or dissolved team | Proposed (WS-5) |
 | D-53 | LLM judge on live agent cases, next to the substring checks | Proposed (WS-5) |
 | D-54 | Settings and prompts layout: `settings.py` + `settings.yaml`, prompts in `prompts/` | Proposed (round 3a) |
+| D-55 | Conflict summaries lead with the newest chat; data-built texts in `prompts/knowledge.yaml` | Proposed (WS-6) |
+| D-56 | `route_request` gives no route when every visible team claim is stale | Proposed (WS-6) |
+| D-57 | Event-driven sync: receiver, queue, worker, Mattermost listener | Proposed (WS-6) |
+| D-58 | Sync scope: what events don't cover (left to the crawl) | Proposed (WS-6) |
 
 ---
 
@@ -520,3 +524,31 @@ Our MCP servers:
 - **Prompts:** text the models read lives in `prompts/`, loaded by `src/foo_coworkers/prompts.py` when the module that needs it is imported (a missing file or key fails at start-up): `prompts/mcp/<server>.yaml` (server instructions, one description per tool, passed as `@server.tool(description=...)`), `prompts/messages.yaml` (refusals, the audience note, ticket results, the scheduled stale report), `prompts/coworkers/<name>.md` (each agent's instructions, referenced by `instructions_file` in its template) and `prompts/evals/judge.md` + `judge_user.md` (the judge's system prompt and user-message layout). Eval rubrics stay in `evals/datasets/`.
 **Kept the same:** every value, the provisioned agents' instructions (byte-identical), every refusal and result text, the judge prompt. Tool descriptions lost the 8-space indentation Python 3.12 left in docstrings after each line break.
 **Trade-off:** T-54.
+
+## D-55 Conflict summaries lead with the newest chat; data-built texts in `prompts/knowledge.yaml`
+**Status:** Proposed (WS-6, round 3b)
+**Decision:** a chat-dispute conflict summary starts with the newest disputing thread and its date, quoted as chat with "what chat says is not an approved answer", then names the disputed item, its date and why it's stale: `Chat, 2026-09-29: "yuki.fernandes: Is the approved answer … still right? …" (the latest of 18 chat thread(s) that question or dispute the item below; …). Disputed item: "Approved answer: …" (bookstack, updated 2024-09-01); stale: last reviewed two years ago.` Every text the knowledge layer builds from data (the three conflict summaries, ownership evidence `detail` strings and stale reasons, the page/file stale reasons, the "ownership unclear" route note) is a `str.format` template in `prompts/knowledge.yaml`, loaded by `knowledge/texts.py`. Only the dispute summary changed wording; the stored evidence and stale reasons were checked identical after `crawl --incremental` (368 evidence rows, 10 stale reasons), and the runbook and owner summaries are identical for 8 topics as lee and ada.
+**Why:** the residency case (D-52) kept leading with the stale page; the tool output now leads with the newer source itself (the D-52 "candidate fix"). The newer sources there are questions, so the summary quotes them as chat, never as fact.
+**Trade-off:** T-55.
+
+## D-56 `route_request` gives no route when every team claim it may show is stale
+**Status:** Proposed (WS-6, round 3b)
+**Decision:** if the best visible claim is stale (claims are sorted current first, D-49, so then no team claim is current), `route_request` returns `route_to: null`, `ownership: "unclear"`, the stale candidates with their evidence, the other (people) claims, and `ask_in` (`ownership.ask_when_unclear`, `eng-all`, as who-owns' instructions already say). This also covers a current claim whose only evidence the audience can't see (held back in a public channel). `KnowledgeTools` takes `ask_when_unclear` as a constructor argument.
+**Trade-off:** T-56.
+
+## D-57 Event-driven sync: receiver, queue, worker, Mattermost listener
+**Status:** Proposed (WS-6, round 3b); builds D-08 and D-09
+**Decision:**
+- **Receiver** (`python -m foo_coworkers.sync serve`, 127.0.0.1:8800, stdlib `http.server`): `POST /hooks/<gitea|redmine|bookstack>`; verifies Gitea's `X-Gitea-Signature` (HMAC-SHA256), Redmine's `X-Redmine-Signature-256` (`sha256=` HMAC) and, as BookStack has no signing, a `?token=` secret in the hook URL; writes `(source, item_type, item_id, op)` rows to `sync.events` and answers 200. Unknown events: 200 and nothing stored; a bad signature: 401.
+- **Worker** (`… sync worker`): claims the oldest due event's item with `FOR UPDATE SKIP LOCKED` plus a per-item advisory lock, takes all that item's pending events together, fetches the item's **current** state (new per-item fetches on each connector reuse the crawl's mapping and denylist), and upserts it or deletes it (403/404, a draft, a denylisted container). The op in the event is informational: the fetch decides. A BookStack chapter or book event re-checks every page of the book; a BookStack role or user event re-reads its identity; a Mattermost private-channel or team membership event replaces that principal's memberships; a Redmine issue event also refreshes its project's readers (Redmine has no membership webhooks). After each batch: `signals.refresh` and `ownership.rebuild`, as after a crawl.
+- **Older never overwrites newer:** `upsert_documents` (crawl and worker) skips a doc older than the stored one. To make that safe for chat, a thread's `updated_at` is now the max `update_at` of its posts (Mattermost bumps the root's `update_at` when a reply is added, edited or deleted, verified); it was the max create/edit time, which went backwards when a reply was deleted.
+- **Failures:** network errors, HTTP 5xx and 429 retry with exponential backoff and jitter (15s × 2^n × 1±0.5, 8 tries, about an hour); anything else (a 401, an unknown item type, a parse error) goes straight to the failed queue (`status = 'failed'`, `last_error`); `… sync replay` moves failed events back to pending.
+- **Mattermost** (`… sync listen`): the admin websocket (`posted`, `post_edited`, `post_deleted`, `user_added`, `user_removed`, `added_to_team`, `leave_team`). **Verified: an admin's websocket only gets channel events for channels the admin is a member of.** So the listener also catches up on every (re)connect and every 60s: `/channels/{id}/posts?since=<cursor − 30s>` for every indexed channel (this returns edits and deletes too), cursor in `sync.cursors`. Joined channels sync in about 2s, others within about a minute; the periodic crawl (D-11) still runs for anything missed.
+- **Registration** (`scripts/register_webhooks.py`, idempotent, `--remove`): Gitea org hook via the API; BookStack and Redmine through their admin web UI (neither has a webhook API); Redmine `webhooks_enabled` on, hook user `admin`, every non-denylisted project (re-run after adding a project). Secrets `FOO_SYNC__*` in `.local/settings.env`.
+**Measured (live, own test items):** BookStack page create → indexed 5.6s (found by lee 9.3s), edit 5.1s, restrict to People Ops → principals 5.9s (lee no longer finds it), restore 5.4s, delete 1.4s; Redmine issue create 3.2s (lee finds it 3.6s), comment 2.1s, delete 1.1s; Mattermost post 1.8s (lee 2.2s), edit 1.1s, delete 1.0s; a post in a channel the admin hasn't joined 14s (catch-up), its delete 61s. BookStack is slowest because each batch re-reads its 3k users and roles.
+**Trade-off:** T-57.
+
+## D-58 Sync scope: what we chose not to handle in events
+**Status:** Proposed (WS-6, round 3b)
+**Decision:** left to the periodic crawl (D-11): Gitea team and collaborator changes (no Gitea webhook for them), Redmine project creation (a new project needs `register_webhooks.py` again) and memberships beyond the issue's project, BookStack book renames (pages under the old slug stay until the crawl), channel renames and new channels. The derived signals and ownership evidence are recomputed over the whole index after each batch (about 0.3s now), not incrementally.
+**Trade-off:** T-58.

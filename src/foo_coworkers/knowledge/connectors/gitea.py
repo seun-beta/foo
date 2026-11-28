@@ -14,7 +14,7 @@ from typing import Any
 
 from foo_coworkers.contracts import Source
 from foo_coworkers.knowledge.clients import Clients, get, gitea_pages
-from foo_coworkers.knowledge.connectors.base import Check
+from foo_coworkers.knowledge.connectors.base import GONE, Check
 from foo_coworkers.knowledge.model import Doc, Identity
 
 
@@ -91,23 +91,45 @@ class Gitea:
     def _pulls(self, repo: Any, since: datetime | None) -> Iterator[Doc]:
         name = repo["full_name"]
         for pull in gitea_pages(self.http, f"/repos/{name}/pulls", state="all", sort="recentupdate"):
-            updated = datetime.fromisoformat(pull["updated_at"])
-            if since and updated <= since:
+            if since and datetime.fromisoformat(pull["updated_at"]) <= since:
                 return  # sorted newest first
-            comments = gitea_pages(self.http, f"/repos/{name}/issues/{pull['number']}/comments")
-            lines = [pull["title"], pull["body"] or ""]
-            lines += [f"{comment['user']['login']}: {comment['body']}" for comment in comments]
-            yield Doc(
-                doc_id=f"gitea:pull:{name}:{pull['number']}",
-                source="gitea",
-                container=name,
-                url=pull["html_url"],
-                title=f"{name} PR #{pull['number']}: {pull['title']} ({pull['state']})",
-                body="\n".join(lines),
-                updated_at=updated,
-                owner=pull["user"]["login"],
-                visibility=frozenset({f"gitea:repo:{name}"}),
-            )
+            yield self._pull_doc(name, pull)
+
+    def _pull_doc(self, name: str, pull: Any) -> Doc:
+        comments = gitea_pages(self.http, f"/repos/{name}/issues/{pull['number']}/comments")
+        lines = [pull["title"], pull["body"] or ""]
+        lines += [f"{comment['user']['login']}: {comment['body']}" for comment in comments]
+        return Doc(
+            doc_id=f"gitea:pull:{name}:{pull['number']}",
+            source="gitea",
+            container=name,
+            url=pull["html_url"],
+            title=f"{name} PR #{pull['number']}: {pull['title']} ({pull['state']})",
+            body="\n".join(lines),
+            updated_at=datetime.fromisoformat(pull["updated_at"]),
+            owner=pull["user"]["login"],
+            visibility=frozenset({f"gitea:repo:{name}"}),
+        )
+
+    def repo_files(self, name: str) -> list[Doc] | None:
+        """The repo's indexed files as they are now; None if the repo is gone or restricted."""
+        if self.denylist.blocks("gitea", name):
+            return None
+        response = self.http.get(f"/repos/{name}")
+        if response.status_code in GONE:
+            return None
+        response.raise_for_status()
+        return list(self._files(response.json()))
+
+    def pull(self, name: str, number: int) -> Doc | None:
+        """One pull request as it is now; None if it is gone or its repo is restricted."""
+        if self.denylist.blocks("gitea", name):
+            return None
+        response = self.http.get(f"/repos/{name}/pulls/{number}")
+        if response.status_code in GONE:
+            return None
+        response.raise_for_status()
+        return self._pull_doc(name, response.json())
 
     def check(self, doc_id: str, username: str | None) -> Check:
         _, kind, repo, item = doc_id.split(":", 3)

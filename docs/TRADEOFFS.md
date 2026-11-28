@@ -352,6 +352,30 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** a reader jumps between the code and `settings.yaml`/`prompts/` to see a value or text; settings must be passed down through constructors and function arguments (more parameters); placeholders in `prompts/messages.yaml` are only checked when the text is formatted.
 - **Revisit when:** teams create coworkers themselves (D-15): instructions and tool descriptions then want versioning and review per coworker (a prompt registry, or Langfuse prompt management), and per-environment settings want a real config service.
 
+### T-55 The tool output leads with the newest source 🟡 (D-55)
+- **Chose / over:** a summary that opens with the newest chat and labels it as chat **over** the old "<stale item> is disputed in N threads" wording, and templates in `prompts/knowledge.yaml` **over** f-strings in the code.
+- **Gained:** the model copies an order instead of choosing one (D-52's open problem); a question is quoted as a question; every model-facing text the index builds is reviewable in one file.
+- **Gave up:** the summary is longer; the newest *chat* leads even when the chat is wrong (the label says so, but the model still reads it first); stored evidence texts change only after a crawl or a sync batch.
+- **Revisit when:** the live eval and demo show whether nano now leads with the newer source in the residency case.
+
+### T-56 No route over a stale route 🟡 (D-56)
+- **Chose / over:** `route_to: null` + "ownership unclear" + where to ask **over** routing to the best (stale) claim with `stale: true`.
+- **Gained:** the tool can't send a request to a dissolved team, whatever the model does.
+- **Gave up:** one fixed fallback channel (`#eng-all`) for every entity, including non-engineering ones.
+- **Revisit when:** ownership covers non-engineering areas: pick the fallback from the entity's department.
+
+### T-57 Webhooks + websocket + catch-up into one queue 🟡 (D-57)
+- **Chose / over:** native webhooks, a receiver that only records, a Postgres queue with `SKIP LOCKED` and a fetch-current-state worker **over** processing in the request, trusting event payloads, or a broker (Redis, a job framework).
+- **Gained:** seconds instead of hours; idempotent and order-free (the fetch decides); BookStack's and Redmine's single delivery attempt never waits on the index; failures are visible and replayable; no new infrastructure.
+- **Gave up:** three more processes to run; admin credentials and two web-UI logins to register hooks (no webhook APIs); BookStack's secret sits in a URL its admins can read; Mattermost channels the admin hasn't joined only sync every minute, with ~300 API calls per pass.
+- **Revisit when:** many channels or teams: a Mattermost server plugin (D-08 production) replaces the catch-up poll; alerts on failed events and the oldest pending event (D-09).
+
+### T-58 Events for content, crawls for the rest 🟡 (D-58)
+- **Chose / over:** events for content and the memberships that have events **over** covering every change (team and project memberships, renames) with extra code.
+- **Gained:** a small worker; the crawl already handles those cases.
+- **Gave up:** a Gitea team change or a book rename takes until the next crawl.
+- **Revisit when:** permission changes must apply in seconds everywhere (audit needs): add identity events or a short identity-crawl cadence.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).

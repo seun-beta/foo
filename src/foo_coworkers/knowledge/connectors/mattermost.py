@@ -16,7 +16,7 @@ from typing import Any
 
 from foo_coworkers.contracts import Source
 from foo_coworkers.knowledge.clients import MM_PAGE_SIZE, Clients, get, mm_pages
-from foo_coworkers.knowledge.connectors.base import Check
+from foo_coworkers.knowledge.connectors.base import GONE, Check
 from foo_coworkers.knowledge.model import Doc, Identity
 
 
@@ -100,6 +100,36 @@ class Mattermost:
             threads[root_id] = list(response.json()["posts"].values())
         return threads
 
+    def channels(self) -> list[Any]:
+        """Public and private channels that may be indexed."""
+        return self._channels
+
+    def thread(self, root_id: str) -> Doc | None:
+        """One thread as it is now; None if its root is gone or its channel is a DM, a group
+        message or restricted."""
+        response = self.http.get(f"/posts/{root_id}/thread")
+        if response.status_code in GONE:
+            return None
+        response.raise_for_status()
+        posts = list(response.json()["posts"].values())
+        channel = get(self.http, f"/channels/{posts[0]['channel_id']}")
+        if channel["type"] not in ("O", "P") or self.denylist.blocks("mattermost", channel["name"]):
+            return None
+        return self._doc(channel, root_id, posts)
+
+    def channel_members(self, channel_id: str) -> tuple[str, set[str]] | None:
+        """A private channel's principal and its members now; None for other channels
+        (a public channel's readers are its team)."""
+        channel = get(self.http, f"/channels/{channel_id}")
+        if channel["type"] != "P" or self.denylist.blocks("mattermost", channel["name"]):
+            return None
+        users = mm_pages(self.http, "/users", in_channel=channel_id, active="true")
+        return channel_principal(channel), {user["username"] for user in users}
+
+    def team_members(self, team_id: str) -> tuple[str, set[str]]:
+        users = mm_pages(self.http, "/users", in_team=team_id, active="true")
+        return f"mm:team:{team_id}", {user["username"] for user in users}
+
     def _doc(self, channel: Any, root_id: str, posts: list[Any]) -> Doc | None:
         posts = sorted(
             (post for post in posts if not _skipped(post)),
@@ -110,7 +140,9 @@ class Mattermost:
         lines = [
             f"{self._usernames.get(post['user_id'], post['user_id'])}: {post['message']}" for post in posts
         ]
-        updated = max(max(post["create_at"], post["edit_at"]) for post in posts)
+        # update_at: a reply added, edited or deleted bumps the root's, so this only grows
+        # (sync never lets older data overwrite newer, D-09).
+        updated = max(post["update_at"] for post in posts)
         team = self._teams[channel["team_id"]]
         first_line = posts[0]["message"].splitlines()[0]
         return Doc(

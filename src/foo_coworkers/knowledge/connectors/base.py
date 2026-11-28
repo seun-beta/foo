@@ -14,6 +14,11 @@ Check = Literal["ok", "denied", "gone"]
 (deleted, or now restricted by the denylist) and must leave the index."""
 
 
+GONE = (403, 404)
+"""HTTP statuses that mean an item is gone for the admin fetching it one by one (sync):
+deleted, or no longer readable at all."""
+
+
 class Connector(Protocol):
     source: Source
 

@@ -84,6 +84,28 @@ evals:
   reply_chars: 200 # a live case's detail quotes this much of the reply
   score_comment_chars: 500 # Langfuse score comments are cut to this length
 
+# Event-driven sync (WS-6, D-08, D-09). Secrets (FOO_SYNC__GITEA_SECRET, _REDMINE_SECRET,
+# _BOOKSTACK_SECRET, _BOOKSTACK_ADMIN_PASSWORD, _REDMINE_ADMIN_PASSWORD) live in
+# .local/settings.env.
+sync:
+  bind_host: 127.0.0.1 # the webhook receiver listens here
+  port: 8800
+  public_url: http://host.docker.internal:8800 # how Gitea, BookStack and Redmine (in Docker) reach it
+  hook_name: foo-coworkers-sync # our webhooks' name in BookStack (found by it on re-registration)
+  max_body_bytes: 5000000 # a larger webhook body is refused
+  worker_poll_seconds: 1 # the worker looks for pending events this often
+  max_attempts: 8 # tries of a temporary error before the event goes to the failed queue ...
+  retry_base_seconds: 15 # ... waiting 15s, 30s, 60s, ... (about an hour in all) ...
+  retry_jitter: 0.5 # ... each wait times a random factor in 1 +- this
+  error_chars: 500 # how much of an error the failed queue keeps
+  mm_catchup_seconds: 60 # the listener also reads every channel's new posts this often
+  mm_reconnect_seconds: 5 # wait before reconnecting a dropped websocket
+  mm_overlap_seconds: 30 # catch-up reads this far behind its cursor (clock skew, slow writes)
+  register_timeout: 30 # seconds, scripts/register_webhooks.py
+  bookstack_admin_email: admin@foo.example # register_webhooks.py logs in to BookStack's web UI as this user
+  redmine_admin_user: admin # ... and to Redmine's as this one (also the Redmine hook's user)
+  bookstack_hook_timeout: 5 # seconds BookStack waits for the receiver (it never retries)
+
 # Restricted resources: never indexed, returned or acted on (D-05). Names may use
 # shell-style wildcards. Provenance: the draft wiki policy "Acceptable Use of AI Tools
 # (DRAFT)" names "payroll, HR cases, security, exec" channels; in the seed those are

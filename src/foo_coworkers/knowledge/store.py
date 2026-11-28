@@ -11,7 +11,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from foo_coworkers.contracts import Source
-from foo_coworkers.db import fetch_rows, fetch_value
+from foo_coworkers.db import fetch_rows, fetch_value, fetch_values
 from foo_coworkers.denylist import Denylist
 from foo_coworkers.knowledge.embed import Embedder, chunk
 from foo_coworkers.knowledge.model import Doc, Identity
@@ -31,6 +31,7 @@ class StoredText:
     doc_id: str
     title: str
     body: str
+    updated_at: datetime
 
 
 @dataclass(frozen=True)
@@ -51,14 +52,18 @@ class Piece:
 
 def upsert_documents(conn: Conn, docs: list[Doc], embedder: Embedder) -> int:
     """Insert or update ``docs``; re-chunk and re-embed only those whose title or body
-    changed. Returns how many were (re-)embedded."""
+    changed. A doc older than the stored one is skipped: older data never overwrites
+    newer (a crawl and the sync worker may fetch the same item, D-09). Returns how many
+    were (re-)embedded."""
     ids = [doc.doc_id for doc in docs]
     stored = fetch_rows(
         conn,
         StoredText,
-        "select doc_id, title, body from knowledge.documents where doc_id = any(%s::text[])",
+        "select doc_id, title, body, updated_at from knowledge.documents where doc_id = any(%s::text[])",
         (ids,),
     )
+    stored_at = {row.doc_id: row.updated_at for row in stored}
+    docs = [doc for doc in docs if doc.doc_id not in stored_at or doc.updated_at >= stored_at[doc.doc_id]]
     existing = {row.doc_id: (row.title, row.body) for row in stored}
     changed = [doc for doc in docs if existing.get(doc.doc_id) != (doc.title, doc.body)]
     pieces = [
@@ -111,6 +116,29 @@ def delete_missing(conn: Conn, source: Source, seen: set[str]) -> int:
 def delete_document(conn: Conn, doc_id: str) -> None:
     with conn.transaction():
         conn.execute("delete from knowledge.documents where doc_id = %s", (doc_id,))
+
+
+def delete_documents(conn: Conn, doc_ids: list[str]) -> int:
+    with conn.transaction():
+        deleted = conn.execute("delete from knowledge.documents where doc_id = any(%s::text[])", (doc_ids,))
+    return deleted.rowcount
+
+
+def container_doc_ids(conn: Conn, source: Source, container: str) -> list[str]:
+    return fetch_values(
+        conn,
+        "select doc_id from knowledge.documents where source = %s and container = %s order by doc_id",
+        (source, container),
+    )
+
+
+def replace_members(conn: Conn, principal: str, usernames: set[str]) -> None:
+    """Replace who holds one principal (a membership event, D-12)."""
+    with conn.transaction():
+        conn.execute("delete from knowledge.memberships where principal = %s", (principal,))
+        with conn.cursor().copy("copy knowledge.memberships (username, principal) from stdin") as copy:
+            for username in sorted(usernames):
+                copy.write_row((username, principal))
 
 
 def purge_denied(conn: Conn, denylist: Denylist) -> int:
