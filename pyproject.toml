@@ -1,0 +1,47 @@
+[project]
+name = "foo-coworkers"
+version = "0.1.0"
+description = "Agentic coworkers for Foo Corp on Mattermost"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=2.3,<3",
+    "uvicorn>=0.30",
+    "httpx>=0.27",
+    "pydantic-settings>=2.6",
+    "psycopg[binary]>=3.2",
+    "pgvector>=0.3",
+    "fastembed>=0.5",
+    "pyyaml>=6",
+    "langfuse>=3",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13", "types-PyYAML"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/foo_coworkers"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["spikes", "plugin-patch", ".claude"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["fastembed.*", "pgvector.*", "langfuse.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

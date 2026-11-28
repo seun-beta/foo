@@ -36,6 +36,8 @@ The build runs as **one lead agent plus three sub-agents in parallel**, each in 
 - **DB schemas in foo-db:** WS-1 `knowledge`, WS-2 `audit`, WS-3 `coworkers`. Migrations are numbered 1xx (WS-1), 2xx (WS-2), 3xx (WS-3).
 - **Simple, verified code (user rule, D-26).** The plainest code that works: short functions, no clever abstractions or frameworks, no speculative options, **no backward compatibility, no fallbacks** (missing trusted context → refuse). Only report code you've run and believe is correct. If you think something is wrong or you're unsure, say so in your report instead of working around it. Typed, tested, `ruff` + `mypy` + `pytest` clean before you report back.
 - New design choices go into `docs/DECISIONS.md` as **Proposed**, with a line in `docs/TRADEOFFS.md`. Reusable gotchas go into the relevant skill. **Don't edit `docs/PROGRESS.md`** (the lead owns it), `notes.md` or `need_to_remember.md`.
+- **Commits:** commit on your worktree branch with plain messages. **Never add Claude attribution** (no `Co-Authored-By`, no "Generated with"). Don't push.
+- **Setup in your worktree:** copy `.local/` and `.env` from the main checkout, then `uv sync`. Read the `dev-workflow` skill.
 - Final report: what you built, how to run it, test results, open questions, and contract changes you need.
 
 ---

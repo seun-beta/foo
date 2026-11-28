@@ -8,7 +8,7 @@ description: How to write, run, register and test our Python MCP servers (foo-kn
 Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel audience: D-18. Plugin details: the `mattermost-agents` skill.
 
 ## Python SDK
-- PyPI `mcp` **2.x renamed `FastMCP` to `MCPServer`** (`from mcp.server.mcpserver import MCPServer`), and other APIs changed. Pick one major per server and pin it. The D-19 spike pins `mcp>=1.20,<2` and uses `from mcp.server.fastmcp import FastMCP`. For product code, prefer 2.x and read the migration guide (py.sdk.modelcontextprotocol.io/v2/migration).
+- PyPI `mcp` **2.x renamed `FastMCP` to `MCPServer`** (`from mcp.server.mcpserver import MCPServer`), and other APIs changed. Pick one major per server and pin it. The D-19 spike pins `mcp>=1.20,<2` and uses `from mcp.server.fastmcp import FastMCP`. **Product code uses 2.x, pinned `mcp>=2.3,<3` in `pyproject.toml`** (`from mcp.server.mcpserver import MCPServer`); read the migration guide (py.sdk.modelcontextprotocol.io/v2/migration). The 1.x notes below (stateless_http, transport_security, request_context) need re-checking against 2.x.
 - Transport: **streamable HTTP** (the plugin has no stdio; SSE is only a fallback). The spike serves `mcp.streamable_http_app()` with uvicorn on `0.0.0.0:8787`, path `/mcp`.
 - FastMCP turns on DNS-rebinding (Host header) protection by default. The plugin calls with `Host: host.docker.internal:8787`, so either set `TransportSecuritySettings(allowed_hosts=[...])` or disable it (spike only).
 - Inside a tool, `ctx.request_context.request` is the Starlette request (headers), and `ctx.request_context.meta` is the `_meta` (always `None` from the plugin for remote servers).

@@ -1,0 +1,52 @@
+---
+name: dev-workflow
+description: How to set up, lint, type-check, test and run our Python code (src/foo_coworkers) and our database foo-db: uv commands, migrations, settings and secrets, ports, repo layout, ownership of directories across workstreams, and commit rules. Use before writing, running or committing any product code in this project.
+---
+
+# Dev workflow
+
+## Layout
+| Path | What | Owner |
+|---|---|---|
+| `src/foo_coworkers/contracts.py` | shared types and Protocols | **lead only** |
+| `src/foo_coworkers/settings.py` | settings (pydantic-settings); each WS adds fields in its marked section | lead + marked sections |
+| `src/foo_coworkers/db.py` | foo-db connection + migrations runner | lead |
+| `src/foo_coworkers/knowledge/`, `migrations/1xx_*`, `tests/knowledge/` | knowledge layer | WS-1 |
+| `src/foo_coworkers/mcp/`, `migrations/2xx_*`, `tests/mcp/`, `scripts/register_mcp.py` | MCP servers | WS-2 |
+| `src/foo_coworkers/coworkers/`, `src/foo_coworkers/observability/`, `templates/`, `evals/`, `migrations/3xx_*`, `tests/coworkers/`, `docker-compose.langfuse.yml` | coworkers, scheduler, Langfuse, evals | WS-3 |
+
+## Commands (from the project root)
+```sh
+uv sync                                  # Python 3.12 venv in .venv (pinned by .python-version)
+uv run ruff format . && uv run ruff check .
+uv run mypy                              # strict, src + tests
+uv run pytest                            # tests/test_db.py needs foo-db running
+uv run python -m foo_coworkers.db migrate
+docker compose -p takehome up -d --wait foo-db
+docker exec -it takehome-foo-db-1 psql -U foo -d foo
+```
+- If your shell has `VIRTUAL_ENV` set (pyenv), uv prints a warning and ignores it; harmless. `unset VIRTUAL_ENV` silences it.
+- New dependency: `uv add <pkg>` (or `uv add --dev`). Mention it in your report; the lead re-locks `uv.lock` on merge.
+
+## Settings and secrets
+- `Settings` reads `FOO_*` env vars, `.env` (holds `OPENAI_API_KEY`) and **`.local/settings.env`** (gitignored; admin passwords, BookStack token, Redmine admin API key, `FOO_MCP_SHARED_SECRET`). Use `get_settings()`.
+- A fresh git worktree has **no `.local/` or `.env`**: copy them from the main checkout (`cp -R ../../.local ../../.env .` or the absolute path of the main repo).
+- Redmine admin API key: created on first read of `GET /my/account.json` as admin (there was none in the seed).
+
+## foo-db (D-29)
+- `pgvector/pgvector:pg16`, `localhost:5433`, db/user/password `foo`/`foo`/`foopass`, volume `foodb`. Resetting our data alone: `docker compose -p takehome rm -sf foo-db && docker volume rm takehome_foodb` (never `down -v`, which wipes the customer's systems too).
+- Schemas: `knowledge` (WS-1, `1xx`), `audit` (WS-2, `2xx`), `coworkers` (WS-3, `3xx`). Each stream's first migration creates its schema. `000_extensions.sql` enables `vector`.
+- Migrations: plain SQL, `migrations/NNN_name.sql`, run in name order, one transaction each, recorded in `public.schema_migrations`, never re-run. Don't edit an applied migration; add a new one.
+- Tests that need a database: create a throwaway database (see `tests/test_db.py` `scratch_db`).
+
+## Ports
+MCP servers 8790–8799 (spike stub 8787) · Langfuse UI 3001 · foo-db 5433 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
+
+## MCP SDK
+`mcp>=2.3,<3`: `from mcp.server.mcpserver import MCPServer, Context` (2.x renamed FastMCP). The D-19 spike still uses 1.x; don't copy its imports blindly. See the `mcp-servers` skill.
+
+## Rules
+- Simple, verified code (CLAUDE.md, D-26): no fallbacks, no backward compatibility, missing trusted context → refuse.
+- `ruff` + `mypy` + `pytest` clean before committing.
+- Commits: plain messages. **No Claude attribution of any kind** (no `Co-Authored-By`, no "Generated with").
+- Never commit `.local/` or `.env`.

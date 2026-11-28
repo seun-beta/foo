@@ -4,6 +4,7 @@
 #   Gitea       http://localhost:3000   code
 #   BookStack   http://localhost:6875   wiki
 #   Redmine     http://localhost:3080   tickets
+#   foo-db      localhost:5433          our pgvector database (D-29)
 services:
   postgres:
     image: postgres:16-alpine
@@ -161,6 +162,25 @@ services:
       retries: 30
       start_period: 60s
 
+  # Our own data (index, ACL principals, ownership graph, audit, coworkers), D-29.
+  # Separate from the customer's Postgres above so it can be reset on its own.
+  foo-db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5433:5432"
+    environment:
+      POSTGRES_USER: foo
+      POSTGRES_PASSWORD: foopass
+      POSTGRES_DB: foo
+    volumes:
+      - foodb:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U foo -d foo"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   # One-shot: unpack repositories and wiki uploads into their volumes on first start.
   restore-files:
     image: postgres:16-alpine
@@ -192,3 +212,4 @@ volumes:
   wikidb:
   wikidata:
   redminefiles:
+  foodb:

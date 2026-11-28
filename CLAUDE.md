@@ -12,6 +12,7 @@ The user's interview will cover **a demo of the system, the architecture, the tr
 - `foo-data-map`: what's in the data, the cross-system mapping, restricted resources, planted traps.
 - `glean-reference`: Glean's patterns (sync, identity/ACLs, knowledge graph, ranking, agent governance, MCP) that we model on, and how we adapt each.
 - `mattermost-agents`: the installed Agents plugin (2.9.0): endpoints, config, MCP, approvals, gaps; `plugin_api.py` helper. Our chat and agent layer (D-19).
+- `dev-workflow`: uv, lint/types/tests, foo-db and migrations, settings and secrets, who owns which directory.
 - `mcp-servers`: writing, registering and testing our Python MCP servers; how user identity arrives and why channel context doesn't.
 
 ## Stack (after D-20 upgrade)
