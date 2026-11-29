@@ -77,6 +77,7 @@ What each choice gained, what it gave up, and when to revisit it (usually: what 
 | T-79 | Accept on every write (over auto-approve for low-risk writes) | nothing changes without a person; the Accept/Reject ratio is a quality signal | friction for high-volume desks (50 tickets a day) | per-coworker approval policies (the plugin sets them server-wide) | D-79 |
 | T-82 | BookStack edits with the admin token after our own rights check | wiki edits without per-user tokens | page history shows Admin; our code, not BookStack, decides | production: per-user tokens or OAuth | D-82 |
 | T-83 | No scheduled coworkers | no unattended writes; less code (scheduler, bot tokens) | proactive work: reports, triage, nudges | production: independent agents with their own scoped identity and an allowlist of background writes | D-83 |
+| T-86 | Default model in settings, template override (over a model in every template, or settings only) | one place to switch; a stronger model only where it pays | the model a coworker uses is in two places to read | per-team budgets: choose the model by budget | D-86 |
 | T-84 | Owner pause in the guard | a misbehaving coworker stops at once | the bot still answers without tools until resumed | — | D-84 |
 
 ## 5. Platform and operations

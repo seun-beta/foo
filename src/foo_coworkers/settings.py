@@ -90,6 +90,9 @@ class McpSettings(Section):
 
 class CoworkersSettings(Section):
     templates_dir: Path = ROOT / "templates"
+    # Every coworker's LLM unless its template names its own model (D-86).
+    service: str = "OpenAI"  # the LLM service's name in the Agents plugin
+    model: str = "gpt-5.4-mini"
     # The plugin authorises Accept/Reject against its default bot when the webapp names none, so
     # it must be usable everywhere: the front door (D-77). Empty means "the first bot".
     default_bot: str = "assistant"

@@ -3,8 +3,6 @@
 name: service-desk
 display_name: Service Desk
 owner: alex.haddad # Eng Developer Experience
-service: OpenAI
-model: gpt-5.4-nano
 max_tool_turns: 6
 routing: A team's questions and requests. Answers from the team's wiki, files and follows up the team's tickets.
 base_only: true

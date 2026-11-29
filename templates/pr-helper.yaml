@@ -3,8 +3,6 @@
 name: pr-helper
 display_name: PR Helper
 owner: alex.haddad # Eng Developer Experience
-service: OpenAI
-model: gpt-5.4-nano
 max_tool_turns: 6
 routing: Reviewing a team's pull requests. What is waiting for review, what one changes, leaving a review comment. It does not open pull requests.
 

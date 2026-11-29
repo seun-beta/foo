@@ -3,8 +3,6 @@
 name: team-assistant
 display_name: Team Assistant
 owner: alex.haddad # Eng Developer Experience
-service: OpenAI
-model: gpt-5.4-nano
 max_tool_turns: 8
 routing: A team's own work. Its documents, tickets and discussions.
 base_only: true

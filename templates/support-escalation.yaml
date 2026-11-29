@@ -3,8 +3,6 @@
 name: support-escalation
 display_name: Support Escalation
 owner: theo.sato # Support
-service: OpenAI
-model: gpt-5.4-nano
 max_tool_turns: 6
 routing: A customer problem that needs engineering. Escalating it as an eng bug ticket and following its status.
 

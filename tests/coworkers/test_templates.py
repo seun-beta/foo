@@ -15,8 +15,6 @@ def minimal(**overrides: Any) -> dict[str, Any]:
         "name": "x",
         "display_name": "X",
         "owner": "lee.kowalski",
-        "service": "OpenAI",
-        "model": "gpt-5.4-nano",
         "max_tool_turns": 3,
         "instructions_prompt": "coworkers/assistant",
         "routing": "Questions about x.",
@@ -77,3 +75,10 @@ def test_restricted_channels_are_blocked_for_coworkers_usable_anywhere() -> None
 def test_invalid_templates_are_rejected(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         templates.parse(minimal(**overrides), "be helpful")
+
+
+def test_the_model_comes_from_settings_unless_the_template_names_one() -> None:
+    coworkers = get_settings().coworkers
+    default = templates.parse(minimal(), "be helpful")
+    assert (default.service, default.model) == (coworkers.service, coworkers.model)
+    assert templates.parse(minimal(model="gpt-5.4-mini"), "be helpful").model == "gpt-5.4-mini"

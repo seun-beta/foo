@@ -17,6 +17,7 @@ import yaml
 
 from foo_coworkers import prompts
 from foo_coworkers.contracts import Scope, Source
+from foo_coworkers.settings import get_settings
 
 Access = Literal["all", "allow", "block", "none"]
 SOURCES: tuple[Source, ...] = ("bookstack", "redmine", "gitea", "mattermost")
@@ -37,8 +38,8 @@ class Template:
     name: str  # also the agent's bot username
     display_name: str
     owner: str
-    service: str  # LLM service name in the Agents plugin
-    model: str
+    service: str  # LLM service name in the Agents plugin: settings.coworkers.service
+    model: str  # the template's own ``model``, else settings.coworkers.model (D-86)
     max_tool_turns: int
     instructions: str
     channels: AccessRule
@@ -68,8 +69,8 @@ def parse(data: dict[str, Any], instructions: str) -> Template:
         name=str(data["name"]),
         display_name=str(data["display_name"]),
         owner=str(data["owner"]),
-        service=str(data["service"]),
-        model=str(data["model"]),
+        service=get_settings().coworkers.service,
+        model=str(data.get("model", get_settings().coworkers.model)),
         max_tool_turns=int(data["max_tool_turns"]),
         instructions=instructions.strip(),
         channels=_access_rule(data["channels"]),

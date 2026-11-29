@@ -4,8 +4,6 @@
 name: assistant
 display_name: Assistant
 owner: alex.haddad # Eng Developer Experience: the platform team owns the front door (D-15)
-service: OpenAI # LLM service name in the Agents plugin
-model: gpt-5.4-nano
 max_tool_turns: 8
 routing: Anything else, anywhere. Questions about policies, ownership and where things are, plus filing tickets and fixing wiki pages.
 

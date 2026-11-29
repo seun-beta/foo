@@ -3,8 +3,6 @@
 name: incident-coordinator
 display_name: Incident Coordinator
 owner: marco.jansen # Eng Developer Experience
-service: OpenAI
-model: gpt-5.4-nano
 max_tool_turns: 8
 routing: An ongoing or past incident. Opening and updating the incident ticket, naming the owning team, drafting the postmortem.
 

@@ -3,8 +3,7 @@
 name: devops
 display_name: DevOps
 owner: marco.jansen # Eng Developer Experience
-service: OpenAI
-model: gpt-5.4-nano
+model: gpt-5.4-mini # writes whole files into pull requests: a stronger model (D-86)
 max_tool_turns: 10
 routing: Engineering changes. Opening a pull request with a code or docs change (it makes the branch itself), reading code and runbooks, filing or updating eng tickets, fixing a wiki runbook.
 

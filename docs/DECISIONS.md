@@ -1,7 +1,7 @@
 # Design decisions
 
 Status: **Accepted** (agreed with the user) · **Proposed** (recommended, not yet confirmed) · **Superseded by D-NN**.
-IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's trade-off is in `docs/TRADEOFFS.md` (the T-NN listed in its row there). Verification details are in git history. Entries are grouped by layer; a new one takes the next free number (D-86), goes in its section and gets a row in both tables.
+IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's trade-off is in `docs/TRADEOFFS.md` (the T-NN listed in its row there). Verification details are in git history. Entries are grouped by layer; a new one takes the next free number (D-87), goes in its section and gets a row in both tables.
 
 ## At a glance
 
@@ -100,6 +100,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-83 | No scheduled coworkers | Proposed |
 | D-84 | Owner pause | Proposed |
 | D-85 | Starter agents and form-only base templates | Proposed |
+| D-86 | LLM model in settings; a template may override it | Proposed |
 
 ---
 
@@ -252,6 +253,8 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 **D-84 Owner pause.** `/coworker pause|resume <name>` (owner or admin) sets `paused` on the registry row; the guard refuses every call from a paused coworker. Glean's emergency stop.
 
 **D-85 Starter agents.** Files: `assistant`, `devops`, `it-helpdesk`, `incident-coordinator`, `support-escalation`, `pr-helper`; plus `service-desk` and `team-assistant` with `base_only: true` (not provisioned, only offered in `/coworker`). Department desks are made with the form, not shipped.
+
+**D-86 Model in settings, override per template.** `settings.coworkers.service` and `.model` (`gpt-5.4-nano`) are every coworker's LLM; a template names its own `model` only when it has a reason (`@devops`: `gpt-5.4-mini`, it writes whole files into pull requests). One place to switch models (also per environment), and cost against quality is a per-coworker choice. Form coworkers take their template's model.
 
 ## Observability and evals
 

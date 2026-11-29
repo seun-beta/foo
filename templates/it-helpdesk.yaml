@@ -3,8 +3,6 @@
 name: it-helpdesk
 display_name: IT Helpdesk
 owner: luca.petrov # IT Helpdesk EMEA
-service: OpenAI
-model: gpt-5.4-nano
 max_tool_turns: 6
 routing: IT questions and requests. Devices, VPN, accounts, access, software, and IT tickets.
 

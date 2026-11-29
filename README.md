@@ -179,9 +179,8 @@ cp templates/it-helpdesk.yaml templates/finance-desk.yaml     # the file name is
 name: finance-desk                 # must match the file name; becomes @finance-desk
 display_name: Finance Desk
 owner: some.person                 # the accountable human
-service: OpenAI                    # LLM service in the Agents plugin
-model: gpt-5.4-nano
 max_tool_turns: 6
+# model: gpt-5.4-mini              # optional: its own model; default settings.coworkers.model (D-86)
 routing: Finance questions and requests. Expenses, invoices, purchase orders.   # what find_coworker shows
 
 channels:                          # where people can use it: all, allow, block or none

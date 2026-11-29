@@ -70,7 +70,7 @@ uv run python -m evals.demo                                    # from the host
 - Pass `request.headers` (case-insensitive), not `dict(request.headers)`, to webhook verifiers.
 
 ## Coworkers
-- `templates/<name>.yaml`, file name = agent username. Instructions are the Langfuse prompt `coworkers/<name>`. Tool grants are keyed by the server's base URL (`http://app:8790/knowledge/mcp`). Channel names (globs allowed) must exist. `routing:` is the line `find_coworker` shows; `base_only: true` makes it a `/coworker` starting point with no agent.
+- `templates/<name>.yaml`, file name = agent username. Instructions are the Langfuse prompt `coworkers/<name>`. Tool grants are keyed by the server's base URL (`http://app:8790/knowledge/mcp`). Channel names (globs allowed) must exist. The LLM is `settings.coworkers.service`/`.model` unless the template sets `model:` (D-86). `routing:` is the line `find_coworker` shows; `base_only: true` makes it a `/coworker` starting point with no agent.
 - `/coworker`-made coworkers live in `coworkers.form_templates` (picks + ticked `capabilities`) and are provisioned with the file templates; their tools are the base's minus the writes not ticked (`form.CAPABILITIES`).
 - `/coworker pause|resume <name>` (owner or system admin) sets `coworkers.coworkers.paused`; `provision` keeps it.
 - `provision` needs foo-db and the plugin's LLM service `OpenAI` (see `mattermost-agents`). Re-run it after changing instructions.
