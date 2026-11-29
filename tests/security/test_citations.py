@@ -108,7 +108,7 @@ async def test_checker_flags_once_in_the_thread(sessions: Sessions) -> None:
     store = links(sessions)
     await store.record(tool="search_knowledge", bot_user_id=BOT, user_id=LEE, channel_id=CHANNEL, urls=[WIKI])
     poster = FakePoster()
-    checker = CitationChecker(store, FakeReader(), poster)
+    checker = CitationChecker(store, FakeReader(), poster, {})
     made_up = "http://localhost:6875/books/hr/page/salaries"
     message = f"See [VPN]({WIKI}) and [salaries]({made_up})"
     assert await checker.handle(BOT, event(message)) == [made_up]
@@ -128,5 +128,13 @@ async def test_checker_is_quiet_when_every_link_was_returned(sessions: Sessions)
     store = links(sessions)
     await store.record(tool="get_document", bot_user_id=BOT, user_id=LEE, channel_id=CHANNEL, urls=[WIKI])
     poster = FakePoster()
-    assert await CitationChecker(store, FakeReader(), poster).handle(BOT, event(f"see {WIKI}.")) == []
+    assert await CitationChecker(store, FakeReader(), poster, {}).handle(BOT, event(f"see {WIKI}.")) == []
+    assert poster.posted == []
+
+
+async def test_checker_accepts_links_from_the_coworkers_instructions(sessions: Sessions) -> None:
+    form = "http://localhost:3080/projects/it"
+    poster = FakePoster()
+    checker = CitationChecker(links(sessions), FakeReader(), poster, {BOT: [form]})
+    assert await checker.handle(BOT, event(f"File a ticket: {form}")) == []
     assert poster.posted == []

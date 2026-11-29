@@ -57,11 +57,7 @@ class BotPoster:
         self.admin = admin
 
     async def post(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str:
-        # Agent bots start with no team; a channel member must be a team member first.
-        await self.admin.api(
-            "POST", f"/teams/{team_id}/members", {"team_id": team_id, "user_id": bot_user_id}
-        )
-        await self.admin.api("POST", f"/channels/{channel_id}/members", {"user_id": bot_user_id})
+        await self.admin.add_to_channel(bot_user_id, team_id, channel_id)
         token = await self.admin.api(
             "POST", f"/users/{bot_user_id}/tokens", {"description": "scheduled post"}
         )

@@ -169,7 +169,7 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 - **One ranking test is intermittent** (a thin margin between a chat thread and the stale runbook it disputes); not root-caused.
 - **Classifier outage isn't designed for:** a tool call whose results hit the pre-filter fails while OpenAI is down (T-61).
 - **Matching people across systems** is by username and email; renames and duplicates (`ada.berg` vs `ada.berg2`) break it.
-- **The citation check misses channel replies by a bot that isn't a channel member.** `@it-helpdesk` answers in `#help-it` without being a member, so its websocket never sees its own post. Adding each coworker's bot to its allowed channels at `provision` would close it.
+- **The citation check only sees channel replies where the coworker's bot is a member.** `provision` adds each bot to the channels its template allows by name (`@it-helpdesk` to `#help-it`, D-66); coworkers usable everywhere (`@policy-helper`, `@who-owns`) are only checked in DMs and channels they are members of.
 
 ## 8. What changes in production
 

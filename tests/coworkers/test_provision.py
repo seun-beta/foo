@@ -4,7 +4,7 @@ import pytest
 
 from foo_coworkers.coworkers import templates
 from foo_coworkers.coworkers.mattermost import Mattermost
-from foo_coworkers.coworkers.provision import Provisioner, agent_body, match_channels
+from foo_coworkers.coworkers.provision import Provisioner, agent_body, channels_to_join, match_channels
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import Sessions
 from foo_coworkers.settings import get_settings
@@ -12,10 +12,10 @@ from foo_coworkers.settings import get_settings
 TEMPLATES = get_settings().coworkers.templates_dir
 
 CHANNELS = [
-    {"id": "c1", "name": "payroll"},
-    {"id": "c2", "name": "team-exec-staff"},
-    {"id": "c3", "name": "team-exec-strategy"},
-    {"id": "c4", "name": "help-it"},
+    {"id": "c1", "name": "payroll", "team_id": "t1"},
+    {"id": "c2", "name": "team-exec-staff", "team_id": "t1"},
+    {"id": "c3", "name": "team-exec-strategy", "team_id": "t1"},
+    {"id": "c4", "name": "help-it", "team_id": "t1"},
 ]
 
 
@@ -26,6 +26,14 @@ def test_match_channels_expands_globs_without_duplicates() -> None:
 def test_match_channels_refuses_a_name_that_matches_nothing() -> None:
     with pytest.raises(ValueError, match="hr"):
         match_channels(("payroll", "hr"), CHANNELS)
+
+
+def test_only_a_coworker_allowed_in_named_channels_joins_them() -> None:
+    joins = {
+        path.stem: [channel["id"] for channel in channels_to_join(templates.load(path), CHANNELS)]
+        for path in (TEMPLATES / "it-helpdesk.yaml", TEMPLATES / "policy-helper.yaml")
+    }
+    assert joins == {"it-helpdesk": ["c4"], "policy-helper": []}  # allow [help-it]; block [payroll, ...]
 
 
 def test_agent_body_maps_template_to_plugin_fields() -> None:
@@ -56,6 +64,9 @@ class FakeMattermost(Mattermost):
             return [{"id": "t1"}]
         if path.startswith("/users/username/"):
             return {"id": "u-" + path.rsplit("/", 1)[1]}
+        if method == "POST" and path.endswith("/members"):
+            self.calls.append((method, path))
+            return {}
         raise AssertionError(path)
 
     async def all_channels(self, team_id: str) -> list[dict[str, Any]]:
@@ -84,5 +95,7 @@ async def test_provision_creates_then_updates_and_records_the_bot(sessions: Sess
     second = await (await Provisioner.open(mm, registry)).provision(template)
     assert (first.created, second.created) == (True, False)
     assert ("PUT", "/agents/a1") in mm.calls
+    assert mm.calls.count(("POST", "/channels/c4/members")) == 2  # joins help-it on every run
+    assert ("POST", "/teams/t1/members") in mm.calls
     config = await registry.by_bot_user_id("b1")
     assert (config.name, config.owner, config.scope) == ("it-helpdesk", "luca.petrov", template.scope)

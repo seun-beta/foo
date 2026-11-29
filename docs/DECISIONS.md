@@ -80,6 +80,8 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-63 | One FastAPI app runs all our services (MCP servers mounted, webhooks, background threads), one Compose service | Accepted, amended by D-64 |
 | D-64 | Framework stack: async, SQLAlchemy 2 ORM, FastAPI `Depends`, fastmcp, Celery on Redis (replaces `sync.events`) | Accepted (user's call) |
 | D-65 | Demo steps 6–7 as scripted scenarios that change real data and undo it | Proposed (round 4) |
+| D-66 | `provision` adds a coworker's bot to the channels its template allows by name, so the citation check sees its channel replies | Decided in the round 4 brief; Proposed for the `block` limit |
+| D-67 | Links in a coworker's own instructions aren't flagged by the citation check | Proposed (round 4) |
 
 ---
 
@@ -581,6 +583,7 @@ Our MCP servers:
 **Status:** Proposed (WS-7; D-25 "only cite fetched, permitted docs")
 **Decision:** the guard records every link it lets through (search results, documents, conflict sources, ownership evidence, the link of a filed ticket) in `security.returned_links` with coworker, requester and channel. `python -m foo_coworkers.security listen` connects to the Mattermost websocket **once per coworker bot, as that bot** (an admin's socket only gets events from channels the admin is in, and replies are mostly in DMs); the admin mints a token per bot at start and revokes it on exit (Ctrl-C or SIGTERM), like D-43. For each bot post carrying the plugin's `llm_requester_user_id` prop it compares the links with those returned in the same conversation (bot, requester, channel) within `citation_window_minutes` (60), plus links people wrote in the thread. Any other link gets a reply in the thread from the coworker (`citation_flag`) and a `security.citation_checks` row (one row per post version, so each version is flagged once).
 **Why conversation + window, not the exact call:** `_meta` carries the channel but not the post or thread, so our servers can't tie a call to a reply.
+**Coverage:** amended by D-66 (bots join their allowed channels) and D-67 (links in the instructions pass).
 **Limit, stated plainly:** the reply is already visible when it is flagged. **True pre-send blocking needs a plugin hook** (a patch that checks before the post is finalised, or an upstream hook) - production. The listener watches the coworkers in `coworkers.coworkers` at start; restart it after `provision`.
 **Trade-off:** T-60.
 
@@ -636,3 +639,19 @@ Our MCP servers:
 **What stays changed:** BookStack keeps each edit in the page's revision history: after a run, the page's revision count is two higher, and `updated_at`/`updated_by` are the time and the admin of the restore (the owner is unchanged). The index's copy gets the new `updated_at`, which moves its freshness factor by about 0.002.
 **Alternatives:** a demo-only page (cleaner, but not a page the demo already asks about); resetting the revisions and dates in BookStack's database (exact, but writes to the customer's database behind the app's back); asserting on our own tool output by calling the MCP server directly (no longer possible from the host once the app publishes no port, Part 3).
 **Trade-off:** T-65.
+
+## D-66 `provision` adds each coworker's bot to the channels its template allows by name
+**Status:** the join itself was decided in the round 4 brief (2026-11-28); the limit for `block` coworkers is Proposed.
+**Context:** the citation listener (D-60) watches each bot's own websocket, and a bot only gets events from channels it is a member of. Agent bots are members of nothing, so `@it-helpdesk`'s replies in `#help-it` were never checked (seen in round 3b: 5 of 6 demo replies checked).
+**Decision:** for a template with `channels.access: allow`, `provision` adds the bot to each matched channel's team and to the channel (`Mattermost.add_to_channel`, shared with the scheduler's `BotPoster`, D-43). Idempotent; runs on every `provision`. `@it-helpdesk` joins `#help-it`, `@runbook-flagger` joins `ws3-scheduler-test`.
+**Not done for `block` coworkers** (usable everywhere except a list: `@policy-helper`, `@who-owns`): their channel replies are only checked where the bot is already a member. Adding them to all ~300 channels would add a member to every channel (a system message in each, the bot in every member list, ~300 websocket subscriptions per bot) for replies that are mostly in DMs anyway.
+**Verified:** after `provision` and an app restart, the `#help-it` demo reply has a `security.citation_checks` row.
+**Production:** a server-plugin hook on the post (T-60) sees every reply whatever the membership; then the join is only needed for scheduled posts.
+**Trade-off:** T-66.
+
+## D-67 Links in a coworker's own instructions aren't flagged
+**Status:** Proposed (round 4)
+**Found:** once D-66 made `#help-it` replies visible to the check, the first one was flagged for `http://localhost:3080/projects/it`, the ticket form its instructions (`prompts/coworkers/it-helpdesk.md`) tell it to point to. No tool returns it, so it counted as made up.
+**Decision:** at start, the listener reads each watched agent's `customInstructions` from the plugin (`GET /agents`) and treats the links in them like links people wrote in the thread. Read from the plugin, not `templates/`, so it covers what the model was actually given, including form-made coworkers (Part 5).
+**Alternative:** take the link out of the instructions and have a tool return it (`route_request` already returns channels): more honest provenance, but more changes for one fixed link.
+**Trade-off:** T-67.

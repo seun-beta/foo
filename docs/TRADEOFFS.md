@@ -418,6 +418,18 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** the page's revision history grows by two per run, and its last-edited date and editor become the restore's.
 - **Revisit when:** the history matters (a customer audit, a hand-in that must match the seed byte for byte): use a demo page in a demo book, created and deleted by the scenario.
 
+### T-66 Bots join only the channels they're allowed in by name 🟡 (D-66)
+- **Chose / over:** joining the `allow` channels at `provision` **over** joining every channel for `block` coworkers, or leaving bots out of channels.
+- **Gained:** the service-desk replies, the ones most read by many people, are checked; no extra code path in the listener.
+- **Gave up:** a "bot joined" system message in each allowed channel; `@policy-helper` and `@who-owns` replies in channels stay unchecked unless the bot is a member.
+- **Revisit when:** coworkers are used in channels a lot: the plugin pre-post hook (T-60) instead of membership.
+
+### T-67 Links from the instructions count as given 🟡 (D-67)
+- **Chose / over:** allowing the links in the agent's instructions **over** flagging them or moving them into a tool.
+- **Gained:** no false flag on every service-desk answer that points at its ticket form.
+- **Gave up:** whoever edits the instructions can allow any link; the check reads them once at start (restart after `provision`, as before).
+- **Revisit when:** instructions are edited by teams themselves (Part 5 form edits): review links in instructions, or serve fixed links from a tool.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).
