@@ -103,7 +103,9 @@ async def connections(settings: Settings) -> AsyncIterator[tuple[db.Sessions, Ma
 
 async def ask_in_dm(user: Mattermost, coworker: str, question: str) -> tuple[str, dict[str, Any]]:
     """Post ``question`` in the user's DM with the coworker; the root post id and the reply."""
-    post = await user.api("POST", "/posts", {"channel_id": await dm_with(user, coworker), "message": question})
+    post = await user.api(
+        "POST", "/posts", {"channel_id": await dm_with(user, coworker), "message": question}
+    )
     return post["id"], await wait_for_reply_post(user, post["id"], await user.user_id(coworker))
 
 
@@ -253,7 +255,9 @@ class CitationFlag:
                 print(f"--- in the thread:\n{flags[0] if flags else '(nothing)'}\n")
                 check(seconds is not None, f"the coworker flagged it in the thread after {seconds or 0:.1f}s")
                 async with sessions() as session:
-                    row = await session.scalar(select(CitationCheck).where(CitationCheck.post_id == reply["id"]))
+                    row = await session.scalar(
+                        select(CitationCheck).where(CitationCheck.post_id == reply["id"])
+                    )
                 check(row is not None and FAKE_LINK in row.flagged, "security.citation_checks has the flag")
             finally:
                 await admin.api("DELETE", f"/posts/{root_id}")

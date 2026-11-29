@@ -32,7 +32,11 @@ class Mattermost:
     async def login(cls, settings: Settings, username: str, password: str) -> Mattermost:
         section = settings.coworkers
         return await cls.login_at(
-            settings.mm_api_url, username, password, timeout=section.mattermost_timeout, error_chars=section.error_chars
+            settings.mm_api_url,
+            username,
+            password,
+            timeout=section.mattermost_timeout,
+            error_chars=section.error_chars,
         )
 
     @classmethod

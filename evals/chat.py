@@ -15,7 +15,9 @@ async def ask(user: str, coworker: str, question: str) -> str:
     settings = get_settings()
     mm = await Mattermost.login(settings, user, settings.mm_user_password)
     try:
-        post = await mm.api("POST", "/posts", {"channel_id": await dm_with(mm, coworker), "message": question})
+        post = await mm.api(
+            "POST", "/posts", {"channel_id": await dm_with(mm, coworker), "message": question}
+        )
         return await wait_for_reply(mm, post["id"], await mm.user_id(coworker))
     finally:
         await mm.aclose()
@@ -46,6 +48,7 @@ async def wait_for_reply_post(mm: Mattermost, root_id: str, bot_id: str) -> dict
         )
         text = replies[-1]["message"].strip() if replies else ""
         if text and text == last:
-            return replies[-1]
+            reply: dict[str, Any] = replies[-1]
+            return reply
         last = text
     raise TimeoutError(f"no reply from {bot_id} to post {root_id}")

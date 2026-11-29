@@ -1,6 +1,6 @@
 """Coworkers CLI. Scheduled reports also run every minute as a Celery beat task.
 
-python -m foo_coworkers.coworkers provision          create or update the agents: templates/ and the /coworker form's
+python -m foo_coworkers.coworkers provision          create or update the agents (templates/ and /coworker)
 python -m foo_coworkers.coworkers scheduler --once   post due scheduled reports now
 """
 

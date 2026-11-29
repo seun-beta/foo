@@ -57,7 +57,9 @@ def test_a_valid_form_has_no_problems() -> None:
 def test_name_must_be_a_valid_free_username() -> None:
     for bad in ("X", "1abc", "has space", "a" * 23):
         assert "name" in check(submission(name=bad))
-    assert check(submission(), name_taken=True)["name"] == TEXTS.errors["name_taken"].format(name="expense-helper")
+    assert check(submission(), name_taken=True)["name"] == TEXTS.errors["name_taken"].format(
+        name="expense-helper"
+    )
 
 
 def test_display_name_and_base_are_required() -> None:

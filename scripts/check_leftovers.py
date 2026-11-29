@@ -35,12 +35,18 @@ async def leftovers() -> list[str]:
         async with db.sessions(engine)() as session:
             coworkers = set(await session.scalars(select(Coworker.name)))
             indexed = await session.scalar(
-                select(func.count()).where(Document.container.in_(TEST_CHANNELS), Document.source == "mattermost")
+                select(func.count()).where(
+                    Document.container.in_(TEST_CHANNELS), Document.source == "mattermost"
+                )
             )
         agents = await mm.plugin("GET", "/agents")
-        found += [f"agent @{agent['name']} ({agent['id']})" for agent in agents if agent["name"] not in coworkers]
+        found += [
+            f"agent @{agent['name']} ({agent['id']})" for agent in agents if agent["name"] not in coworkers
+        ]
         servers = (await mm.plugin("GET", "/admin/config"))["mcp"]["servers"] or []
-        found += [f"MCP entry {s['name']} ({s['baseURL']})" for s in servers if s["name"] not in OUR_MCP_SERVERS]
+        found += [
+            f"MCP entry {s['name']} ({s['baseURL']})" for s in servers if s["name"] not in OUR_MCP_SERVERS
+        ]
         team = await mm.team_id(settings.evals.demo_team)
         channels = {channel["name"]: channel for channel in await mm.all_channels(team)}
         found += [f"open test channel {name}" for name in TEST_CHANNELS if name in channels]

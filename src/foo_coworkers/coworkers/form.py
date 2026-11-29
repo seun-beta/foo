@@ -20,7 +20,7 @@ import hmac
 import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
@@ -171,7 +171,9 @@ async def all_templates(settings: Settings, sessions: Sessions) -> list[Template
     return files + [form_template(row, by_name[row.base], settings.denylist) for row in rows]
 
 
-async def visible_containers(session: AsyncSession, username: str, denylist: Denylist) -> dict[Source, set[str]]:
+async def visible_containers(
+    session: AsyncSession, username: str, denylist: Denylist
+) -> dict[Source, set[str]]:
     """Per source, the indexed containers holding something ``username`` can read."""
     principals = sorted(await principals_of(session, username))
     rows = await session.execute(
@@ -189,7 +191,9 @@ def signed_state(user_id: str, secret: str) -> str:
     return hmac.new(secret.encode(), user_id.encode(), hashlib.sha256).hexdigest()
 
 
-def dialog(*, url: str, state: str, bases: list[str], visible: dict[Source, set[str]], limits: FormSettings) -> Any:
+def dialog(
+    *, url: str, state: str, bases: list[str], visible: dict[Source, set[str]], limits: FormSettings
+) -> Any:
     def element(field: str, **fields: Any) -> dict[str, Any]:
         help_text = TEXTS.help[field].format(max=limits.name_max_chars)
         return {"name": field, "display_name": TEXTS.labels[field], "help_text": help_text, **fields}
@@ -264,7 +268,7 @@ async def command(
 
 @router.post(DIALOG_PATH)
 async def submit(
-    payload: dict[str, Any] = Body(),
+    payload: Annotated[dict[str, Any], Body()],
     services: Services = Depends(services),
     admin: Mattermost = Depends(admin),
 ) -> dict[str, Any]:
@@ -273,7 +277,9 @@ async def submit(
     if payload.get("cancelled"):
         return {}
     user_id = str(payload["user_id"])
-    if not hmac.compare_digest(str(payload.get("state", "")), signed_state(user_id, settings.form.command_token)):
+    if not hmac.compare_digest(
+        str(payload.get("state", "")), signed_state(user_id, settings.form.command_token)
+    ):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED)
     username = await services.directory.username(user_id)
     submission = Submission.parse(payload["submission"])
