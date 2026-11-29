@@ -10,8 +10,8 @@ Plugin id `mattermost-ai`, **our patched build `2.9.0+foo.1`** (`plugin-patch/`:
 ## What's configured
 - LLM service `OpenAI` (type `openai`, default model `gpt-5.4-nano`, Responses API), key `OPENAI_API_KEY` from `.env`.
 - `mcp.enabled`, `enableChannelMentionToolCalling: true`, `telemetryOutput: "otlp"`, `openTelemetryEndpoint: "host.docker.internal:4317"` (the OTel collector in `docker-compose.langfuse.yml`).
-- MCP servers `foo-knowledge` (`http://app:8790/knowledge/mcp`) and `foo-redmine` (`http://app:8790/redmine/mcp`) with the `X-Foo-Mcp-Key` header, registered by `setup mcp`.
-- Four coworkers from `templates/*.yaml` (`policy-helper`, `who-owns`, `it-helpdesk` in `help-it`, `runbook-flagger` in `runbook-reports`). Bot ids: `GET /agents` or foo-db `coworkers.coworkers`.
+- MCP servers `foo-knowledge`, `foo-redmine`, `foo-gitea`, `foo-bookstack` (`http://app:8790/<name>/mcp`) with the `X-Foo-Mcp-Key` header, registered by `setup mcp`.
+- Six coworkers from `templates/*.yaml`: `assistant` (everywhere but restricted channels), `devops` (`team-eng-*`, `incidents`, `deploys`), `pr-helper` (`team-eng-*`), `incident-coordinator`, `support-escalation`, `it-helpdesk` (`help-it`); `service-desk` and `team-assistant` are `base_only` (no agent). Bot ids: `GET /agents` or foo-db `coworkers.coworkers`. `provision` never deletes an agent: remove a retired one with `DELETE /agents/<id>`.
 
 **This config lives in Mattermost's database, not `config.json`**, so a re-seed wipes it. Re-create it with a read-modify-write of `/admin/config`: `services = [{id: "", name: "OpenAI", type: "openai", apiKey: ..., defaultModel: "gpt-5.4-nano", useResponsesAPI: true}]` plus the keys above, then `up -d` (provisions coworkers, registers MCP servers) and `setup command`. Field names: `ServiceConfig` in `llm/configuration.go`. The plugin build itself survives in a volume; reinstall with `plugin-patch/build.sh && plugin-patch/install.sh` only after `down -v`.
 
@@ -34,8 +34,8 @@ Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... -
 ## Agents
 - `channelAccessLevel` (0 all, 1 allow selected, 2 block selected, 3 none) also applies to **DMs**: an "allow selected" agent can't be DMed unless the DM channel is listed.
 - Agent bots have **no team**: `POST /teams/{team_id}/members` before adding one to a channel.
-- `activate_ai` can't make an agent trigger itself or another agent (`handleMessages` drops every agent-bot post first). Our scheduler posts reports itself (D-40).
-- Admin `POST /users/{bot_id}/tokens` mints a working bot token even with user access tokens disabled; we mint one per scheduled post and revoke it (D-43).
+- `activate_ai` can't make an agent trigger itself or another agent (`handleMessages` drops every agent-bot post first), so one bot can't hand a thread to another: `@assistant` names the coworker instead (D-77). We have no scheduled coworkers (D-83).
+- Admin `POST /users/{bot_id}/tokens` mints a working bot token even with user access tokens disabled (the citation listener uses this).
 - Triggers: DMs and the Agents pane; channel @mentions (tools only with `enableChannelMentionToolCalling`). **No scheduled or content triggers.**
 
 ## What a remote MCP server receives
@@ -47,6 +47,8 @@ Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... -
 
 ## Tool approval (per tool, server-wide)
 - `auto_run_everywhere`: no prompt anywhere. `auto_run_in_dm`: automatic in DMs, `ask` in channels.
+- **Accept/Reject is authorised against the plugin's default bot**, not the post's bot: `/post/:id/tool_call` runs `aiBotRequired`, which takes `?botUsername=` (the webapp sends none) or `defaultBotName`, else the *first* bot. With an allow-list bot first, every Accept outside its channels fails ("Failed to submit tool decisions", log `channel not allowed: usage restriction`). `setup coworkers` sets `defaultBotName` to `settings.coworkers.default_bot` (`assistant`, usable everywhere).
+- The model may send the same write twice in one turn (two identical calls in the same second): the write key refuses the second ("being made right now").
 - `ask` in a DM: Accept/Reject, then the reply. `ask` in a channel: Accept/Reject → tool runs → **Share / Keep private** before the bot replies (Keep private regenerates the reply without the tool content). A script that only accepts sees no reply.
 
 ## Slash command and dialog (`/coworker`, D-71)
@@ -54,6 +56,7 @@ Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... -
 - Open a dialog with the admin token: `POST /actions/dialogs/open {trigger_id, url, dialog}` (trigger ids are short-lived). Submissions arrive as JSON **without the command token**, so we sign `state`. Answer `{}` to close or `{"errors": {...}}`.
 - Script it as a user: `POST /commands/execute`, read `open_dialog` from that user's websocket, then `POST /actions/dialogs/submit`. `select` supports `multiselect: true`.
 - `GET /users/username/<name>` is 400 (not 404) for an impossible name.
+- Element `display_name` is at most 24 characters, or the whole dialog is refused (`Interactive dialog is invalid` in the Mattermost log; the user sees nothing). `texts.LABEL_MAX`, tested.
 
 ## Telemetry
 `otlp` sends OTLP/gRPC, insecure, no headers; Langfuse needs OTLP/HTTP with Basic auth, hence the collector. Spans use `agents.*` attributes and carry **no prompt or response text**. A turn is one trace rooted at `agent run`; our patch runs the title call inside the turn, and the collector drops REST, `abac` and `key.selection` spans.

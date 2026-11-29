@@ -1,11 +1,14 @@
-"""The ``/coworker`` slash command and form (D-71): a team creates a coworker from a file
-template without editing files. Creation only: no edit, delete or admin approval yet.
+"""The ``/coworker`` slash command and form (D-71, D-78): a team creates a coworker from a file
+template without editing files, and picks what it reads and which writes it may do (each off
+until ticked, and only those its template allows). Creation only: no edit, delete or admin
+approval yet. ``/coworker pause <name>`` and ``resume <name>`` (its owner or a system admin)
+stop and restart every tool call of a coworker (D-84).
 
 1. ``POST /coworker/command`` (checked by the command's token) opens a dialog whose pickers list
    only what the person can see in our index, minus restricted containers.
 2. ``POST /coworker/dialog`` (with the ``state`` we signed for that person) checks the picks again,
    provisions the coworker and stores the picks in ``coworkers.form_templates``, so every later
-   ``provision`` and the scheduler treat it like a file template.
+   ``provision`` treats it like a file template.
 """
 
 from __future__ import annotations
@@ -41,7 +44,15 @@ PICKERS: dict[str, Source] = {  # form field -> the source its values are contai
     "spaces": "bookstack",
     "projects": "redmine",
     "scope_channels": "mattermost",
+    "repos": "gitea",
 }
+# What a coworker can do beyond answering (D-78): form checkbox -> the write tools it grants.
+CAPABILITIES: dict[str, tuple[str, ...]] = {
+    "tickets": ("create_ticket", "update_ticket"),
+    "wiki_edits": ("update_page", "create_page"),
+    "pull_requests": ("open_pull_request", "comment_on_pull_request"),
+}
+ADMIN_ROLE = "system_admin"
 DIALOG_PATH = "/coworker/dialog"
 
 
@@ -54,6 +65,8 @@ class Submission:
     spaces: tuple[str, ...]
     projects: tuple[str, ...]
     scope_channels: tuple[str, ...]
+    repos: tuple[str, ...]
+    capabilities: tuple[str, ...]
 
     @classmethod
     def parse(cls, values: dict[str, Any]) -> Submission:
@@ -61,6 +74,7 @@ class Submission:
             base=str(values.get("base") or ""),
             name=str(values.get("name") or "").strip(),
             display_name=str(values.get("display_name") or "").strip(),
+            capabilities=tuple(name for name in CAPABILITIES if values.get(name) in (True, "true")),
             **{field: picks(values.get(field)) for field in PICKERS},
         )
 
@@ -71,6 +85,12 @@ def picks(value: Any) -> tuple[str, ...]:
     return tuple(str(item) for item in value) if isinstance(value, list) else (str(value),)
 
 
+def offered(base: Template) -> list[str]:
+    """The capabilities a base template allows: those whose write tools it grants."""
+    granted = {tool for tools in base.tools.values() for tool in tools}
+    return [name for name, tools in CAPABILITIES.items() if granted.intersection(tools)]
+
+
 def valid_name(name: str, limits: FormSettings) -> bool:
     return bool(NAME.fullmatch(name)) and len(name) <= limits.name_max_chars
 
@@ -78,7 +98,7 @@ def valid_name(name: str, limits: FormSettings) -> bool:
 def problems(
     submission: Submission,
     *,
-    bases: set[str],
+    bases: dict[str, Template],
     visible: dict[Source, set[str]],
     name_taken: bool,
     denylist: Denylist,
@@ -93,6 +113,9 @@ def problems(
         errors["display_name"] = texts.ERRORS["display_name"].format(max=limits.display_name_max_chars)
     if submission.base not in bases:
         errors["base"] = texts.ERRORS["base"]
+    else:
+        for name in set(submission.capabilities) - set(offered(bases[submission.base])):
+            errors[name] = texts.ERRORS["not_offered"].format(base=submission.base)
     for field, source in PICKERS.items():
         refused = [
             item
@@ -105,8 +128,10 @@ def problems(
 
 
 def form_template(row: FormTemplate, base: Template, denylist: Denylist) -> Template:
-    """The template a form row stands for: the base's instructions, model, tools and
-    sources, with the form's name, owner, channels and scope."""
+    """The template a form row stands for: the base's instructions, model and sources, its
+    tools minus the writes not ticked, and the form's name, owner, channels and scope."""
+    dropped = {tool for name, tools in CAPABILITIES.items() if name not in row.capabilities for tool in tools}
+    tools = {url: tuple(tool for tool in names if tool not in dropped) for url, names in base.tools.items()}
     channels = (
         AccessRule("allow", tuple(row.channels))
         if row.channels
@@ -116,7 +141,7 @@ def form_template(row: FormTemplate, base: Template, denylist: Denylist) -> Temp
         sources=base.scope.sources,
         spaces=frozenset(row.spaces),
         projects=frozenset(row.projects),
-        repos=base.scope.repos,
+        repos=frozenset(row.repos),
         channels=frozenset(row.scope_channels),
     )
     return replace(
@@ -125,14 +150,15 @@ def form_template(row: FormTemplate, base: Template, denylist: Denylist) -> Temp
         display_name=row.display_name,
         owner=row.owner,
         channels=channels,
+        tools={url: names for url, names in tools.items() if names},
         scope=scope,
-        schedule=None,
+        base_only=False,
     )
 
 
 def base_templates(settings: Settings) -> dict[str, Template]:
     files = templates.load_all(settings.coworkers.templates_dir)
-    return {template.name: template for template in files if template.schedule is None}
+    return {template.name: template for template in files}
 
 
 async def all_templates(settings: Settings, sessions: Sessions) -> list[Template]:
@@ -140,7 +166,8 @@ async def all_templates(settings: Settings, sessions: Sessions) -> list[Template
     by_name = {template.name: template for template in files}
     async with sessions() as session:
         rows = list(await session.scalars(select(FormTemplate).order_by(FormTemplate.name)))
-    return files + [form_template(row, by_name[row.base], settings.denylist) for row in rows]
+    made = [form_template(row, by_name[row.base], settings.denylist) for row in rows]
+    return [template for template in files if not template.base_only] + made
 
 
 async def visible_containers(
@@ -163,7 +190,12 @@ def signed_state(user_id: str, secret: str) -> str:
 
 
 def dialog(
-    *, url: str, state: str, bases: list[str], visible: dict[Source, set[str]], limits: FormSettings
+    *,
+    url: str,
+    state: str,
+    bases: dict[str, Template],
+    visible: dict[Source, set[str]],
+    limits: FormSettings,
 ) -> Any:
     def element(field: str, **fields: Any) -> dict[str, Any]:
         help_text = texts.HELP[field].format(max=limits.name_max_chars)
@@ -176,6 +208,10 @@ def dialog(
         element(field, type="select", multiselect=True, optional=True, options=options(visible[source]))
         for field, source in PICKERS.items()
     ]
+    offers = {name for base in bases.values() for name in offered(base)}
+    checkboxes = [
+        element(name, type="bool", optional=True, default="false") for name in CAPABILITIES if name in offers
+    ]
     return {
         "callback_id": "coworker",
         "title": texts.TITLE,
@@ -183,19 +219,27 @@ def dialog(
         "submit_label": texts.SUBMIT,
         "state": state,
         "elements": [
-            element("base", type="select", options=options(bases)),
+            element("base", type="select", options=options(list(bases))),
             element("name", type="text", max_length=limits.name_max_chars),
             element("display_name", type="text", max_length=limits.display_name_max_chars),
             *pickers,
+            *checkboxes,
         ],
     }
 
 
 def scope_summary(row: FormTemplate) -> str:
-    parts = {"spaces": row.spaces, "projects": row.projects, "scope_channels": row.scope_channels}
-    return "; ".join(
+    parts = {
+        "spaces": row.spaces,
+        "projects": row.projects,
+        "scope_channels": row.scope_channels,
+        "repos": row.repos,
+    }
+    picked = "; ".join(
         f"{texts.LABELS[field]}: {', '.join(values) or texts.SCOPE_ALL}" for field, values in parts.items()
     )
+    can = ", ".join(texts.CAPABILITY_NAMES[name] for name in row.capabilities) or texts.ANSWERS_ONLY
+    return f"{picked}. {texts.CAN_DO}: {can}"
 
 
 # --- routes ----------------------------------------------------------------------------
@@ -222,18 +266,41 @@ async def command(
     if not hmac.compare_digest(fields.get("token", ""), settings.form.command_token):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED)
     username = await services.directory.username(fields["user_id"])
+    words = fields.get("text", "").split()
+    if words:
+        return {
+            "response_type": "ephemeral",
+            "text": await pause(services, admin, fields["user_id"], username, words),
+        }
     async with services.sessions() as session:
         visible = await visible_containers(session, username, settings.denylist)
     form = dialog(
         url=settings.app.public_url + DIALOG_PATH,
         state=signed_state(fields["user_id"], settings.form.command_token),
-        bases=list(base_templates(settings)),
+        bases=base_templates(settings),
         visible=visible,
         limits=settings.form,
     )
     body = {"trigger_id": fields["trigger_id"], "url": settings.app.public_url + DIALOG_PATH, "dialog": form}
     await admin.api("POST", "/actions/dialogs/open", body)
     return {"response_type": "ephemeral", "text": texts.OPENING}
+
+
+async def pause(services: Services, admin: Mattermost, user_id: str, username: str, words: list[str]) -> str:
+    """``pause <name>`` or ``resume <name>``, by the coworker's owner or a system admin (D-84)."""
+    if len(words) != 2 or words[0] not in ("pause", "resume"):
+        return texts.USAGE
+    name = words[1].removeprefix("@")
+    registry = services.registry()
+    try:
+        coworker = await registry.by_name(name)
+    except KeyError:
+        return texts.NO_SUCH_COWORKER.format(name=name)
+    roles = str((await admin.api("GET", f"/users/{user_id}"))["roles"]).split()
+    if coworker.owner != username and ADMIN_ROLE not in roles:
+        return texts.NOT_OWNER.format(name=name, owner=coworker.owner)
+    await registry.set_paused(name, words[0] == "pause")
+    return (texts.PAUSED if words[0] == "pause" else texts.RESUMED).format(name=name)
 
 
 @router.post(DIALOG_PATH)
@@ -257,7 +324,7 @@ async def submit(
         visible = await visible_containers(session, username, settings.denylist)
     errors = problems(
         submission,
-        bases=set(bases),
+        bases=bases,
         visible=visible,
         # Mattermost answers 400, not 404, for a username it would never allow
         name_taken=valid_name(submission.name, settings.form) and await admin.user_exists(submission.name),
@@ -287,6 +354,8 @@ async def create(
         spaces=list(submission.spaces),
         projects=list(submission.projects),
         scope_channels=list(submission.scope_channels),
+        repos=list(submission.repos),
+        capabilities=list(submission.capabilities),
     )
     provisioner = await Provisioner.open(admin, services.registry())
     await provisioner.provision(form_template(row, base, services.settings.denylist))

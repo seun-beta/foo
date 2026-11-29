@@ -1,0 +1,26 @@
+# Support Escalation (D-85): in #support-escalations; turns a customer problem into an
+# eng bug ticket, as the support agent asking (Redmine decides whether they may).
+name: support-escalation
+display_name: Support Escalation
+owner: theo.sato # Support
+service: OpenAI
+model: gpt-5.4-nano
+max_tool_turns: 6
+routing: A customer problem that needs engineering. Escalating it as an eng bug ticket and following its status.
+
+channels:
+  access: allow
+  names: [support-escalations]
+users:
+  access: all
+
+tools:
+  http://app:8790/knowledge/mcp: [search_knowledge, get_document, who_owns, route_request]
+  http://app:8790/redmine/mcp: [create_ticket]
+
+scope:
+  sources: [bookstack, redmine, mattermost]
+  spaces: [support-knowledge-base]
+  projects: [eng, support]
+
+instructions_prompt: coworkers/support-escalation

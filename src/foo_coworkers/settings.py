@@ -78,13 +78,21 @@ class AppSettings(Section):
 class McpSettings(Section):
     directory_timeout: float = 10
     redmine_timeout: float = 20
-    redmine_error_chars: int = 300  # how much of a Redmine error the model sees
+    source_error_chars: int = 300  # how much of a Redmine, Gitea or BookStack error the model sees
+    gitea_org: str = "foo"  # a repo named without an owner is in this org
+    gitea_timeout: float = 30
+    gitea_file_chars: int = 20000  # how much of a file get_file returns
+    gitea_diff_chars: int = 20000  # how much of a pull request's diff get_pull_request returns
+    gitea_pulls_listed: int = 30
+    bookstack_timeout: float = 20
     register_timeout: float = 60
 
 
 class CoworkersSettings(Section):
     templates_dir: Path = ROOT / "templates"
-    poll_seconds: int = 60  # the scheduler looks for due reports this often
+    # The plugin authorises Accept/Reject against its default bot when the webapp names none, so
+    # it must be usable everywhere: the front door (D-77). Empty means "the first bot".
+    default_bot: str = "assistant"
     mattermost_timeout: float = 30
     error_chars: int = 300
 
@@ -116,7 +124,7 @@ class EvalsSettings(Section):
     chat_poll_seconds: int = 3
     chat_timeout_seconds: int = 120
     demo_team: str = "foo"
-    test_channel: str = "runbook-reports"  # demo step 7 posts its injected message here
+    test_channel: str = "coworker-demo"  # ours, made on first use: the injection step posts here
     sync_poll_seconds: float = 1
     sync_timeout_seconds: int = 90  # the Mattermost catch-up runs every 60s
     detail_chars: int = 150

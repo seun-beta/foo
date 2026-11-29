@@ -11,6 +11,7 @@ What each choice gained, what it gave up, and when to revisit it (usually: what 
 | T-03 | Reuse MCP servers where they fit (over writing all) | less code where it works | reused servers apply only the source's permissions, not our denylist, scope or audit; in the end none fit (T-36) | production: an MCP gateway that applies our rules to every server | D-16, D-21 |
 | T-04 | Upgrade the given stack (over the pinned versions) | supported versions (45 Gitea CVEs), Agents 2.x, Redmine webhooks | changed the customer's environment; re-seeded with no rollback | production: change-managed upgrade with backups and rollback | D-20 |
 | T-36 | Our own one-tool Redmine server (over `jztan/redmine-mcp-server` behind a proxy) | the same guard as foo-knowledge in ~100 lines | 57 ready-made tools; every new Redmine tool is ours | a template needs many Redmine tools: wrap the reused server in a guard proxy | D-36 |
+| T-80 | Our thin Gitea server (over `gitea-mcp` behind a proxy) | the same guard, write key and audit as every tool | the ready-made tool set; each Gitea tool is ours | a template needs many Gitea tools: a guard proxy in front of `gitea-mcp` | D-80 |
 
 ## 2. Knowledge layer
 
@@ -71,6 +72,12 @@ What each choice gained, what it gave up, and when to revisit it (usually: what 
 | T-42 | Templates in git + `provision` (over console clicks or export/import) | reviewable, reproducible, gives the guard its registry | console edits are overwritten | — (self-service: T-71) | D-42 |
 | T-43 | Short-lived bot tokens for scheduled posts | no bot secrets at rest | the scheduler holds admin credentials | production: a scoped service account | D-43 |
 | T-71 | `/coworker` form, no approval (over a PR or admin approval) | a team makes a coworker in a minute; it can't see more than its creator | no review of who creates what; not in git; no edit or delete | more than a few teams: approval, edit/delete, a cap per team | D-71 |
+| T-77 | One front door that suggests specialists (over a hidden hand-off or many bots to remember) | one name to learn; it's always clear which bot acts | one extra message when a specialist fits better | the plugin can pass a thread between bots: hand off directly | D-77 |
+| T-78 | Capabilities ticked in `/coworker`, writes off by default | any team gives its coworker real actions in minutes, never more than its base template | no review of which team gets which write | more than a few teams: an admin approval step for write capabilities | D-78 |
+| T-79 | Accept on every write (over auto-approve for low-risk writes) | nothing changes without a person; the Accept/Reject ratio is a quality signal | friction for high-volume desks (50 tickets a day) | per-coworker approval policies (the plugin sets them server-wide) | D-79 |
+| T-82 | BookStack edits with the admin token after our own rights check | wiki edits without per-user tokens | page history shows Admin; our code, not BookStack, decides | production: per-user tokens or OAuth | D-82 |
+| T-83 | No scheduled coworkers | no unattended writes; less code (scheduler, bot tokens) | proactive work: reports, triage, nudges | production: independent agents with their own scoped identity and an allowlist of background writes | D-83 |
+| T-84 | Owner pause in the guard | a misbehaving coworker stops at once | the bot still answers without tools until resumed | — | D-84 |
 
 ## 5. Platform and operations
 

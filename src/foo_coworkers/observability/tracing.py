@@ -1,5 +1,5 @@
 """Tracing into the self-hosted Langfuse (D-23, D-73): one trace per coworker turn, only the
-agent's path (no spans for sync, crawls, scheduled reports or the citation check).
+agent's path (no spans for sync, crawls or the citation check).
 
 The Agents plugin starts the trace (its LLM calls reach Langfuse through the OTel collector) and
 our plugin patch sends its trace context in each tool call's ``_meta``. fastmcp

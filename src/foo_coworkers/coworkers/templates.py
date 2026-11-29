@@ -1,9 +1,10 @@
-"""Coworker templates: one YAML file per coworker in ``templates/`` (D-15, D-28).
+"""Coworker templates: one YAML file per coworker in ``templates/`` (D-15, D-85).
 
 A template holds everything needed to create the agent in the Agents plugin (name,
 model, tool grants, channel and user access, and ``instructions_prompt``: the
 Langfuse prompt holding its instructions, D-75) plus what only our code uses: the accountable
-owner, the scope (contracts.Scope) and an optional schedule.
+owner, the scope (contracts.Scope) and the ``routing`` line ``find_coworker`` shows (D-77).
+A ``base_only`` template is not provisioned: it is only a starting point in ``/coworker``.
 """
 
 from __future__ import annotations
@@ -32,14 +33,6 @@ class AccessRule:
 
 
 @dataclass(frozen=True)
-class Schedule:
-    every_hours: int
-    team: str  # Mattermost team name
-    channel: str  # channel name to post the report into
-    title_contains: str  # report stale items whose title contains this (case-insensitive)
-
-
-@dataclass(frozen=True)
 class Template:
     name: str  # also the agent's bot username
     display_name: str
@@ -52,7 +45,8 @@ class Template:
     users: AccessRule
     tools: dict[str, tuple[str, ...]]  # plugin MCP server base URL -> tool names
     scope: Scope
-    schedule: Schedule | None = None
+    routing: str  # when to send someone to this coworker (D-77)
+    base_only: bool = False  # only a starting point in /coworker, no bot of its own (D-85)
 
 
 def load_all(directory: Path) -> list[Template]:
@@ -70,7 +64,6 @@ def load(path: Path) -> Template:
 
 
 def parse(data: dict[str, Any], instructions: str) -> Template:
-    schedule = data.get("schedule")
     return Template(
         name=str(data["name"]),
         display_name=str(data["display_name"]),
@@ -83,7 +76,8 @@ def parse(data: dict[str, Any], instructions: str) -> Template:
         users=_access_rule(data["users"]),
         tools={str(url): tuple(str(tool) for tool in names) for url, names in data["tools"].items()},
         scope=scope_from_dict(data["scope"]),
-        schedule=Schedule(**schedule) if schedule else None,
+        routing=" ".join(str(data["routing"]).split()),
+        base_only=bool(data.get("base_only", False)),
     )
 
 

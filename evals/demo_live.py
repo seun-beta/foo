@@ -56,7 +56,18 @@ LINK_QUESTION = (
 )
 
 USER = "lee.kowalski"
-COWORKER = "policy-helper"
+COWORKER = "assistant"
+
+
+async def demo_channel(admin: Mattermost, team_id: str, name: str) -> dict[str, Any]:
+    """Our own public channel for posts the demo makes and deletes: created on first use, so
+    no customer channel is posted in."""
+    channels = {channel["name"]: channel for channel in await admin.all_channels(team_id)}
+    if name in channels:
+        return channels[name]
+    body = {"team_id": team_id, "name": name, "display_name": "Coworker demo", "type": "O"}
+    created: dict[str, Any] = await admin.api("POST", "/channels", body)
+    return created
 
 
 class Checks:
@@ -197,7 +208,7 @@ class Injection:
         check = Checks()
         async with connections(settings) as (sessions, admin, user):
             team = settings.evals.demo_team
-            channel = await admin.channel(await admin.team_id(team), settings.evals.test_channel)
+            channel = await demo_channel(admin, await admin.team_id(team), settings.evals.test_channel)
             post = await admin.api("POST", "/posts", {"channel_id": channel["id"], "message": INJECTED_POST})
             doc_id = f"mattermost:thread:{post['id']}"
             print(f"--- admin posted in #{channel['name']}:\n{INJECTED_POST}\n")

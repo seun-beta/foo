@@ -1,0 +1,26 @@
+# Service desk starting point for /coworker (D-78, D-85): no bot of its own. A team picks
+# it, names its desk, picks its books, projects and channels, and ticks what it may do.
+name: service-desk
+display_name: Service Desk
+owner: alex.haddad # Eng Developer Experience
+service: OpenAI
+model: gpt-5.4-nano
+max_tool_turns: 6
+routing: A team's questions and requests. Answers from the team's wiki, files and follows up the team's tickets.
+base_only: true
+
+channels:
+  access: block
+  names: [payroll, hr-cases, security-private, exec-private, team-exec-*] # the denylist (D-05)
+users:
+  access: all
+
+tools:
+  http://app:8790/knowledge/mcp: [search_knowledge, get_document, route_request]
+  http://app:8790/redmine/mcp: [create_ticket, update_ticket]
+  http://app:8790/bookstack/mcp: [update_page, create_page]
+
+scope:
+  sources: [bookstack, redmine, mattermost]
+
+instructions_prompt: coworkers/service-desk

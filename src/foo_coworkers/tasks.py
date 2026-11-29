@@ -1,5 +1,4 @@
-"""The Celery tasks (D-64): sync one item, catch up on Mattermost, post due scheduled
-reports, crawl.
+"""The Celery tasks (D-64): sync one item, catch up on Mattermost, crawl.
 
 Each worker process keeps one event loop and one ``Services`` (opened on its first task),
 so database connections and admin logins are reused across tasks. Each task gets fresh
@@ -17,11 +16,7 @@ from typing import Any
 from celery import Task
 from celery.utils.time import get_exponential_backoff_interval
 
-from foo_coworkers import db
-from foo_coworkers.celery_app import CATCH_UP_TASK, CRAWL_TASK, SCHEDULER_TASK, SYNC_ITEM_TASK, celery_app
-from foo_coworkers.coworkers import scheduler
-from foo_coworkers.coworkers.form import all_templates
-from foo_coworkers.coworkers.mattermost import Mattermost
+from foo_coworkers.celery_app import CATCH_UP_TASK, CRAWL_TASK, SYNC_ITEM_TASK, celery_app
 from foo_coworkers.knowledge.connectors import Connectors
 from foo_coworkers.knowledge.crawl import crawl as crawl_index
 from foo_coworkers.services import Services
@@ -64,30 +59,6 @@ def sync_item(task: Task, source: str, item_type: str, item_id: str) -> None:
 @celery_app.task(name=CATCH_UP_TASK)
 def mm_catch_up() -> int:
     return RUNTIME.run(mattermost.catch_up)
-
-
-async def post_due_reports(services: Services) -> list[str]:
-    settings = services.settings
-    admin = await Mattermost.login_admin(settings)
-    try:
-        async with db.session_scope(services.sessions) as session:
-            knowledge = services.knowledge.knowledge(session)
-            posted = await scheduler.run_due(
-                await all_templates(settings, services.sessions),
-                index=knowledge.index,
-                access=knowledge.access,
-                registry=services.registry(),
-                admin=admin,
-                poster=scheduler.BotPoster(admin),
-            )
-    finally:
-        await admin.aclose()
-    return posted
-
-
-@celery_app.task(name=SCHEDULER_TASK)
-def run_scheduler() -> list[str]:
-    return RUNTIME.run(post_due_reports)
 
 
 async def crawl_all(services: Services, full: bool) -> str:

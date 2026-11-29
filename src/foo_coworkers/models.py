@@ -2,7 +2,7 @@
 (D-64): ``python -m foo_coworkers.setup db`` makes them.
 
 Schemas: ``knowledge`` (the index, ACLs, ownership, crawl runs), ``audit`` (tool calls,
-write keys), ``coworkers`` (the registry, scheduled runs), ``sync`` (the Mattermost
+write keys), ``coworkers`` (the registry, form-made coworkers), ``sync`` (the Mattermost
 catch-up cursor) and ``security`` (rate limits, returned links, citation checks, the
 classifier's cache).
 """
@@ -213,12 +213,17 @@ class Coworker(Base):
     bot_user_id: Mapped[str] = mapped_column(unique=True)  # Mattermost user id of the bot
     owner: Mapped[str]  # username of the accountable human (D-15)
     scope: Mapped[dict[str, Any]]  # contracts.Scope as lists
+    display_name: Mapped[str]
+    routing: Mapped[str]  # when to send someone to it (D-77)
+    where: Mapped[str]  # where it can be used, for people
+    paused: Mapped[bool] = mapped_column(default=False)  # kept when provision runs again (D-84)
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
 class FormTemplate(Base):
-    """A coworker a team made with the ``/coworker`` form (D-71): a base file template plus
-    the picks. ``provision`` turns it into a template like the files in ``templates/``."""
+    """A coworker a team made with the ``/coworker`` form (D-71, D-78): a base file template plus
+    the picks and the ticked capabilities. ``provision`` turns it into a template like the files
+    in ``templates/``."""
 
     __tablename__ = "form_templates"
     __table_args__ = {"schema": "coworkers"}
@@ -231,21 +236,9 @@ class FormTemplate(Base):
     spaces: Mapped[list[str]]  # BookStack book slugs it may search; empty: the whole source
     projects: Mapped[list[str]]  # Redmine project identifiers
     scope_channels: Mapped[list[str]]  # Mattermost channels it may search
+    repos: Mapped[list[str]]  # Gitea repos ("<owner>/<name>")
+    capabilities: Mapped[list[str]]  # the writes ticked in the form (D-78), e.g. ["tickets"]
     created_at: Mapped[datetime] = now_default()
-
-
-class ScheduledRun(Base):
-    """One scheduled report. The key stops a retry or a second scheduler from posting the
-    same period's report twice."""
-
-    __tablename__ = "scheduled_runs"
-    __table_args__ = {"schema": "coworkers"}
-
-    coworker: Mapped[str] = mapped_column(ForeignKey("coworkers.coworkers.name"), primary_key=True)
-    run_key: Mapped[str] = mapped_column(primary_key=True)  # the schedule period, e.g. "168h:2954"
-    channel_id: Mapped[str]
-    post_id: Mapped[str | None]  # None until the report is posted
-    started_at: Mapped[datetime] = now_default()
 
 
 # --- sync ------------------------------------------------------------------------

@@ -60,9 +60,8 @@ class RepoDisagreement:
     found: list[Disagreement]
 
 
-def scope_filter(scope: Scope, principals: set[str] | None) -> ColumnElement[bool]:
-    """Keeps documents inside ``scope`` and, unless ``principals`` is None (a scheduled
-    run), readable by someone holding them."""
+def scope_filter(scope: Scope, principals: set[str]) -> ColumnElement[bool]:
+    """Keeps documents inside ``scope`` that someone holding ``principals`` can read."""
     limits: dict[Source, frozenset[str]] = {
         "bookstack": scope.spaces,
         "redmine": scope.projects,
@@ -76,8 +75,6 @@ def scope_filter(scope: Scope, principals: set[str] | None) -> ColumnElement[boo
         for source in sorted(scope.sources)
     ]
     condition = or_(*allowed) if allowed else false()
-    if principals is None:
-        return condition
     return and_(condition, Document.visibility.overlap(sorted(principals)))
 
 
@@ -205,20 +202,6 @@ class PgKnowledgeIndex:
         found.append(await self._ownership_conflict(topic, ctx, scope))
         return [conflict for conflict in found if conflict is not None]
 
-    async def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
-        condition = await self._filter(ctx, scope)
-        docs = list(
-            await self.session.scalars(
-                select(Document).where(Document.stale, condition).order_by(Document.updated_at)
-            )
-        )
-        disputes = await self._disputes([doc.doc_id for doc in docs], condition)
-        return [
-            _hit(doc, doc.body[: self.settings.snippet_chars], 0.0, disputes.get(doc.doc_id, ()))
-            for doc, ok in zip(docs, await self._live(docs, ctx), strict=True)
-            if ok
-        ]
-
     async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         with tracing.span("get-document", as_type="retriever", input={"doc_id": doc_id}) as span:
             condition = await self._filter(ctx, scope)
@@ -234,8 +217,7 @@ class PgKnowledgeIndex:
     # --- internals ----------------------------------------------------------------
 
     async def _filter(self, ctx: CallContext, scope: Scope) -> ColumnElement[bool]:
-        principals = None if ctx.is_scheduled else await principals_of(self.session, ctx.username)
-        return scope_filter(scope, principals)
+        return scope_filter(scope, await principals_of(self.session, ctx.username))
 
     async def _candidates(self, query: str, condition: ColumnElement[bool]) -> dict[str, tuple[float, str]]:
         """doc_id -> (RRF score, text of its best chunk)."""
@@ -286,9 +268,8 @@ class PgKnowledgeIndex:
     async def _live(self, docs: list[Document], ctx: CallContext) -> list[bool]:
         """Whether each doc is readable by the requester in its source now, checked concurrently;
         what the source no longer has is deleted from the index."""
-        username = None if ctx.is_scheduled else ctx.username
         results = await asyncio.gather(
-            *(self.connectors[doc.source].check(doc.doc_id, username) for doc in docs)
+            *(self.connectors[doc.source].check(doc.doc_id, ctx.username) for doc in docs)
         )
         gone = [doc.doc_id for doc, result in zip(docs, results, strict=True) if result == "gone"]
         if gone:

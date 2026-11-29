@@ -1,0 +1,24 @@
+# PR Helper (D-85): in the team-eng channels; lists PRs waiting for review, summarises
+# one, comments when asked. Read-mostly.
+name: pr-helper
+display_name: PR Helper
+owner: alex.haddad # Eng Developer Experience
+service: OpenAI
+model: gpt-5.4-nano
+max_tool_turns: 6
+routing: Reviewing a team's pull requests. What is waiting for review, what one changes, leaving a review comment. It does not open pull requests.
+
+channels:
+  access: allow
+  names: [team-eng-*]
+users:
+  access: all
+
+tools:
+  http://app:8790/knowledge/mcp: [who_owns]
+  http://app:8790/gitea/mcp: [list_pull_requests, get_pull_request, get_file, comment_on_pull_request]
+
+scope:
+  sources: [gitea]
+
+instructions_prompt: coworkers/pr-helper

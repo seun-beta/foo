@@ -15,10 +15,10 @@ description: How to set up, lint, type-check, test and run our Python code (src/
 | `tasks.py`, `celery_app.py` | Celery tasks and the beat schedule |
 | `setup/` | `python -m foo_coworkers.setup <step> ...`: `prompts db reset-db coworkers mcp webhooks remove-webhooks command` |
 | `knowledge/` | connectors, crawl, hybrid index, ACLs, ownership, signals, claims |
-| `mcp/` | the two MCP servers, `guard.py` (every tool call), audit, deps |
+| `mcp/` | the four MCP servers, `guard.py` (every tool call), `writes.py` (every write), audit, deps |
 | `sync/` | webhook receiver, Mattermost listener, per-item sync |
 | `security/` | rate limits, injection/sensitive-data screen, citation check |
-| `coworkers/` | templates, provision, scheduler, `/coworker` form |
+| `coworkers/` | templates, provision, registry, `/coworker` form and pause |
 | `observability/` | Langfuse tracing, OTel collector config |
 | `llm_prompts/`, `prompts.py` | seeds for the Langfuse prompts, and reading them |
 | `messages.py`, `*/texts.py` | tool-result texts as Python constants |
@@ -64,15 +64,15 @@ uv run python -m evals.demo                                    # from the host
 - Use the ORM or Core (`insert(Model)` with a list of dicts for bulk; such rows can't hold SQL expressions like `func.now()`). `db.session_scope(sessions)` commits or rolls back. Audit rows, rate counts, returned links, the registry and the classifier cache use their own short sessions so they survive a failed tool call.
 
 ## Sync and Celery
-- `/hooks/{source}` verifies and queues one `foo.sync_item` per item; the Mattermost listener (app lifespan) queues the same. Beat: `foo.mm_catch_up` (60 s), `foo.run_scheduler` (60 s), incremental crawl (3 h), full crawl (28 d).
+- `/hooks/{source}` verifies and queues one `foo.sync_item` per item; the Mattermost listener (app lifespan) queues the same. Beat: `foo.mm_catch_up` (60 s), incremental crawl (3 h), full crawl (28 d).
 - A task takes a per-item advisory lock, then `store.DERIVED_LOCK` for links and ownership (the crawl takes it too). Temporary errors (network, 5xx, 429) retry with backoff.
 - Failed tasks: Flower at http://127.0.0.1:5555 (basic auth `FLOWER_BASIC_AUTH`), in memory only; tracebacks in `logs worker`.
 - Pass `request.headers` (case-insensitive), not `dict(request.headers)`, to webhook verifiers.
 
 ## Coworkers
-- `templates/<name>.yaml`, file name = agent username. Instructions are the Langfuse prompt `coworkers/<name>`. Tool grants are keyed by the server's base URL (`http://app:8790/knowledge/mcp`). Channel names (globs allowed) must exist, except a scheduled template's `schedule.channel`, which `provision` creates.
-- `/coworker`-made coworkers live in `coworkers.form_templates` and are provisioned with the file templates.
-- `uv run python -m foo_coworkers.coworkers scheduler --once` posts due reports now. To re-post this week's, delete its row in `coworkers.scheduled_runs`.
+- `templates/<name>.yaml`, file name = agent username. Instructions are the Langfuse prompt `coworkers/<name>`. Tool grants are keyed by the server's base URL (`http://app:8790/knowledge/mcp`). Channel names (globs allowed) must exist. `routing:` is the line `find_coworker` shows; `base_only: true` makes it a `/coworker` starting point with no agent.
+- `/coworker`-made coworkers live in `coworkers.form_templates` (picks + ticked `capabilities`) and are provisioned with the file templates; their tools are the base's minus the writes not ticked (`form.CAPABILITIES`).
+- `/coworker pause|resume <name>` (owner or system admin) sets `coworkers.coworkers.paused`; `provision` keeps it.
 - `provision` needs foo-db and the plugin's LLM service `OpenAI` (see `mattermost-agents`). Re-run it after changing instructions.
 
 ## Langfuse: prompts, traces, evals

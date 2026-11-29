@@ -1,0 +1,28 @@
+# DevOps (D-85): engineering coworker; reads repos, opens draft PRs, files and updates
+# eng tickets, fixes wiki runbooks. Every write runs as the requester and asks to Accept.
+name: devops
+display_name: DevOps
+owner: marco.jansen # Eng Developer Experience
+service: OpenAI
+model: gpt-5.4-nano
+max_tool_turns: 10
+routing: Engineering changes. Opening a pull request with a code or docs change (it makes the branch itself), reading code and runbooks, filing or updating eng tickets, fixing a wiki runbook.
+
+channels:
+  access: allow
+  names: [team-eng-*, incidents, deploys]
+users:
+  access: all
+
+tools:
+  http://app:8790/knowledge/mcp: [search_knowledge, find_conflicts, get_document, who_owns, find_coworker]
+  http://app:8790/gitea/mcp: [get_file, list_pull_requests, get_pull_request, open_pull_request, comment_on_pull_request]
+  http://app:8790/redmine/mcp: [create_ticket, update_ticket]
+  http://app:8790/bookstack/mcp: [update_page]
+
+scope:
+  sources: [gitea, bookstack, redmine, mattermost]
+  spaces: [engineering-handbook]
+  projects: [eng]
+
+instructions_prompt: coworkers/devops

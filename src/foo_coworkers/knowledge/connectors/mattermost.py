@@ -156,7 +156,7 @@ class Mattermost:
             visibility=frozenset({channel_principal(channel)}),
         )
 
-    async def check(self, doc_id: str, username: str | None) -> Check:
+    async def check(self, doc_id: str, username: str) -> Check:
         response = await self.http.get(f"/posts/{doc_id.rsplit(':', 1)[1]}")
         if response.status_code == 404:
             return "gone"
@@ -164,8 +164,6 @@ class Mattermost:
         channel = await get(self.http, f"/channels/{response.json()['channel_id']}")
         if self.denylist.blocks("mattermost", channel["name"]):
             return "gone"
-        if username is None:
-            return "ok"
         user = await self.http.get(f"/users/username/{username}")
         if user.status_code == 404:
             return "denied"

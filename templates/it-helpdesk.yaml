@@ -1,11 +1,12 @@
-# D-28 coworker 3: service desk for #help-it (D-22). Answers in the channel, so every
-# answer must be readable by the whole channel (audience rule, D-18).
+# IT Helpdesk (D-22, D-85): the IT service desk in #help-it. Answers in the channel, so
+# only with what the whole channel may see (audience rule, D-18).
 name: it-helpdesk
 display_name: IT Helpdesk
 owner: luca.petrov # IT Helpdesk EMEA
-service: OpenAI # LLM service name in the Agents plugin
+service: OpenAI
 model: gpt-5.4-nano
 max_tool_turns: 6
+routing: IT questions and requests. Devices, VPN, accounts, access, software, and IT tickets.
 
 channels:
   access: allow
@@ -15,12 +16,13 @@ users:
 
 tools:
   http://app:8790/knowledge/mcp: [search_knowledge, get_document, route_request]
+  http://app:8790/redmine/mcp: [create_ticket, update_ticket]
+  http://app:8790/bookstack/mcp: [update_page, create_page]
 
 scope:
   sources: [bookstack, redmine, mattermost]
-  spaces: [it, company-policies]
+  spaces: [it]
   projects: [it]
   channels: [help-it]
 
-# The agent's instructions (customInstructions): this Langfuse prompt (D-75).
 instructions_prompt: coworkers/it-helpdesk

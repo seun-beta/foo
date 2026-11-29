@@ -12,7 +12,6 @@ from foo_coworkers.settings import get_settings
 
 SYNC_ITEM_TASK = "foo.sync_item"
 CATCH_UP_TASK = "foo.mm_catch_up"
-SCHEDULER_TASK = "foo.run_scheduler"
 CRAWL_TASK = "foo.crawl"
 
 settings = get_settings()
@@ -25,7 +24,6 @@ celery_app.conf.update(
     task_send_sent_event=True,
     beat_schedule={
         "mattermost-catch-up": {"task": CATCH_UP_TASK, "schedule": settings.sync.mm_catchup_seconds},
-        "scheduled-reports": {"task": SCHEDULER_TASK, "schedule": settings.coworkers.poll_seconds},
         "crawl-incremental": {
             "task": CRAWL_TASK,
             "schedule": settings.sync.crawl_incremental_hours * 3600,

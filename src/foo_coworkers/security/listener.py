@@ -4,7 +4,7 @@ lifespan (``app.py``).
 
 An admin's websocket only gets events from channels the admin is in, and coworker replies
 are mostly in DMs, so the listener connects once per coworker bot, as that bot: the admin
-mints a token per bot at start and revokes it on exit (like the scheduler, D-43). Coworkers
+mints a token per bot at start and revokes it on exit. Coworkers
 provisioned after start are watched after the app restarts. A bot only gets events from
 channels it is a member of: DMs, and the channels ``provision`` adds it to (D-66).
 """
@@ -45,7 +45,7 @@ class AdminReader:
 
     async def given_messages(self, root_id: str) -> list[str]:
         """The thread's posts whose links a reply may repeat: everything but LLM replies
-        and our flags, so people's messages and the scheduler's reports (D-72). An
+        and our flags, so people's and integrations' messages. An
         earlier LLM reply doesn't count: a made-up link must not vouch for itself."""
         thread = await self._admin.api("GET", f"/posts/{root_id}/thread")
         return [
@@ -113,7 +113,7 @@ class CitationChecker:
 
 def reply_in(bot_user_id: str, event: dict[str, Any]) -> Reply | None:
     """The coworker's LLM reply in a websocket event, or None for anything else (other
-    events, other users' posts, empty posts, our flags, the scheduler's reports)."""
+    events, other users' posts, empty posts, our flags, bot posts with no requester)."""
     if event.get("event") not in CHECKED_EVENTS:
         return None
     post = json.loads(event["data"]["post"])

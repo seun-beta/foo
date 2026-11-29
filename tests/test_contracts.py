@@ -26,7 +26,6 @@ async def build(headers: dict[str, str] = HEADERS, meta: dict[str, Any] | None =
 async def test_from_request_reads_everything() -> None:
     ctx = await build()
     assert ctx == CallContext("u1", "lee.kowalski", "c1", "O", "t1", "b1")
-    assert not ctx.is_scheduled
 
 
 async def test_headers_are_case_insensitive() -> None:

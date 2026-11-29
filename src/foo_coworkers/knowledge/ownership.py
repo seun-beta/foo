@@ -353,9 +353,8 @@ class PgOwnershipGraph:
         if resolved is None:
             return []
         query = select(*EVIDENCE_COLUMNS).where(OwnershipEvidence.entity == resolved)
-        if not ctx.is_scheduled:
-            principals = sorted(await principals_of(self.session, ctx.username))
-            query = query.where(OwnershipEvidence.visibility.overlap(principals))
+        principals = sorted(await principals_of(self.session, ctx.username))
+        query = query.where(OwnershipEvidence.visibility.overlap(principals))
         by_who: dict[str, list[EvidenceRow]] = {}
         for found in await self.session.execute(query.order_by(OwnershipEvidence.weight.desc())):
             row = EvidenceRow(**found._asdict())

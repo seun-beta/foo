@@ -44,7 +44,7 @@ Each connector runs several **kinds** of sync (docs: crawling-types, crawling-re
 - **Sharing controls:** who creators can share or publish agents to (individual, department, company). Assistant **routes** questions to specialised agents by admin rules.
 - Actions "verified against their original scope" (alignment models). Department moderators, action-level controls. 2026: Debug & Trace views (GA), **Content Triggers** and **Agent Access Policies** (beta), scheduled-trigger security, a sandbox for code execution.
 
-**What we built (D-15, D-42, D-71):** a coworker = YAML template (instructions prompt, tools, scope, channels, optional schedule), provisioned through the plugin API; teams make one from a template with `/coworker`. Every tool call is checked against the coworker's scope and audited; writes need approval (D-06); each turn is one Langfuse trace. Not built: publish-approval for sharing across teams.
+**What we built (D-15, D-42, D-71, D-77, D-78, D-84):** a front-door `@assistant` that names a specialist coworker by its `routing` line (Glean's Assistant routing, as a suggestion); a coworker = YAML template (instructions prompt, tools, scope, channels, routing), provisioned through the plugin API; teams make one with `/coworker` and tick which writes it may do; owners can pause it (Glean's emergency stop). Writes run with the asker's access and ask first, like Glean's interactive write actions; PRs are drafts (like Code Writer). Every tool call is checked against the coworker's scope and audited; each turn is one Langfuse trace. Not built: independent agents (own identity, background writes, D-83), publish-approval for sharing across teams.
 
 ## 6. MCP: Glean is both an MCP server and an MCP host
 **As a server:** a managed remote MCP server exposing permission-aware tools: `search`, `chat`, `read_document`, `code_search`, `employee_search`, `user_activity`, `memory`, `web_search`, `knowledge_graph_query`/`_schema`, `data_analysis`, `run_tool`.
@@ -63,7 +63,7 @@ Each connector runs several **kinds** of sync (docs: crawling-types, crawling-re
 
 **What we built (D-16, D-17, D-19, D-36):**
 - The **Mattermost Agents plugin is our MCP host** (see `mattermost-agents`): tool allowlists per agent and per-tool approval, much like Glean's host.
-- Our servers: `foo-knowledge` (search, conflicts, documents, ownership, routing) and `foo-redmine` (`create_ticket`, our own thin write server). Templates grant specific tools, not "all tools".
+- Our servers: `foo-knowledge` (search, conflicts, documents, ownership, routing, `find_coworker`), `foo-redmine` (tickets), `foo-gitea` (files, PRs, draft PRs, comments) and `foo-bookstack` (page edits): thin write servers of ours with one guard. Templates grant specific tools, not "all tools".
 - Every call is checked **as the requesting user**: live checks use Gitea `Sudo`, Redmine `X-Redmine-Switch-User`, Mattermost membership and BookStack roles.
 - Production: OAuth 2.1 + PKCE per user instead of the shared-secret header, and a gateway for third-party servers (Salesforce, NetSuite and Workday appear in Foo's chat).
 

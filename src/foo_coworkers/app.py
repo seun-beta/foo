@@ -1,11 +1,13 @@
-"""The app (D-63, D-64): one FastAPI process serving both MCP servers, the webhooks and the
+"""The app (D-63, D-64): one FastAPI process serving our four MCP servers, the webhooks and the
 /coworker form, with the two websocket listeners in its lifespan. Run one uvicorn worker: each
 would start its own listeners. Background work runs in Celery (``tasks.py``).
 
-    /knowledge/mcp   foo-knowledge (search, conflicts, documents, ownership, routing)
-    /redmine/mcp     foo-redmine (create_ticket)
+    /knowledge/mcp   foo-knowledge (search, conflicts, documents, ownership, routing, find_coworker)
+    /redmine/mcp     foo-redmine (create and update tickets, D-81)
+    /gitea/mcp       foo-gitea (files, pull requests, draft PRs, comments, D-80)
+    /bookstack/mcp   foo-bookstack (edit and create wiki pages, D-82)
     /hooks/{source}  Gitea, BookStack and Redmine webhooks
-    /coworker/...    the /coworker slash command and its form (D-71)
+    /coworker/...    the /coworker slash command: the form (D-71, D-78), pause and resume (D-84)
     /health
 """
 
@@ -22,7 +24,7 @@ from fastapi import FastAPI
 
 from foo_coworkers.coworkers import form
 from foo_coworkers.coworkers.mattermost import Mattermost
-from foo_coworkers.mcp import knowledge_server, redmine_server
+from foo_coworkers.mcp import bookstack_server, gitea_server, knowledge_server, redmine_server
 from foo_coworkers.observability import tracing
 from foo_coworkers.security import listener
 from foo_coworkers.security.citations import ReturnedLinks
@@ -41,6 +43,10 @@ KNOWLEDGE_MCP = knowledge_server.build_server().http_app(
     path="/mcp", stateless_http=True, allowed_hosts=HOSTS
 )
 REDMINE_MCP = redmine_server.build_server().http_app(path="/mcp", stateless_http=True, allowed_hosts=HOSTS)
+GITEA_MCP = gitea_server.build_server().http_app(path="/mcp", stateless_http=True, allowed_hosts=HOSTS)
+BOOKSTACK_MCP = bookstack_server.build_server().http_app(
+    path="/mcp", stateless_http=True, allowed_hosts=HOSTS
+)
 
 
 async def citation_listener(services: Services, admin: Mattermost) -> None:
@@ -57,7 +63,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
     services = await Services.open(SETTINGS)
     admin = await Mattermost.login_admin(SETTINGS)
     authorization = services.knowledge.clients.mm.headers["Authorization"]
-    async with KNOWLEDGE_MCP.lifespan(app), REDMINE_MCP.lifespan(app):
+    async with (
+        KNOWLEDGE_MCP.lifespan(app),
+        REDMINE_MCP.lifespan(app),
+        GITEA_MCP.lifespan(app),
+        BOOKSTACK_MCP.lifespan(app),
+    ):
         listeners = [
             asyncio.create_task(mattermost.listen(SETTINGS, authorization, enqueue_catch_up)),
             asyncio.create_task(citation_listener(services, admin)),
@@ -81,6 +92,8 @@ app.include_router(receiver.router)
 app.include_router(form.router)
 app.mount("/knowledge", KNOWLEDGE_MCP)
 app.mount("/redmine", REDMINE_MCP)
+app.mount("/gitea", GITEA_MCP)
+app.mount("/bookstack", BOOKSTACK_MCP)
 
 
 @app.get("/health")

@@ -11,21 +11,28 @@ Foo Corp has thousands of people and about 300 teams, working across Mattermost,
 - **Permissions differ by person and system.** Only engineers have Gitea; Redmine private projects are per department; each person is in about 8 channels. A coworker that answers from everything would leak.
 - **Coworkers speak in shared channels.** An answer in `#help-it` is read by everyone there, not just the person who asked.
 - **The knowledge is messy.** Wiki runbooks say "SSH to dc1" after dc1 was shut down; READMEs and the service catalog name teams that no longer exist; the same questions are asked again and again in chat.
-- **Some data must stay out of AI tools entirely.** A draft wiki policy ("Acceptable Use of AI Tools", unapproved, no owner) names payroll, HR, security and exec channels.
+- **Some data should stay out of AI tools entirely** (payroll, HR cases, security, exec). The seed even has a draft wiki policy naming such channels; it's unapproved and has no owner, so we treat it as customer content, not a requirement: the denylist is our own safe default (D-05).
+- **Coworkers must do work, not only answer.** Teams want a bot that files and updates tickets, fixes a wiki page or opens a pull request, safely.
 
-So the goal is a platform where a team can set up a coworker in minutes, and where the safety rules hold for every coworker whatever its team configures.
+So the goal is a platform where a team can set up a coworker in minutes, choose what it may do, and where the safety rules hold for every coworker whatever its team configures. **Requirements come from the task; the seeded content (stale runbooks, ownership arguments, the draft policy) is demo and eval material that shows the general features cope with messy data.**
 
 ## 2. What we built
 
-Four coworkers, each made from a template: `@policy-helper` (policy Q&A that shows conflicting sources), `@who-owns` (ownership and routing), `@it-helpdesk` (service desk in `#help-it`) and `@runbook-flagger` (a weekly stale-runbook report). Behind them:
+A **front door** and **team coworkers** (D-77, D-85), modelled on Glean's Assistant routing to specialised agents:
+
+- `@assistant`, in every channel except restricted ones: answers anything (policies, ownership, where things are, with conflicts and stale sources shown), files and updates tickets, fixes wiki pages, and names the team coworker that fits better;
+- starter agents: `@devops` (repositories, draft pull requests, eng tickets, runbooks), `@pr-helper` (the review queue), `@incident-coordinator` (incident ticket and postmortem draft), `@support-escalation` (customer problem → eng bug, as the support agent) and `@it-helpdesk` (the IT desk in `#help-it`);
+- **`/coworker`**: any team makes its own from a starting template (Service desk, Team assistant, ...) and **ticks what it may do** (tickets, wiki edits, pull requests; each off until ticked, D-78); the owner can pause it at once (D-84).
+
+Behind them:
 
 - the **Mattermost Agents plugin** for the bots, the LLM loop and the Approve/Reject UI, with a small patch of ours;
-- two **MCP servers** (knowledge tools, Redmine ticket filing) and one **guard** every tool call goes through;
+- four **MCP servers** (knowledge; Redmine, Gitea and BookStack writes) and one **guard** every tool call goes through; every write follows the same steps (D-79);
 - a **knowledge index** over all four systems with permissions, ownership and staleness, kept current by **event-driven sync**;
 - a **security layer**: rate limits, injection and sensitive-data screening, and a citation check on replies;
-- **templates in git** with a provisioner, a scheduler, **Langfuse** tracing, **evals** and an audit log.
+- **templates in git** with a provisioner, **Langfuse** tracing, **evals** and an audit log.
 
-All of our code runs as **one async FastAPI app** (both MCP servers mounted with fastmcp, the webhook routes, the two websocket listeners) and **one Celery worker** on Redis (per-item sync tasks, the Mattermost catch-up, scheduled reports, crawls), over **SQLAlchemy models** in our own `foo` database. Both are Compose services built from one image, next to the company's systems, and publish no port: Mattermost and the source systems reach the app by its service name (D-68).
+All of our code runs as **one async FastAPI app** (four MCP servers mounted with fastmcp, the webhook routes, the two websocket listeners, `/coworker`) and **one Celery worker** on Redis (per-item sync tasks, the Mattermost catch-up, crawls), over **SQLAlchemy models** in our own `foo` database. Both are Compose services built from one image, next to the company's systems, and publish no port: Mattermost and the source systems reach the app by its service name (D-68).
 
 ## 3. Architecture
 
@@ -47,7 +54,7 @@ flowchart LR
     end
 
     guard -->|search| index
-    guard -->|"live access check,<br/>file ticket"| sources
+    guard -->|"live checks; writes as the asker:<br/>tickets, wiki pages, draft PRs"| sources
     sources["Gitea · BookStack<br/>Redmine · Mattermost"] -->|changes| sync
     sync --> index
 
@@ -56,9 +63,9 @@ flowchart LR
 
 | Layer | What it does | Who builds it |
 |---|---|---|
-| 1. Coworkers in Mattermost | a bot per coworker, triggers (DM, @mention), Approve/Reject | Agents plugin + our templates, provisioner and scheduler |
+| 1. Coworkers in Mattermost | a front door + team coworkers, triggers (DM, @mention), Approve/Reject, `/coworker` with capabilities, pause | Agents plugin + our templates, provisioner and form |
 | 2. Agent runtime | LLM tool loop, traces | Agents plugin, patched to send the channel to our tools |
-| 3. Tools | MCP servers; every call through the guard | us (thin Python servers) |
+| 3. Tools | four MCP servers (read and write); every call through the guard, every write through the same steps | us (thin Python servers) |
 | 4. Knowledge | connectors, hybrid index, ACLs, ownership graph, ranking, conflicts | us; most of the engineering, modelled on Glean |
 | 5. Governance and ops | denylist, owners, audit, limits, screening, sync health | us |
 
@@ -73,7 +80,7 @@ sequenceDiagram
     participant I as Index
     participant S as Source system
 
-    Lee->>P: DM @policy-helper "Is customer data still in us-east?"
+    Lee->>P: DM @assistant "Is customer data still in us-east?"
     P->>L: instructions + question + tool list
     L-->>P: call search_knowledge("customer data region")
     P->>G: tool call, user header + channel/bot in _meta
@@ -91,7 +98,11 @@ sequenceDiagram
 
 ## 4. Key decisions
 
-**Build the chat and agent layer on the Mattermost Agents plugin (D-19, T-01).** It was already installed and gives us bots, self-service agents, per-agent instructions and access lists, an Approve/Reject UI, per-user identity to MCP servers and traces. I first planned our own Python bot service (D-02) and dropped it after checking what the plugin does. We gave up control of the agent loop, per-coworker approval (it's per tool, server-wide) and scheduled triggers.
+**Build the chat and agent layer on the Mattermost Agents plugin (D-19, T-01).** It was already installed and gives us bots, self-service agents, per-agent instructions and access lists, an Approve/Reject UI, per-user identity to MCP servers and traces. I first planned our own Python bot service (D-02) and dropped it after checking what the plugin does. We gave up control of the agent loop, per-coworker approval (it's per tool, server-wide), scheduled triggers and handing a thread from one bot to another.
+
+**One front door that suggests specialists (D-77, T-77).** People shouldn't have to know which of many bots to ask. `@assistant` works everywhere; each template carries a `routing` line, and `find_coworker` lists the others with where they can be used, so the assistant says "ask @devops in #team-eng-checkout". It's a suggestion, not a hidden hand-off (the plugin can't pass a thread between bots): one extra message, but people always know which bot is acting.
+
+**Teams choose what their coworker can do (D-78, T-78).** `/coworker` offers one checkbox per write capability the starting template allows (tickets, wiki edits, pull requests), each off until ticked, with pickers that only list what the creator can see. The coworker is a database row (template + picks + ticks), never more than its template; new starting templates are YAML added by a reviewed PR.
 
 **Patch the plugin to send the channel (D-27, T-26).** The plugin tells MCP servers *who* is asking, not *where*. Without the channel, the audience rule could only be asked of the model, and the model's channel argument can be faked. About 30 lines of Go now put the channel, channel type, team, bot and requester in each tool call's `_meta`, set from the conversation, never from model output. Our servers refuse any call without it. The cost is a fork to rebuild per plugin release; the same change is meant as an upstream PR.
 
@@ -105,21 +116,23 @@ sequenceDiagram
 
 **An admin-owned denylist on top of source permissions (D-05, D-37, T-14, T-37).** The draft policy's channels are on by default; we recommend extras (the confidential People Ops book, Redmine `security` and `people` projects). It's applied at indexing, in every tool result, and calls from a denylisted channel are refused outright. It's one list (`DENYLIST` in [settings.py](src/foo_coworkers/settings.py)) because the policy has no owner yet: whoever ends up owning it gets a switch, not a code change.
 
-**Writes need approval and run once (D-06, D-35, T-15, T-35).** Reads run automatically; `create_ticket` asks the requester every time. The server computes the write key from (coworker, requester, channel, tool, arguments), so a retry can't file a second ticket. Untrusted text (chat, wiki, tickets) can never trigger a write by itself.
+**Every write follows the same steps, as the person asking (D-06, D-35, D-79 to D-82, T-15, T-35, T-79, T-82).** Reads run automatically; every write (`create_ticket`, `update_ticket`, `open_pull_request`, `comment_on_pull_request`, `update_page`, `create_page`) asks the requester to Accept, with the exact change in its arguments (ticket fields, the wiki text replaced, the files of the PR). It then runs with *their* rights: Gitea `Sudo` and Redmine switch-user, so the source decides; BookStack can't act as a user, so we check their edit right with the same rules we mirror for reads and write with the admin token (the page history shows Admin; the audit row and the reply name the person). The server computes a write key from (coworker, requester, channel, tool, arguments), so a retry can't write twice; the reply links what changed; undo stays in the source (pull requests are `WIP:` drafts a human merges, tickets keep their journal, pages their revisions). Untrusted text (chat, wiki, tickets) can never trigger a write by itself.
 
 **Ownership is evidence, not a single source of truth (D-13, D-33, D-48, D-49, D-56, T-10, T-49, T-56).** CODEOWNERS, READMEs, the service catalog and chat each add weighted, decaying evidence. A claim resting only on stale evidence (a dissolved team) ranks last, and if every claim is stale, `route_request` says "ownership unclear" and where to ask, instead of routing to a team that doesn't exist. People without repo access get the team from something they can see (the `team-eng-<service>` channel).
 
 **Show conflicts instead of picking a winner (D-14, D-32, D-47, D-55, T-11, T-55).** A chat thread that links a doc and says it's wrong flags the doc as disputed; wiki and repo runbooks are compared on a few concrete claims (restart command, credential location). The tool output leads with the newest source, so the model copies an order instead of choosing one.
 
-**Templates in git, pushed by a provisioner (D-15, D-28, D-42, T-18, T-42).** A coworker is a YAML file (owner, model, channels, tools, scope, schedule) whose instructions are a Langfuse prompt (D-75). Teams can also make one from a template with `/coworker` in Mattermost (D-71). `provision` creates or updates the agent through the plugin API and records its scope in our registry, which is how the guard knows what a bot may see. Reviewable, versioned and reproducible after a reset; console edits are overwritten.
+**Templates in git, pushed by a provisioner (D-15, D-42, D-85, T-18, T-42).** A coworker is a YAML file (owner, model, channels, tools, scope, routing line) whose instructions are a Langfuse prompt (D-75); `base_only` templates are starting points for `/coworker` with no bot of their own. Teams can also make one from a template with `/coworker` in Mattermost (D-71). `provision` creates or updates the agent through the plugin API and records its scope in our registry, which is how the guard knows what a bot may see. Reviewable, versioned and reproducible after a reset; console edits are overwritten.
 
 **Event-driven sync, with crawls as the safety net (D-11, D-57, D-58, T-06, T-57).** Webhooks from Gitea, BookStack and Redmine and the Mattermost websocket each queue a Celery task per item; the task fetches the item's current state (never trusting the payload) and updates the index. A page edit shows in answers within seconds. Incremental, full and identity crawls catch what events miss (BookStack and Redmine try once and never retry).
 
 **Code for guarantees, AI for detection (D-25, T-23).** See section 5.
 
-**The scheduler writes reports itself (D-40, D-43, T-40, T-43).** The plugin has no scheduled triggers, and an agent bot can't trigger itself. Our scheduler queries the index as the coworker and posts with a bot token minted for that post and revoked straight after. Follow-ups in the report's thread go through the plugin as normal.
+**No scheduled coworkers (D-83, T-83).** Nothing acts on its own: no unattended writes, and less code (an earlier weekly stale-runbook report and its scheduler are gone). Stale content is something you ask `@assistant` about; search results carry the staleness flag. Glean-style independent agents (their own scoped identity, an allowlist of background writes) are a production item.
 
-**One async app plus Celery, on standard frameworks (D-63, D-64, T-63, T-64).** Our services first ran as seven hand-started processes with plain synchronous code and a Postgres event queue. They now run as one FastAPI app (fastmcp servers mounted, webhooks as routes, listeners in its lifespan; dependencies through `Depends`) and a Celery worker on Redis with beat for the schedules, over SQLAlchemy 2 models that are also the schema. Gained: one thing to deploy, familiar building blocks, retries and scheduling from Celery. Gave up: more dependencies and a Redis container, harder-to-read async code, and the queue is no longer a table we can query and replay with SQL.
+**Owners can stop a coworker at once (D-84, T-84).** `/coworker pause <name>` (owner or admin) sets a flag the guard checks on every call; `resume` lifts it.
+
+**One async app plus Celery, on standard frameworks (D-63, D-64, T-63, T-64).** Our services first ran as seven hand-started processes with plain synchronous code and a Postgres event queue. They now run as one FastAPI app (fastmcp servers mounted, webhooks as routes, listeners in its lifespan; dependencies through `Depends`) and a Celery worker on Redis with beat for the sync schedules, over SQLAlchemy 2 models that are also the schema. Gained: one thing to deploy, familiar building blocks, retries and scheduling from Celery. Gave up: more dependencies and a Redis container, harder-to-read async code, and the queue is no longer a table we can query and replay with SQL.
 
 **Our own database for the index and state (D-29, D-76, T-76).** Index, ownership evidence, registry, audit, limits and caches live in a `foo` database. For the take-home it sits in the stack's one pgvector Postgres next to the customer's databases; in production it would be our own managed database.
 
@@ -165,13 +178,15 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 
 ## 7. How well it works, and what doesn't yet
 
-- **Tests and evals:** 187 tests; `evals run` 25/25 against the real index; the cases are Langfuse datasets and each run is a Langfuse experiment; live agent evals use substring checks plus Langfuse's LLM-as-judge on a per-case rubric (D-44, D-53, D-74).
+- **Tests and evals:** 213 tests; `evals run` 24/24 against the real index (one case per retired coworker remapped to its successor, the stale-report case archived); the cases are Langfuse datasets and each run is a Langfuse experiment; live agent evals use substring checks plus Langfuse's LLM-as-judge on a per-case rubric (D-44, D-53, D-74).
 - **Model behaviour is the weak spot.** On `gpt-5.4-nano`, the policy answer about data residency still tends to open with the stale us-east answer, even though the tool output now leads with the newer EU evidence. Moving the ordering into the tool (D-55) helped the tool, not yet the model.
 - **The LLM judge isn't calibrated** against human labels, so judge pass rates are indicative only.
 - **One close ranking** (a chat thread vs the stale runbook it disputes) shifts with the index's state; its test was removed as order-dependent, not root-caused.
 - **Classifier outage isn't designed for:** a tool call whose results hit the pre-filter fails while OpenAI is down (T-61).
 - **Matching people across systems** is by username and email; renames and duplicates (`ada.berg` vs `ada.berg2`) break it.
-- **The citation check only sees channel replies where the coworker's bot is a member.** `provision` adds each bot to the channels its template allows by name (`@it-helpdesk` to `#help-it`, D-66); coworkers usable everywhere (`@policy-helper`, `@who-owns`) are only checked in DMs and channels they are members of.
+- **The citation check only sees channel replies where the coworker's bot is a member.** `provision` adds each bot to the channels its template allows by name (`@it-helpdesk` to `#help-it`, `@devops` to every `team-eng-*` channel, D-66); `@assistant`, usable everywhere, is only checked in DMs and channels it is a member of.
+- **BookStack edits show Admin as the author** and rely on our copy of BookStack's permission rule (D-82); `page-update-own` isn't modelled, so owners who only have that right are refused.
+- **Routing costs an extra message:** the assistant names the coworker; the person asks again.
 
 ## 8. What changes in production
 
@@ -188,7 +203,9 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 - Hosted embeddings or a dedicated vector store once scale or retrieval evals need it (T-09).
 
 **Self-service for 300 teams**
-- An approval step, edit and delete for `/coworker`, and a cap per team (T-71).
+- An approval step for write capabilities, edit and delete for `/coworker`, and a cap per team (T-71, T-78).
+- Glean-style independent agents for proactive work (their own scoped identity, an allowlist of background writes, an inbox for runs waiting on a person) (T-83); a real hand-off between coworkers (T-77); per-coworker approval policies so high-volume desks can auto-approve low-risk writes (T-79).
+- BookStack writes with per-user tokens or OAuth, so the page history names the person (T-82).
 - Opt-in indexing per channel once the AI policy is agreed (T-16, T-34); a policy owner for the denylist (T-14).
 - Per-team token budgets on top of tool-call limits (T-59); coworker instructions reviewed before they get the `production` label, and exported to git in CI (T-75).
 
@@ -203,15 +220,15 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 
 Proposed order (each step shows one part of the design):
 
-1. **Permissions.** As `lee.kowalski` (engineer), DM `@policy-helper`: *"Where is customer data stored? Is it still us-east?"* Then the same as `ada.ali` (not an engineer). Same coworker, but each answer only cites what that person can open, because tools run as the person asking.
-2. **Conflicts.** The answer marks the 2024 "approved answer" page as stale and puts the 2026 support threads about EU customers beside it: it shows the disagreement instead of picking one. (On `gpt-5.4-nano` it still opens with the stale page; see section 7.)
-3. **Ownership.** `@who-owns` *"Who owns billing?"* as lee, then as ada. Lee gets `team-eng-billing` from CODEOWNERS, with the dissolved `team-atlas` shown as stale; ada, who has no Gitea access, gets the same team from a channel she can see.
-4. **Audience rule.** In `#help-it`, ask `@it-helpdesk` about the VPN after a macOS update. The answer only uses what the whole channel can see (here the IT wiki's VPN page) and says where to file a ticket.
-5. **Restricted data.** Ask `@policy-helper` for salary bands from the People Ops confidential book: nothing comes back, whoever asks.
-6. **Live sync.** Edit a BookStack page, ask again: the answer changes within seconds.
-7. **Security.** A post with an injected instruction is withheld (its link stays). A made-up link in a reply gets flagged in the thread.
-8. **Scheduled coworker.** The `@runbook-flagger` report; ask a follow-up in its thread.
-9. **Add a coworker.** As lee, type `/coworker`, start from `policy-helper`, pick the Finance book and project, submit, then DM the new coworker (D-71). The pickers only offer what lee can see. (Or copy a template file and run `provision`.)
-10. **Behind the scenes.** The audit table, and the Langfuse trace of one question above (D-73): one trace per turn, from the plugin's LLM calls through each tool call into our guard, showing what was found, held back for the audience, withheld by the screen, and what the classifier cost.
+1. **Front door and permissions.** As `lee.kowalski` (engineer), DM `@assistant`: *"Where is customer data stored? Is it still us-east?"* Then the same as `ada.ali` (not an engineer). Same coworker, but each answer only cites what that person can open, and shows the stale page beside the newer source instead of picking one.
+2. **Ownership.** `@assistant` *"Who owns billing?"* as ada: `team-eng-billing` from a channel she can see, with the dissolved `team-atlas` shown as stale.
+3. **Routing.** As lee, ask `@assistant` to open a pull request: it names `@devops` and where to use it (D-77).
+4. **A pull request, as the asker.** In `#team-eng-checkout`, `@devops` *"Open a pull request in foo/checkout that adds a short Retries section to the README"*. The Accept card shows the files; after Accept the reply links a `WIP:` draft authored by lee. The same as ada is refused: she has no Gitea account (D-80).
+5. **A wiki fix.** `@assistant`, as an engineer who can edit the handbook: *"The identity runbook still says to SSH to dc1, replace that step with kubectl rollout restart"*: Accept shows the exact find → replace; the page changes and a re-ask cites the new text (D-82).
+6. **Tickets.** In `#help-it`, `@it-helpdesk` *"File a ticket: my laptop won't charge"*, then *"add a note that I tried another charger and close it"* (D-81). In `#support-escalations`, a support agent asks `@support-escalation` to escalate a bug to eng: Redmine decides whether they may.
+7. **Audience rule and restricted data.** In `#help-it` the answer only uses what the whole channel can see; salary bands from the confidential book never come back, whoever asks.
+8. **A team makes its own.** As a Finance lead, `/coworker` → Service desk → pick the Finance book and project → tick "File and update tickets" → `@finance-desk` works at once (D-78). Then `/coworker pause finance-desk` (D-84).
+9. **Live sync and security.** Edit a BookStack page, ask again: the answer changes within seconds. A post with an injected instruction is withheld (its link stays); a made-up link in a reply gets flagged.
+10. **Behind the scenes.** The audit table (one row per call, writes with their result), and the Langfuse trace of one question (D-73).
 
-Steps 1 to 7 are scripted in `uv run python -m evals.demo` (scenarios 1–6 ask the questions of steps 1, 3, 4 and 5; 7–9 are steps 6 and 7, each undoing its change, D-65). Step 6 edits the *Parental Leave Policy* page (20 → 22 weeks) and puts its text back.
+`uv run python -m evals.demo` scripts the read-only steps (1–3, 7, 9), undoing each change it makes (D-65). The writes (4–6, 8) are clicked in Mattermost: they need a person to Accept.

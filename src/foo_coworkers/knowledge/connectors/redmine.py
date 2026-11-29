@@ -122,7 +122,7 @@ class Redmine:
             visibility=frozenset(visibility),
         )
 
-    async def check(self, doc_id: str, username: str | None) -> Check:
+    async def check(self, doc_id: str, username: str) -> Check:
         path = f"/issues/{doc_id.rsplit(':', 1)[1]}.json"
         response = await self.http.get(path)
         if response.status_code == 404:
@@ -131,7 +131,5 @@ class Redmine:
         project_id = response.json()["issue"]["project"]["id"]
         if project_id not in await self._indexable_projects():  # the projects now, not cached
             return "gone"
-        if username is None:
-            return "ok"
         as_user = await self.http.get(path, headers={"X-Redmine-Switch-User": username})
         return "ok" if as_user.status_code == 200 else "denied"

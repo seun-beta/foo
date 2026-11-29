@@ -1,6 +1,6 @@
 ---
 name: mcp-servers
-description: How to write, run, register and test our fastmcp servers (foo-knowledge, foo-redmine) mounted in the FastAPI app behind the Mattermost Agents plugin. Covers fastmcp patterns and dependency injection, how the requesting user and channel arrive and how to trust them, the guard every tool goes through, approval policies, and the change-and-check loop. Use when building or debugging any MCP tool.
+description: How to write, run, register and test our fastmcp servers (foo-knowledge, foo-redmine, foo-gitea, foo-bookstack) mounted in the FastAPI app behind the Mattermost Agents plugin. Covers fastmcp patterns and dependency injection, how the requesting user and channel arrive and how to trust them, the guard every tool goes through, approval policies, and the change-and-check loop. Use when building or debugging any MCP tool.
 ---
 
 # Our MCP servers
@@ -9,10 +9,18 @@ Why MCP: D-16. Identity: D-17. Audience rule: D-18. Channel in `_meta`: D-27. Wh
 
 | Server | Mounted at | Tools |
 |---|---|---|
-| `foo-knowledge` | `http://app:8790/knowledge/mcp` | `search_knowledge`, `find_conflicts`, `get_document`, `who_owns`, `route_request` (`auto_run_everywhere`) |
-| `foo-redmine` | `http://app:8790/redmine/mcp` | `create_ticket` (`ask`) |
+| `foo-knowledge` | `http://app:8790/knowledge/mcp` | `search_knowledge`, `find_conflicts`, `get_document`, `who_owns`, `route_request`, `find_coworker` (`auto_run_everywhere`) |
+| `foo-redmine` | `http://app:8790/redmine/mcp` | `create_ticket`, `update_ticket` (`ask`) |
+| `foo-gitea` | `http://app:8790/gitea/mcp` | `get_file`, `list_pull_requests`, `get_pull_request` (read); `open_pull_request`, `comment_on_pull_request` (`ask`) |
+| `foo-bookstack` | `http://app:8790/bookstack/mcp` | `update_page`, `create_page` (`ask`) |
 
-Read tools auto-run (the `_meta` check is the guard); write tools ask (D-06).
+Read tools auto-run (the `_meta` check is the guard); write tools ask (D-06). The policies live in `SERVERS` in `setup/mcp.py`; `tests/mcp/test_prompts.py` checks each server serves exactly its registered tools.
+
+## Write tools (D-79)
+- Every write: `check_target(call, denylist, source, container)` (scope, naming what it may use, then denylist), then `write_once(call, keys, system, write)` from `mcp/writes.py`: claims the write key (D-35), runs `write()`, returns `Written(text, url, doc_id, detail)`; a repeat returns "Already done: …", a `SourceRefusedError` releases the key and becomes "Refused by <system>: …". Result texts in `messages.py` carry a markdown link.
+- Acting as the asker: Redmine `X-Redmine-Switch-User` (412 = unknown login); Gitea `Sudo` (check the account first: `GET /users/<login>`; non-engineers have none); BookStack can't, so `BookStack.can(username, action, levels)` checks `update`/`create` with the rule the connector mirrors for `view`, and the admin token writes.
+- Gitea: branch `coworker/<coworker>/<key8>`, one `POST /repos/{repo}/contents` (ChangeFiles; an update needs the file's `sha`), then `POST /pulls` titled `WIP: …` (Gitea's draft). Links from `gitea_url`, not `html_url`. Gitea reads go through `Guard.visible` as `SearchHit`s with visibility `gitea:repo:<repo>`, so the audience rule and screening apply.
+- BookStack `update_page` edits `markdown` if the page has it, else `html`, by a find → replace that must match once.
 
 ## fastmcp (4.x on `mcp` 2.x)
 - `server = FastMCP("name", instructions=...)`, async tools with `@server.tool(description=...)`. Instructions and descriptions are Langfuse prompts `mcp/<server>/instructions` and `mcp/<server>/<tool>`: a new tool needs a seed in `llm_prompts/mcp.py` (`tests/mcp/test_prompts.py` checks them).
@@ -30,9 +38,9 @@ Read tools auto-run (the `_meta` check is the guard); write tools ask (D-06).
 
 ## The guard (`mcp/guard.py`)
 - Every tool runs inside `Guard.call(...)`: trusted context → coworker → rate limits → denylisted channel → tool body → audit row (`audit.tool_calls`).
-- Results pass `Guard.visible()` / `visible_claims()`: coworker scope, denylist, audience rule, then the security screen (injection or sensitive data → title and text replaced by a note, citation kept). Their URLs go into `call.links`, recorded for the citation check; a tool that makes a link itself (create_ticket) adds it.
+- Results pass `Guard.visible()` / `visible_claims()`: coworker scope, denylist, audience rule, then the security screen (injection or sensitive data → title and text replaced by a note, citation kept). Their URLs go into `call.links`, recorded for the citation check; a write sets its own (`Written.url`).
 - The screen's classifier needs `OPENAI_API_KEY`; if it fails, the tool call errors. Pre-scan the index: `uv run python -m foo_coworkers.security scan`.
-- **Citation listener** (app lifespan): one websocket per coworker bot; flags a reply whose links weren't returned to it (links in the agent's instructions or the thread's scheduled report count as given). It sees only channels the bot is in, so `provision` adds bots to their named channels. Bot tokens are revoked on SIGTERM; leftovers have description "citation check" (`GET /users/<bot>/tokens`).
+- **Citation listener** (app lifespan): one websocket per coworker bot; flags a reply whose links weren't returned to it (links in the agent's instructions or in non-LLM posts in the thread count as given). It sees only channels the bot is in, so `provision` adds bots to their named channels. Bot tokens are revoked on SIGTERM; leftovers have description "citation check" (`GET /users/<bot>/tokens`).
 
 ## Testing
 - Unit tests build `KnowledgeTools`/`RedmineTools` from `mcp/fakes.py` and `security.fakes.passing_checks()`; `fastmcp.Client(StreamableHttpTransport(url, headers=...))` with `call_tool(name, args, meta={...})` sends `_meta`; `await server.list_tools()` needs no HTTP.

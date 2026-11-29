@@ -60,6 +60,7 @@ async def test_rate_limit_refuses_and_is_audited(env: Parts) -> None:
         guard(env, SecurityChecks(Refuse(), PassScreen(), MemoryLinks())),
         FixedIndex([DOC]),
         FakeGraph({}),
+        StaticRegistry({}),
         8,
         "eng-all",
     )
@@ -75,6 +76,7 @@ async def test_search_results_are_screened_and_their_links_recorded(env: Parts) 
         guard(env, SecurityChecks(NoLimits(), MarkScreen(), links)),
         FixedIndex([DOC]),
         FakeGraph({}),
+        StaticRegistry({}),
         8,
         "eng-all",
     )
@@ -85,7 +87,9 @@ async def test_search_results_are_screened_and_their_links_recorded(env: Parts) 
 
 async def test_get_document_returns_the_screened_text(env: Parts) -> None:
     checks = SecurityChecks(NoLimits(), MarkScreen(), MemoryLinks())
-    tools = KnowledgeTools(guard(env, checks), FixedIndex([DOC]), FakeGraph({}), 8, "eng-all")
+    tools = KnowledgeTools(
+        guard(env, checks), FixedIndex([DOC]), FakeGraph({}), StaticRegistry({}), 8, "eng-all"
+    )
     assert json.loads(await tools.get_document(headers(), meta(), "doc"))["title"] == "screened"
 
 
@@ -94,7 +98,12 @@ async def test_ownership_evidence_is_screened_and_recorded(env: Parts) -> None:
     graph = FakeGraph({"billing": [OwnerClaim("billing", "team-billing", (evidence,), 0.5)]})
     links = MemoryLinks()
     tools = KnowledgeTools(
-        guard(env, SecurityChecks(NoLimits(), MarkScreen(), links)), FixedIndex([]), graph, 8, "eng-all"
+        guard(env, SecurityChecks(NoLimits(), MarkScreen(), links)),
+        FixedIndex([]),
+        graph,
+        StaticRegistry({}),
+        8,
+        "eng-all",
     )
     result = json.loads(await tools.who_owns(headers(), meta(), "billing"))
     assert result["claims"][0]["evidence"][0]["detail"] == "screened"
@@ -119,6 +128,7 @@ async def test_refused_calls_record_no_links(env: Parts) -> None:
         guard(env, SecurityChecks(NoLimits(), PassScreen(), links)),
         FixedIndex([DOC]),
         FakeGraph({}),
+        StaticRegistry({}),
         8,
         "eng-all",
     )

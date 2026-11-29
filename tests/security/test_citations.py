@@ -82,7 +82,7 @@ async def test_reply_in_skips_what_is_not_an_llm_reply() -> None:
     assert reply_in(BOT, event("hi", name="typing")) is None
     assert reply_in(BOT, event("hi", user_id=LEE)) is None  # a person's post
     assert reply_in(BOT, event("")) is None  # the empty post before a tool call
-    assert reply_in(BOT, event("hi", props={})) is None  # the scheduler's report: no requester
+    assert reply_in(BOT, event("hi", props={})) is None  # a bot post with no requester
     assert reply_in(BOT, event("hi", props={REQUESTER_PROP: LEE, FLAG_PROP: True})) is None  # our flag
 
 
@@ -155,7 +155,7 @@ class ThreadAdmin(Mattermost):
         return {"posts": {str(index): post for index, post in enumerate(posts)}}
 
 
-async def test_people_and_scheduled_reports_give_links_llm_replies_and_flags_dont() -> None:
+async def test_people_and_bot_posts_give_links_llm_replies_and_flags_dont() -> None:
     messages = await AdminReader(ThreadAdmin()).given_messages("root")
     assert [link for message in messages for link in links_in(message)] == [
         "http://people.example/a",

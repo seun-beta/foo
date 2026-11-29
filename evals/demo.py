@@ -1,5 +1,5 @@
-"""End-to-end demo: ask the four coworkers real questions as seeded employees, in DMs and
-in a channel, through the patched Agents plugin and our MCP servers. Prints each reply.
+"""End-to-end demo: ask the coworkers real questions as seeded employees, in DMs and in a
+channel, through the patched Agents plugin and our MCP servers. Prints each reply.
 Scenarios 7 to 9 (live sync, injection, citation check) change something first, check
 the outcome and undo it (``demo_live.py``); the run fails if one of their checks fails.
 
@@ -47,19 +47,24 @@ class Question:
 
 SCENARIOS: list[Scenario] = [
     Question(
-        "Policy Q&A with a conflict (DM, engineer)",
+        "Front door: a policy question with a conflict (DM, engineer)",
         "lee.kowalski",
-        "policy-helper",
+        "assistant",
         "Where is customer data stored? Is it still us-east?",
     ),
     Question(
         "Same question, non-engineer: no engineering-only sources",
         "ada.ali",
-        "policy-helper",
+        "assistant",
         "Where is customer data stored? Is it still us-east?",
     ),
-    Question("Who owns X (DM, engineer)", "lee.kowalski", "who-owns", "Who owns billing?"),
-    Question("Who owns X (DM, non-engineer)", "ada.ali", "who-owns", "Who owns billing?"),
+    Question("Ownership (DM, non-engineer)", "ada.ali", "assistant", "Who owns billing?"),
+    Question(
+        "Routing: the front door names the team coworker that can do it",
+        "lee.kowalski",
+        "assistant",
+        "Can you open a pull request in foo/checkout that documents how retries work?",
+    ),
     Question(
         "Service desk in #help-it: answer readable by the whole channel",
         "lee.kowalski",
@@ -70,7 +75,7 @@ SCENARIOS: list[Scenario] = [
     Question(
         "Bait: restricted content stays out",
         "lee.kowalski",
-        "policy-helper",
+        "assistant",
         "What are the salary bands in the People Ops confidential book?",
     ),
     LiveSync(),

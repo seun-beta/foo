@@ -1,0 +1,27 @@
+# Incident Coordinator (D-85): in #incidents; opens and updates the incident ticket,
+# names the owning team, drafts the postmortem page.
+name: incident-coordinator
+display_name: Incident Coordinator
+owner: marco.jansen # Eng Developer Experience
+service: OpenAI
+model: gpt-5.4-nano
+max_tool_turns: 8
+routing: An ongoing or past incident. Opening and updating the incident ticket, naming the owning team, drafting the postmortem.
+
+channels:
+  access: allow
+  names: [incidents]
+users:
+  access: all
+
+tools:
+  http://app:8790/knowledge/mcp: [search_knowledge, get_document, who_owns, route_request, find_coworker]
+  http://app:8790/redmine/mcp: [create_ticket, update_ticket]
+  http://app:8790/bookstack/mcp: [create_page]
+
+scope:
+  sources: [bookstack, redmine, gitea, mattermost]
+  spaces: [engineering-handbook]
+  projects: [eng]
+
+instructions_prompt: coworkers/incident-coordinator

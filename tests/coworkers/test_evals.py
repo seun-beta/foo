@@ -48,9 +48,6 @@ class FakeIndex:
     async def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         return []
 
-    async def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
-        return []
-
     async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         raise KeyError(doc_id)
 
@@ -81,7 +78,7 @@ WIKI = "http://localhost:6875/books/engineering-handbook/page/runbook-identity"
 REPO = "http://localhost:3000/foo/identity/src/branch/main/docs/credentials.md"
 CONFLICT_INPUT: Case = {
     "kind": "conflict",
-    "coworker": "runbook-flagger",
+    "coworker": "devops",
     "user": "lee.kowalski",
     "topic": "t",
 }

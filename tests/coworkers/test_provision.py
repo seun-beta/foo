@@ -4,7 +4,7 @@ import pytest
 
 from foo_coworkers.coworkers import templates
 from foo_coworkers.coworkers.mattermost import Mattermost
-from foo_coworkers.coworkers.provision import Provisioner, agent_body, channels_to_join, match_channels
+from foo_coworkers.coworkers.provision import Provisioner, agent_body, channels_to_join, match_channels, where
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import Sessions
 from foo_coworkers.settings import get_settings
@@ -31,9 +31,15 @@ def test_match_channels_refuses_a_name_that_matches_nothing() -> None:
 def test_only_a_coworker_allowed_in_named_channels_joins_them() -> None:
     joins = {
         path.stem: [channel["id"] for channel in channels_to_join(templates.load(path), CHANNELS)]
-        for path in (TEMPLATES / "it-helpdesk.yaml", TEMPLATES / "policy-helper.yaml")
+        for path in (TEMPLATES / "it-helpdesk.yaml", TEMPLATES / "assistant.yaml")
     }
-    assert joins == {"it-helpdesk": ["c4"], "policy-helper": []}  # allow [help-it]; block [payroll, ...]
+    assert joins == {"it-helpdesk": ["c4"], "assistant": []}  # allow [help-it]; block [payroll, ...]
+
+
+def test_where_says_where_a_coworker_can_be_used() -> None:
+    assert where(templates.AccessRule("allow", ("help-it", "team-eng-*"))) == "~help-it, ~team-eng-*"
+    assert where(templates.AccessRule("block", ("payroll",))) == "anywhere except restricted channels"
+    assert where(templates.AccessRule("all")) == "anywhere"
 
 
 def test_agent_body_maps_template_to_plugin_fields() -> None:
@@ -97,3 +103,8 @@ async def test_provision_creates_then_updates_and_records_the_bot(sessions: Sess
     assert ("POST", "/teams/t1/members") in mm.calls
     config = await registry.by_bot_user_id("b1")
     assert (config.name, config.owner, config.scope) == ("it-helpdesk", "luca.petrov", template.scope)
+    assert (config.display_name, config.routing, config.where) == (
+        "IT Helpdesk",
+        template.routing,
+        "~help-it",
+    )

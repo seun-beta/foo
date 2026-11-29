@@ -37,7 +37,8 @@ def command_body(team_id: str, trigger: str, url: str) -> dict[str, Any]:
         "display_name": "Coworker",
         "description": "Create an agentic coworker for your team from a template",
         "auto_complete": True,
-        "auto_complete_desc": "Create a coworker from a template",
+        "auto_complete_desc": "Create a coworker from a template, or pause or resume one you own",
+        "auto_complete_hint": "[pause|resume <name>]",
     }
 
 

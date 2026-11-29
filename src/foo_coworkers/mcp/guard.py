@@ -2,7 +2,7 @@
 
 1. Trusted context (D-17, D-27): shared secret, ``X-Mattermost-UserID`` and the
    ``com.mattermost/*`` keys in ``_meta``. Missing or inconsistent → refuse.
-2. The coworker, from ``bot_user_id`` through the registry (D-04). Unknown bot → refuse.
+2. The coworker, from ``bot_user_id`` through the registry (D-04). Unknown or paused (D-84) → refuse.
 3. Rate limits and budgets for the requester and the coworker (D-59).
 4. The conversation's own channel must not be on the denylist (D-05).
 5. Results: inside the coworker's scope, not on the denylist, and readable by everyone
@@ -135,6 +135,9 @@ class Guard:
         except KeyError:
             await self._record(tool, ctx, arguments, "refused", "unknown coworker bot")
             raise RefusedError(messages.UNKNOWN_COWORKER) from None
+        if coworker.paused:
+            await self._record(tool, ctx, arguments, "refused", "coworker paused")
+            raise RefusedError(messages.PAUSED.format(name=coworker.name))
         call = Call(tool, ctx, coworker, arguments)
         with tracing.span(
             tool, ctx=ctx, tags=[coworker.name], as_type="tool", metadata={"coworker": coworker.name}

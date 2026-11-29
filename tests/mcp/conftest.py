@@ -23,8 +23,13 @@ COWORKER = CoworkerConfig(
     bot_user_id=BOT,
     owner="lee.kowalski",
     scope=Scope(
-        sources=frozenset({"bookstack", "redmine"}), projects=frozenset({"eng", "it", "legal", "people"})
+        sources=frozenset({"bookstack", "redmine", "gitea"}),
+        projects=frozenset({"eng", "it", "legal", "people"}),
+        repos=frozenset({"foo/billing"}),
     ),
+    display_name="Probe",
+    routing="Tests.",
+    where="anywhere",
 )
 
 
@@ -88,13 +93,16 @@ def env() -> Env:
         },
     )
     audit = MemoryAudit()
-    guard = Guard(
+    return Env(make_guard(access, audit, COWORKER), access, audit)
+
+
+def make_guard(access: FakeAccess, audit: MemoryAudit, *coworkers: CoworkerConfig) -> Guard:
+    return Guard(
         secret=SECRET,
-        registry=StaticRegistry({BOT: COWORKER}),
+        registry=StaticRegistry({coworker.bot_user_id: coworker for coworker in coworkers}),
         access=access,
         denylist=get_settings().denylist,
         directory=FakeDirectory(),
         audit=audit,
         security=passing_checks(),
     )
-    return Env(guard, access, audit)

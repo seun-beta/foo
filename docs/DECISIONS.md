@@ -1,15 +1,15 @@
 # Design decisions
 
 Status: **Accepted** (agreed with the user) · **Proposed** (recommended, not yet confirmed) · **Superseded by D-NN**.
-IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's trade-off is in `docs/TRADEOFFS.md` (the T-NN listed in its row there). Verification details are in git history. Entries are grouped by layer; a new one takes the next free number (D-77), goes in its section and gets a row in both tables.
+IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's trade-off is in `docs/TRADEOFFS.md` (the T-NN listed in its row there). Verification details are in git history. Entries are grouped by layer; a new one takes the next free number (D-86), goes in its section and gets a row in both tables.
 
 ## At a glance
 
 | Layer | What it is | Who builds it | Decisions |
 |---|---|---|---|
-| 1. Coworkers in Mattermost | one bot per coworker, triggers, approve/reject, `/coworker` | Agents plugin + our templates, provisioner, scheduler | D-03, D-15, D-19, D-42, D-71 |
+| 1. Coworkers in Mattermost | one front door + team coworkers, approve/reject, `/coworker` with capabilities, pause | Agents plugin + our templates, provisioner, form | D-03, D-15, D-19, D-42, D-71, D-77, D-78, D-84, D-85 |
 | 2. Agent runtime | LLM tool loop, traces | Agents plugin + our patch (channel and trace context in `_meta`) | D-19, D-27, D-73 |
-| 3. Tools | two MCP servers; every call through the guard | us | D-04, D-06, D-16 to D-18, D-35 to D-37 |
+| 3. Tools | four MCP servers (knowledge, Redmine, Gitea, BookStack); every call through the guard | us | D-04, D-06, D-16 to D-18, D-35 to D-37, D-79 to D-82 |
 | 4. Knowledge | connectors, hybrid index, ACLs, ownership, ranking, conflicts, sync | us (modelled on Glean) | D-07 to D-14, D-30 to D-34, D-45 to D-49, D-55 to D-58 |
 | 5. Governance, security, ops | denylist, audit, limits, screening, citation check, tracing, evals | us | D-05, D-23 to D-25, D-39, D-59 to D-62, D-73 to D-75 |
 
@@ -42,7 +42,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-25 | Code enforces, AI detects | Proposed |
 | D-26 | Clean, production-ready code | Accepted; stack rule replaced by D-64 |
 | D-27 | Plugin patch sends the channel in `_meta` | Accepted |
-| D-28 | Four coworker templates | Accepted |
+| D-28 | Four coworker templates | Superseded by D-77 |
 | D-29 | Our own database | Accepted; amended by D-76 |
 | D-30 | What we index; ACLs mirror each source | Proposed |
 | D-31 | RRF ranking; signals nudge, never bury | Proposed |
@@ -50,21 +50,21 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-33 | Ownership evidence scoring | Proposed |
 | D-34 | Live check per result; index every non-restricted channel | Proposed |
 | D-35 | Server-computed write key | Proposed |
-| D-36 | Own thin Redmine write server; no Gitea server | Proposed |
+| D-36 | Own thin Redmine write server; no Gitea server | Proposed; amended by D-80 |
 | D-37 | Refuse calls from a denylisted channel | Proposed |
 | D-38 | MCP servers on host loopback | Superseded by D-68 |
 | D-39 | Audit row per tool call | Proposed |
-| D-40 | Scheduler writes reports itself | Proposed |
+| D-40 | Scheduler writes reports itself | Superseded by D-83 |
 | D-41 | Langfuse + OTel collector for plugin spans | Proposed; amended by D-73 |
 | D-42 | Templates as YAML in git, provisioned via API | Proposed |
-| D-43 | Bot token minted per scheduled post | Proposed |
+| D-43 | Bot token minted per scheduled post | Superseded by D-83 |
 | D-44 | Deterministic eval checks | Proposed; amended by D-74 |
-| D-45 | Stale reports list every stale item | Proposed |
+| D-45 | Stale reports list every stale item | Superseded by D-83 |
 | D-46 | At most two near-duplicates per result list | Proposed |
 | D-47 | Wiki vs repo runbook claim comparison | Proposed |
 | D-48 | Team channel as visible ownership evidence | Proposed |
 | D-49 | Stale-only claims rank last | Proposed |
-| D-50 | Runbook flagger scope includes chat | Proposed |
+| D-50 | Runbook flagger scope includes chat | Superseded by D-83 |
 | D-51 | Evals name the expected document and requester | Proposed |
 | D-52 | Instructions: newest source first | Proposed |
 | D-53 | LLM judge on live agent cases | Proposed; amended by D-74 |
@@ -85,12 +85,21 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-68 | Compose services, no published port; two URLs per system | Proposed |
 | D-69 | Flower for Celery | Proposed |
 | D-70 | Every secret in one `.env` | Accepted |
-| D-71 | `/coworker` slash command and form | Proposed |
-| D-72 | Links in a thread's scheduled report count as given | Proposed |
+| D-71 | `/coworker` slash command and form | Proposed; amended by D-78 |
+| D-72 | Links in a thread's scheduled report count as given | Superseded by D-83 |
 | D-73 | One Langfuse trace per turn | Proposed |
 | D-74 | Evals as Langfuse experiments | Proposed |
 | D-75 | LLM prompts in Langfuse | Proposed |
 | D-76 | Cleanup: one Postgres, settings in Python, setup CLI | Accepted |
+| D-77 | Front-door `@assistant` + team coworkers; routing as a suggestion | Proposed |
+| D-78 | Capabilities chosen in `/coworker`; writes off by default | Proposed |
+| D-79 | One write contract: exact-change Accept, your rights, link, undo | Proposed |
+| D-80 | Gitea tools: draft PRs and comments as the requester | Proposed |
+| D-81 | Redmine `update_ticket` | Proposed |
+| D-82 | BookStack page edits: rights checked by us, admin token | Proposed |
+| D-83 | No scheduled coworkers | Proposed |
+| D-84 | Owner pause | Proposed |
+| D-85 | Starter agents and form-only base templates | Proposed |
 
 ---
 
@@ -104,7 +113,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-04 Requester's rights AND coworker's scope.** An item is used only if it is inside the coworker's configured scope **and** the requester can open it in the source. Stops the confused deputy. Enforced by D-12, D-17, D-18. *Production:* a central policy engine.
 
-**D-05 Admin-owned denylist.** Not in TASK.md: it comes from the seeded *Acceptable Use of AI Tools (DRAFT)* page (unapproved, no owner), which names restricted **channels** only. On by default: `payroll`, `hr-cases`, `security-private`, `exec-private`, `team-exec-*`. Our recommended extras: `team-fin-payroll`, `team-people-employee-relations`, the *People Ops - Confidential* book, Redmine `security` and `people`. One list (`DENYLIST` in `settings.py`), applied at indexing, in every tool result and to calls from a denylisted channel (D-37); teams can't override it. Configurable because the policy has no owner yet: whoever owns it gets a switch, not a code change.
+**D-05 Admin-owned denylist.** Not in TASK.md, and not a requirement: it is **our** safe default. The seeded *Acceptable Use of AI Tools (DRAFT)* page (unapproved, no owner) is customer content, not a spec; it only gave us the channel names. On by default: `payroll`, `hr-cases`, `security-private`, `exec-private`, `team-exec-*`. Our recommended extras: `team-fin-payroll`, `team-people-employee-relations`, the *People Ops - Confidential* book, Redmine `security` and `people`. One list (`DENYLIST` in `settings.py`), applied at indexing, in every tool result and to calls from a denylisted channel (D-37); teams can't override it. Configurable because the policy has no owner yet: whoever owns it gets a switch, not a code change.
 
 **D-06 Writes need approval.** Reads auto-run; writes need Accept from the requester (`ask`). Every coworker has a named owner and every call is audited. Untrusted content can never trigger a write by itself. The plugin sets approval per tool server-wide, not per coworker.
 
@@ -120,7 +129,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-26 Clean code.** Typed Python, small modules per layer, settings in one place, tests, no secrets in the repo; only code that's been run and believed correct. The "no frameworks" part is replaced by D-64.
 
-**D-28 Four coworker templates.** `policy-helper` (Q&A that shows conflicts), `who-owns` (ownership and routing), `it-helpdesk` (service desk in `#help-it`, audience rule), `runbook-flagger` (weekly stale-runbook report, needs our scheduler). Together they exercise every layer.
+**D-28 Four coworker templates.** *Superseded by D-77.* `policy-helper` (Q&A that shows conflicts), `who-owns` (ownership and routing), `it-helpdesk` (service desk in `#help-it`, audience rule, files tickets with `create_ticket` after Accept), `runbook-flagger` (weekly stale-runbook report, needs our scheduler). Together they exercise every layer.
 
 ## Knowledge layer
 
@@ -150,7 +159,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-34 Live check per result; index every non-restricted channel.** Every search hit and `get_document` is re-checked in its source before it's returned (Gitea and Redmine as the user; Mattermost by membership; BookStack by roles). Gone → deleted from the index; denied → dropped. Ownership evidence is ACL-filtered, not live-checked. The first build indexes every non-restricted channel, not only opted-in ones, because the traps live in ~100 team channels; opt-in is a one-line filter.
 
-**D-45 Stale reports list every stale item.** The flagger uses `KnowledgeIndex.stale()` (every stale item in scope, oldest first), not search: search's top-50 cut missed 2 of the 7 dc1 runbooks.
+**D-45 Stale reports list every stale item.** *Superseded by D-83.* The flagger uses `KnowledgeIndex.stale()` (every stale item in scope, oldest first), not search: search's top-50 cut missed 2 of the 7 dc1 runbooks.
 
 **D-46 Result diversity.** A candidate is skipped once two near-duplicates (same title words, or ≥70% word overlap in one container) are already in the list. The canonical SaaS page went from 33rd to 5th. Known miss: repeats across channels whose titles differ by a number ("conference ticket over $<amount>") still bury the expense policy.
 
@@ -184,7 +193,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-35 Server-computed write key.** SHA-256 of (bot, requester, channel, tool, arguments), claimed in `audit.write_keys` before writing: a repeat returns the earlier result ("Already filed: #N"), a failure releases the key. Over: a model-supplied key (it can drop or reuse it).
 
-**D-36 Own thin Redmine server; no Gitea server.** `jztan/redmine-mcp-server` works per user but takes a login (the plugin sends an id), applies none of our guard, and exposes 57 tools; `gitea-mcp` is per-user only in OAuth mode. So one tool of ours, `create_ticket`, with the same guard; Gitea is read through the index. *Revisit:* when a template needs many tools, wrap a reused server in a proxy that runs our guard.
+**D-36 Own thin Redmine server; no Gitea server.** `jztan/redmine-mcp-server` works per user but takes a login (the plugin sends an id), applies none of our guard, and exposes 57 tools; `gitea-mcp` is per-user only in OAuth mode. So one tool of ours, `create_ticket`, with the same guard; Gitea is read through the index. *Revisit:* when a template needs many tools, wrap a reused server in a proxy that runs our guard. *Amended by D-80:* Gitea now has a thin write server of ours too.
 
 **D-37 Refuse calls from a denylisted channel.** Agent channel lists can be changed by agent owners; this check can't. Results from denylisted containers are dropped too.
 
@@ -204,15 +213,23 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-67 Links in instructions count as given.** The listener reads each agent's instructions at start and allows their links (the it-helpdesk ticket form was being flagged).
 
-**D-72 Links in a thread's scheduled report count as given.** A reply may repeat links from people's posts and from the scheduler's report in its thread, but not from earlier LLM replies (a made-up link can't vouch for itself).
+**D-72 Links in a thread's scheduled report count as given.** *Superseded by D-83.* A reply may repeat links from people's posts and from the scheduler's report in its thread, but not from earlier LLM replies (a made-up link can't vouch for itself).
 
-## Coworkers, scheduling, operations
+**D-79 One write contract.** Every write tool, in every system, follows the same steps: (1) Accept card with the exact change in its arguments (ticket fields, wiki find → replace, PR files); (2) runs with the requester's rights, so a coworker can never do what the person couldn't; (3) the reply links the result as `[title](url)`; (4) undo stays in the source system (draft PRs a person merges, ticket journals, wiki revisions). Server-computed write key (D-35) on all of them.
 
-**D-40 Scheduler writes reports itself.** The plugin has no cron, and `activate_ai` can't make an agent trigger itself. So our scheduler queries the index as the coworker (scope + target channel's audience) and posts as its bot; a run key per period prevents double posts. Follow-ups in the thread go through the plugin. Gave up: no LLM prose in the report.
+**D-80 Gitea tools as the requester.** Our thin `foo-gitea` server (`/gitea/mcp`): `get_file`, `list_pull_requests`, `get_pull_request` (read, live, audience rule from the repo's ACL principals) and `open_pull_request` (one ChangeFiles call on a new `coworker/<bot>/<key>` branch, PR against the default branch, title `WIP:` = Gitea's draft) and `comment_on_pull_request` (`ask`). Admin Basic auth + `Sudo: <login>`, so Gitea's own permissions decide; no Gitea account → refused. Over the official `gitea-mcp`: per-user only via OAuth, none of our guard (same reasoning as D-36).
+
+**D-81 Redmine `update_ticket`.** Notes, status (by name) and assignee (by login) on an issue, as the requester via `X-Redmine-Switch-User`; the issue is fetched as them first (proves they can see it, gives the project for scope and denylist). Redmine's roles decide; a 403/422 is returned as a refusal.
+
+**D-82 BookStack page edits.** BookStack has no act-as-user header, so `foo-bookstack` (`/bookstack/mcp`) checks the requester's `update`/`create` right itself, with the same role rules the connector mirrors for view (nearest entity permission, then fallback, then `page-<action>-all`), and writes with the admin token. `update_page` is a find → replace that must match exactly once (the Accept card shows the change; it can't rewrite a page); `create_page` makes a page in a book or chapter. Gave up: the revision author is Admin (the requester is in our audit row and the reply), and our code, not BookStack, decides. *Production:* per-user tokens or OAuth.
+
+## Coworkers and operations
+
+**D-40 Scheduler writes reports itself.** *Superseded by D-83.* The plugin has no cron, and `activate_ai` can't make an agent trigger itself. So our scheduler queries the index as the coworker (scope + target channel's audience) and posts as its bot; a run key per period prevents double posts. Follow-ups in the thread go through the plugin. Gave up: no LLM prose in the report.
 
 **D-42 Templates as YAML in git.** `templates/<name>.yaml` (instructions prompt, model, tools, channels, owner, scope, schedule). `provision` creates or updates agents through the plugin API (idempotent, fails if a channel name matches nothing) and records scope and owner in `coworkers.coworkers`, the registry the guard reads. Over: the plugin's export/import (drops model, access rules, our scope). Console edits are overwritten.
 
-**D-43 Bot token per scheduled post.** Admin mints a token for the bot, posts, revokes it in `finally`. No bot secret stored. *Production:* a scoped service identity or a server plugin.
+**D-43 Bot token per scheduled post.** *Superseded by D-83.* Admin mints a token for the bot, posts, revokes it in `finally`. No bot secret stored. *Production:* a scoped service identity or a server plugin.
 
 **D-63 One FastAPI app.** Seven hand-started processes became one app: both MCP servers mounted, webhook and `/coworker` routes, the two websocket listeners in its lifespan. Background work moved to Celery (D-64).
 
@@ -226,6 +243,16 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-71 `/coworker` slash command.** A team creates a coworker from a base template in a Mattermost dialog: name, where it can be used, and pickers (books, projects, channels) filled with only what the requester can read, minus the denylist, re-checked on submit. Runs the same `provision`; form-made coworkers live in `coworkers.form_templates`. The dialog `state` is HMAC-signed (submissions carry no command token). Create only, no approval step yet. *Production:* approval, edit and delete, per-team templates.
 
+**D-77 Front door + team coworkers.** One `@assistant` everywhere (except denylisted channels) answers, files and updates tickets and edits pages; teams run their own coworkers where they work. Each template has a `routing` line; `find_coworker` returns those usable in the channel, and the assistant **suggests** one ("@devops can open that PR here"). Over a hidden hand-off (the plugin can't pass a thread between bots): one extra message, but people always know which bot acts. Modelled on Glean's Assistant routing to agents. Requirements come from TASK.md, not from the seed data: the seeded content (draft policy, stale runbooks, ownership arguments) is demo and eval material.
+
+**D-78 Capabilities in `/coworker`.** The form gains "What can it do?": one checkbox per capability (tickets, wiki edits, PRs), each with a picker filtered to what the creator can see; writes are off unless the base template's `capabilities` pre-tick them; a form coworker's tools are the ticked capabilities limited to its base template's tools. No YAML is written: the coworker is a `coworkers.form_templates` row. New base templates are YAML in git, added by a reviewed PR.
+
+**D-83 No scheduled coworkers.** The user's call: nothing acts on its own; stale content is something people ask `@assistant` about (search results carry the staleness flag). The scheduler, its Celery task, `schedule:` and `CallContext.scheduled` are gone. *Production:* Glean-style independent agents (their own scoped identity, an allowlist of background writes, an inbox for blocked runs).
+
+**D-84 Owner pause.** `/coworker pause|resume <name>` (owner or admin) sets `paused` on the registry row; the guard refuses every call from a paused coworker. Glean's emergency stop.
+
+**D-85 Starter agents.** Files: `assistant`, `devops`, `it-helpdesk`, `incident-coordinator`, `support-escalation`, `pr-helper`; plus `service-desk` and `team-assistant` with `base_only: true` (not provisioned, only offered in `/coworker`). Department desks are made with the form, not shipped.
+
 ## Observability and evals
 
 **D-23 Langfuse, self-hosted.** Traces contain company data, so they stay local. *Production:* a company-approved hosted option or redaction.
@@ -236,7 +263,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-44 Deterministic eval checks.** Substring and URL checks per case, scored in Langfuse. *Amended by D-74.*
 
-**D-50 Flagger scope includes chat.** The "dc1 is gone" threads are the conflict evidence; the audience rule still applies.
+**D-50 Flagger scope includes chat.** *Superseded by D-83.* The "dc1 is gone" threads are the conflict evidence; the audience rule still applies.
 
 **D-51 Evals name what they expect.** Conflict cases list the expected URLs (in one conflict) and forbidden URLs (ACL leaks); ownership cases name the requester and the stale owner.
 

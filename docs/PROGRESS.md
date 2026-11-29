@@ -1,22 +1,23 @@
 # Progress
-_Last updated: 2026-11-29 · session 10_
+_Last updated: 2026-11-29 · session 11_
 
 ## Current state
-Everything runs from `docker compose -p takehome up -d --wait` on one pgvector Postgres, plus Langfuse in its own project (D-76). 187 tests pass in ~110 s; ruff and mypy clean (session 9). Session 10 only touched docs and skills: skills pruned to the current system, `docs/` trimmed from 185 KB to 54 KB, and a one-page write-up added (`ONE_PAGER.md`). **Neither the session 9 cleanup (D-76) nor this session is committed yet.**
+Session 11 turned four Q&A bots into **coworkers that do work, set up by teams** (D-77 to D-85, all Proposed): front-door `@assistant` + `@devops`, `@pr-helper`, `@incident-coordinator`, `@support-escalation`, `@it-helpdesk`; base-only `service-desk`, `team-assistant`; four MCP servers (knowledge + Redmine, Gitea, BookStack writes, one write contract in `mcp/writes.py`); `/coworker` capabilities + repos picker; `/coworker pause|resume`; scheduler removed. Stack re-set up (foo-db reset, full crawl, provisioned, old agents deleted). ruff/mypy clean, **213 tests pass, offline evals 24/24**. **Nothing from session 11 is committed.**
 
 ## Done
-- Session 10 (docs only): skills rewritten without history or stale paths (`dev-workflow`, `foo-env`, `mattermost-agents`, `mcp-servers`; `glean-reference` "For us" lines now say what was built; `foo-data-map` dates stripped). `DECISIONS.md` condensed and grouped by layer (IDs and statuses unchanged), `TRADEOFFS.md` as tables per section, `WORKSTREAMS.md` rules brought up to date, `ROUND4_BRIEF.md` deleted. `DESIGN.md` stale facts fixed (Celery not a Postgres queue, Langfuse instructions, shared Postgres, 187 tests, `/coworker` built). New `ONE_PAGER.md` (architecture, decisions, trade-offs, production), linked from README and DESIGN.
-- Session 9 (code, D-76): one Postgres; settings values in `settings.py`; tool-result texts as Python constants; `python -m foo_coworkers.setup <step>` replaces `scripts/`; `.env` 38 → 28 entries; concurrent crawl and live checks; Gitea link bug fixed (links built from `gitea_url`); stack re-seeded and set up again.
+- Session 11: plan agreed with the user (product view: platform + starter templates, requirements from TASK.md not the seed); code above; prompts seeded and four updated in Langfuse; eval items remapped to new coworker names (stale_list case archived, scope case → it-helpdesk); README, DESIGN, ONE_PAGER, skills, DECISIONS, TRADEOFFS updated.
+- Verified live: `@assistant` answers with markdown links; `find_coworker` routes; `@devops` read `foo/checkout` README and opened draft PR `foo/checkout#2` authored by lee after Accept; write key refused a duplicate call in the same turn.
+- Fixed live: Accept failed everywhere (plugin authorises tool decisions against its default bot; `setup coworkers` now sets `defaultBotName=assistant`); `/coworker` dialog refused (labels > 24 chars; tested now); routing lines/prompt so PR requests go to `@devops` without asking for branch names.
 
 ## Next (in order)
-1. Review the diff and commit (session 9 code + session 10 docs).
-2. Run the full demo (`uv run python -m evals.demo`) and `evals run --live` on the re-seeded stack; check a turn's trace reaches Langfuse through the collector's `basicauth`.
-3. Upstream PR from `plugin-patch/` (+ a pre-post hook, T-60).
-4. Still Proposed, to confirm with the user: see the status column in `docs/DECISIONS.md`.
+1. Live-check what isn't yet: `update_ticket` in `#help-it`, `update_page`/`create_page`, `/coworker` submit with ticked capabilities, `pause`, `@support-escalation` refusal for a non-eng user, the re-asked routing question.
+2. `uv run python -m evals.demo` and `evals run --live` (agent cases now on `@assistant`).
+3. Clean up test PRs in `foo/checkout` (#1 closed, #2 open) if not wanted for the demo.
+4. Review the diff and commit (user to ask).
+5. Upstream PR from `plugin-patch/` (+ pre-post hook, T-60).
 
 ## Open questions for the user
 - Reviewers without an OpenAI key: the plugin's LLM service and the screen classifier need one.
-- Label ~20 replies by hand before quoting judge numbers?
 
 ## Gotchas found
 - The Agents plugin's config lives in Mattermost's database: a re-seed wipes it (procedure in `mattermost-agents`).

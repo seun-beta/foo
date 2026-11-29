@@ -46,8 +46,7 @@ class FakeIndex:
     conflict_list: list[Conflict] = field(default_factory=list)
 
     def _allowed(self, hit: SearchHit, ctx: CallContext, scope: Scope) -> bool:
-        readable = ctx.is_scheduled or self.access.can_read(ctx.username, hit.visibility)
-        return readable and scope.allows(hit.source, hit.container)
+        return self.access.can_read(ctx.username, hit.visibility) and scope.allows(hit.source, hit.container)
 
     async def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
         words = query.lower().split()
@@ -66,10 +65,6 @@ class FakeIndex:
             if topic.lower() in conflict.topic.lower() and hits:
                 found.append(Conflict(conflict.topic, hits, conflict.summary))
         return found
-
-    async def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
-        found = [doc for doc in self.docs if doc.stale and self._allowed(doc, ctx, scope)]
-        return sorted(found, key=lambda doc: doc.updated_at)
 
     async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         for doc in self.docs:
@@ -92,6 +87,9 @@ class StaticRegistry:
 
     async def by_bot_user_id(self, bot_user_id: str) -> CoworkerConfig:
         return self.coworkers[bot_user_id]
+
+    async def all(self) -> list[CoworkerConfig]:
+        return sorted(self.coworkers.values(), key=lambda coworker: coworker.name)
 
 
 @dataclass

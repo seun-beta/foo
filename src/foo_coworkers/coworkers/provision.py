@@ -15,7 +15,7 @@ from typing import Any
 from foo_coworkers.contracts import CoworkerConfig
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
-from foo_coworkers.coworkers.templates import AccessRule, Schedule, Template
+from foo_coworkers.coworkers.templates import AccessRule, Template
 
 # llm.ChannelAccessLevel / llm.UserAccessLevel in the plugin (llm/configuration.go)
 ACCESS_LEVEL = {"all": 0, "allow": 1, "block": 2, "none": 3}
@@ -46,6 +46,13 @@ def channels_to_join(template: Template, channels: list[dict[str, Any]]) -> list
         return []
     ids = match_channels(template.channels.names, channels)
     return [channel for channel in channels if channel["id"] in ids]
+
+
+def where(rule: AccessRule) -> str:
+    """Where a coworker can be used, as people read it (``find_coworker``, D-77)."""
+    if rule.access == "allow":
+        return ", ".join(f"~{name}" for name in rule.names)
+    return {"all": "anywhere", "block": "anywhere except restricted channels", "none": "nowhere"}[rule.access]
 
 
 def agent_body(
@@ -99,8 +106,6 @@ class Provisioner:
         return cls(mm, registry, channels, services)
 
     async def provision(self, template: Template) -> Provisioned:
-        if template.schedule:
-            await self._ensure_channel(template.schedule)
         body = agent_body(
             template,
             service_id=self.services[template.service],
@@ -115,24 +120,18 @@ class Provisioner:
         else:
             agent = await self.mm.plugin("POST", "/agents", body)
         config = CoworkerConfig(
-            name=template.name, bot_user_id=agent["botUserID"], owner=template.owner, scope=template.scope
+            name=template.name,
+            bot_user_id=agent["botUserID"],
+            owner=template.owner,
+            scope=template.scope,
+            display_name=template.display_name,
+            routing=template.routing,
+            where=where(template.channels),
         )
         await self.registry.upsert(config, agent_id=agent["id"])
         for channel in channels_to_join(template, self.channels):
             await self.mm.add_to_channel(agent["botUserID"], channel["team_id"], channel["id"])
         return Provisioned(template.name, agent["id"], agent["botUserID"], created=not existing)
-
-    async def _ensure_channel(self, schedule: Schedule) -> None:
-        """A scheduled report's channel is created (public) when missing, so setup runs from the seed."""
-        if any(channel["name"] == schedule.channel for channel in self.channels):
-            return
-        body = {
-            "team_id": await self.mm.team_id(schedule.team),
-            "name": schedule.channel,
-            "display_name": schedule.channel.replace("-", " ").capitalize(),
-            "type": "O",
-        }
-        self.channels.append(await self.mm.api("POST", "/channels", body))
 
     def _channel_ids(self, rule: AccessRule) -> list[str]:
         return match_channels(rule.names, self.channels) if rule.names else []

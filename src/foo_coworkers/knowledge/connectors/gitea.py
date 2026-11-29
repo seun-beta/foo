@@ -144,7 +144,7 @@ class Gitea:
         response.raise_for_status()
         return await self._pull_doc(name, response.json())
 
-    async def check(self, doc_id: str, username: str | None) -> Check:
+    async def check(self, doc_id: str, username: str) -> Check:
         _, kind, repo, item = doc_id.split(":", 3)
         if self.denylist.blocks("gitea", repo):
             return "gone"
@@ -153,7 +153,5 @@ class Gitea:
         if response.status_code == 404:
             return "gone"
         response.raise_for_status()
-        if username is None:
-            return "ok"
         as_user = await self.http.get(path, headers={"Sudo": username})
         return "ok" if as_user.status_code == 200 else "denied"

@@ -82,9 +82,7 @@ def _meta_values(meta: Mapping[str, Any] | None) -> dict[str, str]:
 class CallContext:
     """The requester and the conversation for one tool call.
 
-    For MCP calls, build it with ``from_request``. For scheduled runs (no requester),
-    build it with ``scheduled``: the requester is then the coworker's own bot, and only
-    the coworker's scope and the audience rule apply (D-17).
+    Built with ``from_request`` from what the patched Agents plugin sends (D-17).
     """
 
     user_id: str
@@ -93,10 +91,6 @@ class CallContext:
     channel_type: ChannelType
     team_id: str  # "" for DMs and group DMs (D, G)
     bot_user_id: str
-
-    @property
-    def is_scheduled(self) -> bool:
-        return self.user_id == self.bot_user_id
 
     @classmethod
     async def from_request(
@@ -125,19 +119,6 @@ class CallContext:
             channel_type=values["channel_type"],  # type: ignore[arg-type]  # checked in _meta_values
             team_id=values["team_id"],
             bot_user_id=values["bot_user_id"],
-        )
-
-    @classmethod
-    def scheduled(
-        cls, *, bot_user_id: str, bot_username: str, channel_id: str, channel_type: ChannelType, team_id: str
-    ) -> CallContext:
-        return cls(
-            user_id=bot_user_id,
-            username=bot_username,
-            channel_id=channel_id,
-            channel_type=channel_type,
-            team_id=team_id,
-            bot_user_id=bot_user_id,
         )
 
 
@@ -171,10 +152,14 @@ class Scope:
 
 @dataclass(frozen=True)
 class CoworkerConfig:
-    name: str  # also the agent's bot username, e.g. "policy-helper"
+    name: str  # also the agent's bot username, e.g. "it-helpdesk"
     bot_user_id: str
     owner: str  # username of the accountable human (D-15)
     scope: Scope
+    display_name: str
+    routing: str  # when to send someone to it (D-77)
+    where: str  # where it can be used, for people: "anywhere", "~help-it", ...
+    paused: bool = False  # set by its owner or an admin; the guard refuses every call (D-84)
 
 
 # --- What the knowledge layer returns (D-07, D-13, D-14) -------------------------------
@@ -228,17 +213,11 @@ class OwnerClaim:
 
 class KnowledgeIndex(Protocol):
     async def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
-        """At most ``limit`` hits inside ``scope`` that the requester can read (for a scheduled
-        ctx, only the scope applies). The audience rule (D-18) is applied by the caller."""
+        """At most ``limit`` hits inside ``scope`` that the requester can read. The audience
+        rule (D-18) is applied by the caller."""
         ...
 
     async def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]: ...
-
-    async def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
-        """Every stale item inside ``scope`` that the requester can read, oldest first
-        (for a scheduled ctx, only the scope applies). Not ranked or capped: a staleness
-        report must not depend on search ranking."""
-        ...
 
     async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         """The full item (``snippet`` holds the whole text). Raises KeyError if it
@@ -267,6 +246,8 @@ class CoworkerRegistry(Protocol):
     async def by_bot_user_id(self, bot_user_id: str) -> CoworkerConfig:
         """Raises KeyError for an unknown bot (the call must then be refused)."""
         ...
+
+    async def all(self) -> list[CoworkerConfig]: ...
 
 
 @dataclass(frozen=True)

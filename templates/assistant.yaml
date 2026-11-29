@@ -1,0 +1,29 @@
+# The front door (D-77): in every channel and DM, answers anything, files and updates
+# tickets, edits wiki pages, and points to a team's coworker when one fits better.
+# Fields: see src/foo_coworkers/coworkers/templates.py.
+name: assistant
+display_name: Assistant
+owner: alex.haddad # Eng Developer Experience: the platform team owns the front door (D-15)
+service: OpenAI # LLM service name in the Agents plugin
+model: gpt-5.4-nano
+max_tool_turns: 8
+routing: Anything else, anywhere. Questions about policies, ownership and where things are, plus filing tickets and fixing wiki pages.
+
+channels:
+  access: block
+  names: [payroll, hr-cases, security-private, exec-private, team-exec-*] # the denylist (D-05)
+users:
+  access: all
+
+# MCP tool grants: server URL -> tools. Writes ask the requester to Accept (D-06, D-79).
+tools:
+  http://app:8790/knowledge/mcp: [search_knowledge, find_conflicts, get_document, who_owns, route_request, find_coworker]
+  http://app:8790/redmine/mcp: [create_ticket, update_ticket]
+  http://app:8790/bookstack/mcp: [update_page, create_page]
+
+# Where it may look and act (contracts.Scope); an empty filter means the whole source.
+scope:
+  sources: [bookstack, redmine, gitea, mattermost]
+
+# The agent's instructions (customInstructions): this Langfuse prompt (D-75).
+instructions_prompt: coworkers/assistant

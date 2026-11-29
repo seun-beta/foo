@@ -29,7 +29,6 @@ class Connector(Protocol):
         restricted (denylisted) content."""
         ...
 
-    async def check(self, doc_id: str, username: str | None) -> Check:
-        """Ask the source, now, whether the item exists and ``username`` can read it.
-        ``username=None`` checks existence only (scheduled runs)."""
+    async def check(self, doc_id: str, username: str) -> Check:
+        """Ask the source, now, whether the item exists and ``username`` can read it."""
         ...

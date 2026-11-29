@@ -1,5 +1,6 @@
 """The foo-knowledge MCP server (D-16): search, conflicts, ownership and routing over the
-knowledge layer, with every result checked by the guard (scope, denylist, audience).
+knowledge layer, with every result checked by the guard (scope, denylist, audience), and
+``find_coworker``: which other coworker fits a request (D-77).
 Mounted in the app at ``/knowledge/mcp`` (``app.py``).
 """
 
@@ -13,7 +14,7 @@ from fastmcp import Context, FastMCP
 from fastmcp.dependencies import CurrentHeaders, Depends
 
 from foo_coworkers import messages, prompts
-from foo_coworkers.contracts import KnowledgeIndex, OwnerClaim, OwnershipGraph, SearchHit
+from foo_coworkers.contracts import CoworkerRegistry, KnowledgeIndex, OwnerClaim, OwnershipGraph, SearchHit
 from foo_coworkers.knowledge import Knowledge, texts
 from foo_coworkers.mcp import deps
 from foo_coworkers.mcp.guard import Guard, RefusedError, audience_note
@@ -29,12 +30,14 @@ class KnowledgeTools:
         guard: Guard,
         index: KnowledgeIndex,
         graph: OwnershipGraph,
+        registry: CoworkerRegistry,
         search_results: int,
         ask_when_unclear: str,
     ) -> None:
         self._guard = guard
         self._index = index
         self._graph = graph
+        self._registry = registry
         self._search_results = search_results
         self._ask_when_unclear = ask_when_unclear
 
@@ -154,6 +157,28 @@ class KnowledgeTools:
                 )
             )
 
+    async def find_coworker(self, headers: Headers, meta: Meta) -> str:
+        async with self._guard.call("find_coworker", headers, meta, {}) as call:
+            others = [
+                coworker
+                for coworker in await self._registry.all()
+                if coworker.name != call.coworker.name and not coworker.paused
+            ]
+            call.detail = f"{len(others)} coworkers"
+            if not others:
+                return call.reply(messages.NO_COWORKERS)
+            return call.reply(
+                "\n".join(
+                    messages.COWORKER_ROW.format(
+                        name=other.name,
+                        display_name=other.display_name,
+                        routing=other.routing,
+                        where=other.where,
+                    )
+                    for other in others
+                )
+            )
+
 
 def _unclear_route(
     entity: str, claims: list[OwnerClaim], ask_in: str, held_back: int, note: str
@@ -183,6 +208,7 @@ def _hit(hit: SearchHit, text_key: str = "snippet") -> dict[str, Any]:
         "doc_id": hit.doc_id,
         "title": hit.title,
         "citation": hit.url,
+        "link": f"[{hit.title}]({hit.url})",  # how to cite it in a reply
         "source": hit.source,
         "container": hit.container,
         "updated_at": hit.updated_at.isoformat(),
@@ -228,6 +254,7 @@ def knowledge_tools(
         guard,
         knowledge.index,
         knowledge.graph,
+        services.registry(),
         settings.knowledge.search_results,
         settings.ownership.ask_when_unclear,
     )
@@ -280,5 +307,13 @@ def build_server() -> FastMCP:
         tools: KnowledgeTools = Depends(knowledge_tools),
     ) -> str:
         return await tools.route_request(headers, deps.tool_meta(ctx), entity)
+
+    @server.tool(description=prompts.text("mcp/knowledge/find_coworker"))
+    async def find_coworker(
+        ctx: Context,
+        headers: dict[str, str] = CurrentHeaders(),
+        tools: KnowledgeTools = Depends(knowledge_tools),
+    ) -> str:
+        return await tools.find_coworker(headers, deps.tool_meta(ctx))
 
     return server

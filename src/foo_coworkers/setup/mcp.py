@@ -31,9 +31,21 @@ SERVERS: dict[str, Server] = {
             "get_document": READ,
             "who_owns": READ,
             "route_request": READ,
+            "find_coworker": READ,
         },
     ),
-    "foo-redmine": Server(path="/redmine/mcp", tools={"create_ticket": WRITE}),
+    "foo-redmine": Server(path="/redmine/mcp", tools={"create_ticket": WRITE, "update_ticket": WRITE}),
+    "foo-gitea": Server(
+        path="/gitea/mcp",
+        tools={
+            "get_file": READ,
+            "list_pull_requests": READ,
+            "get_pull_request": READ,
+            "open_pull_request": WRITE,
+            "comment_on_pull_request": WRITE,
+        },
+    ),
+    "foo-bookstack": Server(path="/bookstack/mcp", tools={"update_page": WRITE, "create_page": WRITE}),
 }
 
 SECRET_HEADER = "X-Foo-Mcp-Key"

@@ -1,4 +1,4 @@
-"""A small Mattermost REST client for provisioning, the scheduler and the listeners: the
+"""A small Mattermost REST client for provisioning, the form and the listeners: the
 Mattermost API (``/api/v4``) and the Agents plugin's routes (``/plugins/mattermost-ai``)."""
 
 from __future__ import annotations

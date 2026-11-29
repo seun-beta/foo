@@ -91,27 +91,17 @@ async def conflicts(case: Case, backends: Backends) -> dict[str, Any]:
     return {"conflicts": [[hit.url for hit in conflict.hits] for conflict in found]}
 
 
-async def stale_list(case: Case, backends: Backends) -> dict[str, Any]:
-    """What the scheduled flagger reports: every stale item in scope whose title matches."""
-    scope = coworker_scope(case["coworker"])
-    ctx = dm_context(case["user"], case["coworker"])
-    wanted = case["title_contains"].lower()
-    stale = await backends.index.stale(ctx=ctx, scope=scope)
-    return {"stale": [hit.url for hit in stale if wanted in hit.title.lower()]}
-
-
 KNOWLEDGE_TASKS: dict[str, Callable[[Case, Backends], Awaitable[dict[str, Any]]]] = {
     "search": visible_hits,
     "stale": visible_hits,
     "permission": visible_hits,
     "conflict": conflicts,
-    "stale_list": stale_list,
 }
 """A knowledge case's ``kind`` -> its task."""
 
 
 async def owner_claims(case: Case, backends: Backends) -> dict[str, Any]:
-    claims = await backends.ownership.who_owns(case["entity"], ctx=dm_context(case["user"], "who-owns"))
+    claims = await backends.ownership.who_owns(case["entity"], ctx=dm_context(case["user"], "assistant"))
     return {"claims": [{"who": c.who, "confidence": c.confidence, "stale": c.stale} for c in claims]}
 
 
@@ -149,19 +139,11 @@ def check_conflict(case: Case, output: Output, expected: Case) -> tuple[bool, st
     return named and not leaked, f"{len(url_sets)} conflict(s); {wanted} in one: {named}; leaked: {leaked}"
 
 
-def check_stale_list(case: Case, output: Output, expected: Case) -> tuple[bool, str]:
-    urls: list[str] = output["stale"]
-    missing = [want for want in expected["expect_stale"] if not in_any(want, urls)]
-    wrongly = [want for want in expected.get("expect_fresh", []) if in_any(want, urls)]
-    return not missing and not wrongly, f"not listed: {missing}; fresh but listed: {wrongly}"
-
-
 KNOWLEDGE_CHECKS: dict[str, Check] = {
     "search": check_search,
     "stale": check_stale,
     "permission": check_permission,
     "conflict": check_conflict,
-    "stale_list": check_stale_list,
 }
 """A knowledge case's ``kind`` -> its check."""
 

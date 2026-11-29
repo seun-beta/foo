@@ -1,11 +1,11 @@
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
 
 from foo_coworkers.contracts import PUBLIC, CallContext, Conflict, Evidence, OwnerClaim, Scope, SearchHit
-from foo_coworkers.mcp.fakes import FakeGraph
+from foo_coworkers.mcp.fakes import FakeGraph, StaticRegistry
 from foo_coworkers.mcp.guard import RefusedError
 from foo_coworkers.mcp.knowledge_server import KnowledgeTools
 from tests.mcp.conftest import (
@@ -22,6 +22,7 @@ from tests.mcp.conftest import (
     Env,
     headers,
     hit,
+    make_guard,
     meta,
 )
 
@@ -47,9 +48,6 @@ class FixedIndex:
     async def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         return self.conflict_list
 
-    async def stale(self, *, ctx: CallContext, scope: Scope) -> list[SearchHit]:
-        return [doc for doc in self.hits if doc.stale]
-
     async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         for doc in self.hits:
             if doc.doc_id == doc_id:
@@ -59,7 +57,12 @@ class FixedIndex:
 
 def tools(env: Env, index: FixedIndex, graph: FakeGraph | None = None) -> KnowledgeTools:
     return KnowledgeTools(
-        env.guard, index, graph or FakeGraph({}), search_results=8, ask_when_unclear="eng-all"
+        env.guard,
+        index,
+        graph or FakeGraph({}),
+        StaticRegistry({}),
+        search_results=8,
+        ask_when_unclear="eng-all",
     )
 
 
@@ -350,3 +353,36 @@ async def test_audits_errors(env: Env) -> None:
     with pytest.raises(RuntimeError):
         await search(env, FixedIndex([], fail=True), meta())
     assert env.audit.entries[0].outcome == "error"
+
+
+# --- Routing (D-77) and pause (D-84) ---------------------------------------------------
+
+DESK = replace(
+    COWORKER,
+    name="it-helpdesk",
+    bot_user_id=OTHER_BOT,
+    display_name="IT Helpdesk",
+    routing="IT.",
+    where="~help-it",
+)
+PAUSED = replace(COWORKER, name="old-desk", bot_user_id="z" * 26, paused=True)
+
+
+async def test_find_coworker_lists_the_other_unpaused_coworkers(env: Env) -> None:
+    registry = StaticRegistry({c.bot_user_id: c for c in (COWORKER, DESK, PAUSED)})
+    knowledge_tools = KnowledgeTools(env.guard, FixedIndex([]), FakeGraph({}), registry, 8, "eng-all")
+    out = await knowledge_tools.find_coworker(headers(), meta())
+    assert out == "- @it-helpdesk (IT Helpdesk): IT. Can be used: ~help-it."
+
+
+async def test_a_paused_coworker_is_refused_and_audited(env: Env) -> None:
+    env.guard = make_guard(env.access, env.audit, replace(COWORKER, paused=True))
+    with pytest.raises(RefusedError, match="paused"):
+        await search(env, FixedIndex([PUBLIC_DOC]), meta())
+    [entry] = env.audit.entries
+    assert (entry.outcome, entry.detail) == ("refused", "coworker paused")
+
+
+async def test_results_carry_a_markdown_link(env: Env) -> None:
+    result = await search(env, FixedIndex([PUBLIC_DOC]), meta())
+    assert result["results"][0]["link"] == "[public-doc](http://x/public-doc)"

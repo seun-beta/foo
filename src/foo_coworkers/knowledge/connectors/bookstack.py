@@ -4,13 +4,15 @@ Visibility mirrors BookStack's content permissions: for each role, the nearest
 page/chapter/book entry for that role wins, then the nearest non-inheriting
 "everyone else" setting, then the role's own ``page-view-all`` permission. Readers
 are ``bookstack:role:<id>`` principals; users map by the local part of their email.
+The same rule with ``update`` or ``create`` decides whether someone may edit (``can``,
+D-82): BookStack's API has no way to act as a user, so the wiki tools check it here.
 """
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -18,6 +20,9 @@ from foo_coworkers.contracts import Source
 from foo_coworkers.knowledge.clients import Clients, bookstack_pages, get
 from foo_coworkers.knowledge.connectors.base import GONE, Check
 from foo_coworkers.knowledge.model import Doc, Identity
+
+Action = Literal["view", "update", "create"]
+Level = tuple[str, int | None]  # ("page" | "chapter" | "book", id), nearest first
 
 
 class BookStack:
@@ -102,7 +107,17 @@ class BookStack:
         levels = [("page", page["id"]), ("chapter", page["chapter_id"]), ("book", page["book_id"])]
         entries = [await self._permissions(kind, item_id, cache) for kind, item_id in levels if item_id]
         return frozenset(
-            f"bookstack:role:{role['id']}" for role in await self.roles() if _role_can_view(role, entries)
+            f"bookstack:role:{role['id']}" for role in await self.roles() if _role_can(role, entries, "view")
+        )
+
+    async def can(self, username: str, action: Action, levels: list[Level]) -> bool:
+        """Whether ``username`` may ``action`` at ``levels`` (nearest first), by any of their roles."""
+        entries = [await self._permissions(kind, item_id, {}) for kind, item_id in levels if item_id]
+        held = await _user_roles(self.http, username + self.email_domain)
+        return any(
+            _role_can(role, entries, action)
+            for role in await self.roles()
+            if f"bookstack:role:{role['id']}" in held
         )
 
     async def _permissions(self, kind: str, item_id: int, cache: dict[tuple[str, int], Any]) -> Any:
@@ -110,7 +125,7 @@ class BookStack:
             cache[(kind, item_id)] = await get(self.http, f"/content-permissions/{kind}/{item_id}")
         return cache[(kind, item_id)]
 
-    async def check(self, doc_id: str, username: str | None) -> Check:
+    async def check(self, doc_id: str, username: str) -> Check:
         page_id = int(doc_id.rsplit(":", 1)[1])
         response = await self.http.get(f"/pages/{page_id}")
         if response.status_code == 404:
@@ -120,21 +135,19 @@ class BookStack:
         book = await get(self.http, f"/books/{page['book_id']}")
         if self.denylist.blocks("bookstack", book["slug"]):
             return "gone"
-        if username is None:
-            return "ok"
         roles = await _user_roles(self.http, username + self.email_domain)
         return "ok" if roles & await self.visibility(page, {}) else "denied"
 
 
-def _role_can_view(role: Any, entries: list[Any]) -> bool:
+def _role_can(role: Any, entries: list[Any], action: Action) -> bool:
     for entry in entries:
         for permission in entry["role_permissions"]:
             if permission["role_id"] == role["id"]:
-                return bool(permission["view"])
+                return bool(permission[action])
         fallback = entry["fallback_permissions"]
         if not fallback["inheriting"]:
-            return bool(fallback["view"])
-    return "page-view-all" in role["permissions"]
+            return bool(fallback[action])
+    return f"page-{action}-all" in role["permissions"]
 
 
 async def _user_roles(http: httpx.AsyncClient, email: str) -> set[str]:
