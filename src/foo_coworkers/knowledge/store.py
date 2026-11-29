@@ -29,8 +29,6 @@ DOC_COLUMNS = ("source", "container", "url", "title", "body", "updated_at", "own
 
 @dataclass(frozen=True)
 class Piece:
-    """One chunk of a document, before it is embedded."""
-
     doc_id: str
     number: int  # the chunk's position in the document (column ``n``)
     text: str
@@ -97,7 +95,6 @@ async def upsert_documents(session: AsyncSession, docs: list[Doc], embedder: Emb
 
 
 async def delete_missing(session: AsyncSession, source: Source, seen: set[str]) -> int:
-    """Full-crawl cleanup: remove this source's documents the crawl didn't return."""
     result = await session.execute(
         delete(Document).where(Document.source == source, Document.doc_id.not_in(seen))
     )
@@ -119,7 +116,6 @@ async def container_doc_ids(session: AsyncSession, source: Source, container: st
 
 
 async def replace_members(session: AsyncSession, principal: str, usernames: set[str]) -> None:
-    """Replace who holds one principal (a membership event, D-12)."""
     await session.execute(delete(Membership).where(Membership.principal == principal))
     if usernames:
         rows = [{"username": username, "principal": principal} for username in sorted(usernames)]
@@ -127,7 +123,6 @@ async def replace_members(session: AsyncSession, principal: str, usernames: set[
 
 
 async def purge_denied(session: AsyncSession, denylist: Denylist) -> int:
-    """Remove anything that matches the denylist now (it may have changed)."""
     rows = (await session.execute(select(Document.doc_id, Document.source, Document.container))).all()
     denied = [row.doc_id for row in rows if denylist.blocks(row.source, row.container)]
     await session.execute(delete(Document).where(Document.doc_id.in_(denied)))
@@ -135,7 +130,6 @@ async def purge_denied(session: AsyncSession, denylist: Denylist) -> int:
 
 
 async def replace_identity(session: AsyncSession, source: Source, identity: Identity) -> None:
-    """Replace this source's memberships and groups with the identity crawl's result."""
     await session.execute(delete(Membership).where(Membership.principal.startswith(PRINCIPAL_PREFIX[source])))
     if identity.memberships:
         rows = [
@@ -168,7 +162,6 @@ async def finish_run(
 
 
 async def last_success(session: AsyncSession, source: Source) -> datetime | None:
-    """Start time of the last successful crawl of ``source`` (any kind)."""
     started: datetime | None = await session.scalar(
         select(func.max(CrawlRun.started_at)).where(CrawlRun.source == source, CrawlRun.ok.is_(True))
     )

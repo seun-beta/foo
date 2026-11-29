@@ -1,23 +1,8 @@
-"""Register our sync webhooks in Gitea, BookStack and Redmine (D-08), or take them out.
-
-    uv run python scripts/register_webhooks.py            # create or update (idempotent)
-    uv run python scripts/register_webhooks.py --remove   # remove them all
-
-- Gitea: one webhook per org (API), signed with ``sync.gitea_secret``.
-- BookStack: one webhook named ``sync.hook_name`` (web UI: BookStack has no webhook API);
-  the secret goes in its URL.
-- Redmine: turns on ``webhooks_enabled`` and keeps one hook of the admin user over every
-  non-denylisted project (web UI: no webhook API), signed with ``sync.redmine_secret``.
-  ``--remove`` deletes it and turns ``webhooks_enabled`` off again (the seed's value).
-
-The secrets come from ``.env`` (``FOO_SYNC__*``). Mattermost needs no
-hook: the sync listener reads its websocket.
-"""
+"""Register our sync webhooks (D-08) in Gitea (API), BookStack and Redmine (web UI: neither has a
+webhook API), idempotently, or remove them. Mattermost needs none: the listener reads its websocket."""
 
 from __future__ import annotations
 
-import argparse
-import asyncio
 import re
 from typing import Any
 
@@ -25,7 +10,7 @@ import httpx
 
 from foo_coworkers.denylist import Denylist
 from foo_coworkers.knowledge.clients import gitea_pages, redmine_pages
-from foo_coworkers.settings import Settings, SyncSettings, get_settings
+from foo_coworkers.settings import Settings
 from foo_coworkers.sync.webhooks import (
     BOOKSTACK_CONTENT_EVENTS,
     BOOKSTACK_IDENTITY_EVENTS,
@@ -56,7 +41,7 @@ async def gitea(settings: Settings, remove: bool) -> None:
     url = hook_url(settings, "gitea")
     async with httpx.AsyncClient(
         base_url=f"{settings.gitea_api_url}/api/v1",
-        auth=(settings.gitea_admin_user, settings.gitea_admin_password),
+        auth=(settings.gitea_admin_user, settings.admin_password),
         timeout=sync.register_timeout,
     ) as http:
         for org in await gitea_pages(http, "/admin/orgs"):
@@ -81,8 +66,8 @@ async def gitea(settings: Settings, remove: bool) -> None:
 # --- BookStack (web UI) --------------------------------------------------------------
 
 
-async def bookstack_login(http: httpx.AsyncClient, sync: SyncSettings) -> None:
-    form = {"email": sync.bookstack_admin_email, "password": sync.bookstack_admin_password}
+async def bookstack_login(http: httpx.AsyncClient, settings: Settings) -> None:
+    form = {"email": settings.sync.bookstack_admin_email, "password": settings.admin_password}
     await post_form(http, "/login", "/login", BOOKSTACK_CSRF, "_token", form)
 
 
@@ -106,7 +91,7 @@ async def post_form(
 async def bookstack(settings: Settings, remove: bool) -> None:
     sync = settings.sync
     async with httpx.AsyncClient(base_url=settings.bookstack_api_url, timeout=sync.register_timeout) as http:
-        await bookstack_login(http, sync)
+        await bookstack_login(http, settings)
         listing = (await http.get("/settings/webhooks")).text
         ours = [hook_id for hook_id, name in BOOKSTACK_HOOK_LINK.findall(listing) if name == sync.hook_name]
         for hook_id in ours:
@@ -133,8 +118,8 @@ async def bookstack(settings: Settings, remove: bool) -> None:
 # --- Redmine (web UI) ----------------------------------------------------------------
 
 
-async def redmine_login(http: httpx.AsyncClient, sync: SyncSettings) -> None:
-    form = {"username": sync.redmine_admin_user, "password": sync.redmine_admin_password}
+async def redmine_login(http: httpx.AsyncClient, settings: Settings) -> None:
+    form = {"username": settings.sync.redmine_admin_user, "password": settings.admin_password}
     await post_form(http, "/login", "/login", REDMINE_CSRF, "authenticity_token", form)
 
 
@@ -157,7 +142,7 @@ async def redmine_set_enabled(http: httpx.AsyncClient, enabled: bool) -> None:
 async def redmine(settings: Settings, remove: bool) -> None:
     sync = settings.sync
     async with httpx.AsyncClient(base_url=settings.redmine_api_url, timeout=sync.register_timeout) as http:
-        await redmine_login(http, sync)
+        await redmine_login(http, settings)
         await redmine_set_enabled(http, True)  # the hooks page answers 403 while webhooks are off
         listing = (await http.get("/webhooks")).text
         url = hook_url(settings, "redmine")
@@ -191,23 +176,11 @@ async def redmine(settings: Settings, remove: bool) -> None:
 
 
 def hook_row(listing: str, hook_id: str) -> str:
-    """The table row of one hook on Redmine's /webhooks page."""
     end = listing.index(f'href="/webhooks/{hook_id}/edit"')
     return listing[listing.rindex("<tr", 0, end) : end]
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--remove", action="store_true", help="take every sync webhook out")
-    args = parser.parse_args()
-    asyncio.run(register(get_settings(), args.remove))
 
 
 async def register(settings: Settings, remove: bool) -> None:
     await gitea(settings, remove)
     await bookstack(settings, remove)
     await redmine(settings, remove)
-
-
-if __name__ == "__main__":
-    main()

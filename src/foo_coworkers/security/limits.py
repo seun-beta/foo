@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from foo_coworkers.contracts import CallContext
 from foo_coworkers.db import Sessions
 from foo_coworkers.models import CallCount
-from foo_coworkers.security.texts import MESSAGES
+from foo_coworkers.security import texts
 from foo_coworkers.settings import CallLimits, SecuritySettings
 
 Period = Literal["minute", "day"]
@@ -20,7 +20,6 @@ PERIODS: tuple[Period, ...] = ("minute", "day")
 
 
 def count_call(subject: str, period: Period):  # type: ignore[no-untyped-def]  # an INSERT ... RETURNING
-    """Add one call to ``subject``'s count for the current ``period``; returns the new count."""
     added = insert(CallCount).values(
         subject=subject, period=period, period_start=func.date_trunc(period, func.now(), "UTC"), calls=1
     )
@@ -31,8 +30,6 @@ def count_call(subject: str, period: Period):  # type: ignore[no-untyped-def]  #
 
 
 class CallLimiter:
-    """Counts each call against the requester's and the coworker's limits."""
-
     def __init__(self, sessions: Sessions, settings: SecuritySettings) -> None:
         self._sessions = sessions
         self._limits = {"user": settings.user_limits, "coworker": settings.coworker_limits}
@@ -47,11 +44,11 @@ class CallLimiter:
                     calls = await session.scalar(count_call(subject, period))
                     limit = _limit(self._limits[who], period)
                     if calls is not None and calls > limit:
-                        return MESSAGES.rate_limited.format(
-                            who=MESSAGES.rate_limit_who[who],
+                        return texts.RATE_LIMITED.format(
+                            who=texts.RATE_LIMIT_WHO[who],
                             limit=limit,
                             period=period,
-                            retry=MESSAGES.rate_limit_retry[period],
+                            retry=texts.RATE_LIMIT_RETRY[period],
                         )
         return None
 

@@ -1,287 +1,234 @@
-"""Every setting, in one place (D-54).
-
-This module only declares the settings and their types. The values live in
-``settings.yaml`` at the repo root (committed, no secrets); the secrets come from
-``.env`` (gitignored, every secret of the project in one file, D-70). Environment
-variables override both: ``FOO_<NAME>`` for a top-level setting, ``FOO_<SECTION>__<NAME>`` inside a
-section (``FOO_KNOWLEDGE__RRF_K=70``), and ``OPENAI_API_KEY``. A setting missing from
-every source stops the program at start-up.
-
-Code reads ``get_settings()`` at its entry points and passes the section it needs down
-(``settings.knowledge``, ``settings.ownership``, ...), so the functions below stay
-plain functions of their arguments.
-"""
+"""Every setting, with its value. Secrets come from ``.env`` (D-70). Environment variables
+override any value: ``FOO_<NAME>``, or ``FOO_<SECTION>__<NAME>`` inside a section."""
 
 from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from pydantic_settings import (
-    BaseSettings,
-    PydanticBaseSettingsSource,
-    SettingsConfigDict,
-    YamlConfigSettingsSource,
-)
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from foo_coworkers.contracts import EvidenceKind, Source
 from foo_coworkers.denylist import Denylist
 
 ROOT = Path(__file__).resolve().parents[2]
-
-RepoPath = Annotated[Path, AfterValidator(lambda path: ROOT / path)]
-"""A path in settings.yaml, relative to the repo root."""
+ALL_SOURCES: frozenset[Source] = frozenset({"bookstack", "redmine", "gitea", "mattermost"})
 
 
 class Section(BaseModel):
-    model_config = ConfigDict(extra="forbid")  # a misspelt key in settings.yaml is an error
+    model_config = ConfigDict(extra="forbid")
 
 
 class KnowledgeSettings(Section):
-    """The knowledge layer (WS-1): crawling, the index, ranking (D-31) and conflicts."""
-
-    embedding_model: str
-    embedding_cache: RepoPath
-    chunk_chars: int
-    client_timeout: float
-    bookstack_email_domain: str
-    chat_title_chars: int
-    cli_sources: frozenset[Source]
-    search_results: int
-    conflict_search_results: int
-    rrf_k: int
-    candidates: int
-    authority: dict[Source, float]
-    stale: float
-    disputed: float
-    freshness_drop: float
-    freshness_days: int
-    activity: float
-    max_live_checks: int
-    max_disputes_shown: int
-    snippet_chars: int
-    max_similar: int
-    similar_title: float
-    similar_anywhere: frozenset[Source]
-    stale_after_days: int
+    embedding_model: str = "BAAI/bge-small-en-v1.5"  # local fastembed model, 384 dimensions
+    embedding_cache: Path = ROOT / ".local/fastembed"
+    chunk_chars: int = 1000  # a chunk is about this long, and starts with the document title
+    client_timeout: float = 30
+    bookstack_email_domain: str = "@foo.example"  # BookStack users map to usernames by email
+    chat_title_chars: int = 80  # a chat thread's title is its first line, cut to this length
+    cli_sources: frozenset[Source] = ALL_SOURCES
+    # Ranking (D-31): score = rrf * authority * freshness * activity * trust
+    search_results: int = 8
+    conflict_search_results: int = 10
+    rrf_k: int = 60
+    candidates: int = 50  # chunks taken from each of the full-text and vector rankings
+    authority: dict[Source, float] = {"bookstack": 1.0, "gitea": 1.0, "redmine": 0.98, "mattermost": 0.96}
+    stale: float = 0.9  # trust factor of a stale item
+    disputed: float = 0.95  # trust factor of an item that chat disputes
+    freshness_drop: float = 0.05  # an item freshness_days old loses this share of its score
+    freshness_days: int = 1460
+    activity: float = 0.02  # score boost per log(1 + chat links to the item)
+    max_live_checks: int = 30  # live source checks per search (D-34)
+    max_disputes_shown: int = 5
+    snippet_chars: int = 400
+    max_similar: int = 2  # near-duplicates kept in one result list (D-46)
+    similar_title: float = 0.7  # title word overlap (Jaccard) that makes two titles "mostly the same"
+    similar_anywhere: frozenset[Source] = frozenset({"mattermost"})  # else only in the same container
+    stale_after_days: int = 365  # a wiki page without a review marker goes stale after this (D-32)
 
 
 class OwnershipSettings(Section):
-    """The ownership graph (D-13, D-33)."""
-
-    weights: dict[EvidenceKind, float]
-    half_life_days: int
-    max_person_claims: int
-    stale_factor: float
-    disputed_factor: float
-    confidence_digits: int
-    chat_detail_chars: int
-    ask_when_unclear: str
+    weights: dict[EvidenceKind, float] = {
+        "codeowners": 0.9,
+        "readme": 0.6,
+        "catalog": 0.4,
+        "assignee": 0.15,
+        "chat": 0.2,
+    }
+    half_life_days: int = 730
+    max_person_claims: int = 3  # ticket assignees listed after the team claims
+    stale_factor: float = 0.5  # confidence factor of a claim resting only on stale evidence
+    disputed_factor: float = 0.5
+    confidence_digits: int = 3
+    chat_detail_chars: int = 160
+    ask_when_unclear: str = "eng-all"  # route_request points here when every team claim is stale (D-52)
 
 
 class AppSettings(Section):
-    """The FastAPI app that serves everything (D-63), a Compose service (D-68)."""
-
-    port: int
-    public_host: str
+    port: int = 8790
+    public_host: str = "app"  # how the other systems reach the app on the Compose network
 
     @property
     def public_url(self) -> str:
-        """How Mattermost and the source systems reach the app on the Compose network."""
         return f"http://{self.public_host}:{self.port}"
 
 
 class McpSettings(Section):
-    """Our MCP servers (WS-2) and their registration in the Agents plugin."""
-
-    directory_timeout: float
-    redmine_timeout: float
-    redmine_error_chars: int
-    register_timeout: float
+    directory_timeout: float = 10
+    redmine_timeout: float = 20
+    redmine_error_chars: int = 300  # how much of a Redmine error the model sees
+    register_timeout: float = 60
 
 
 class CoworkersSettings(Section):
-    """Coworker templates, provisioning and the scheduler (WS-3)."""
-
-    templates_dir: RepoPath
-    poll_seconds: int
-    mattermost_timeout: float
-    error_chars: int
+    templates_dir: Path = ROOT / "templates"
+    poll_seconds: int = 60  # the scheduler looks for due reports this often
+    mattermost_timeout: float = 30
+    error_chars: int = 300
 
 
 class FormSettings(Section):
-    """The ``/coworker`` slash command and its form (D-71). ``command_token`` is the token
-    Mattermost made for the command (``scripts/register_command.py`` writes it to ``.env``)."""
-
-    trigger: str
-    team: str
-    name_max_chars: int
-    display_name_max_chars: int
-    # secret
-    command_token: str
+    trigger: str = "coworker"
+    team: str = "foo"
+    name_max_chars: int = 22  # Mattermost's limit for a (bot) username
+    display_name_max_chars: int = 64
+    command_token: str  # secret, written to .env by `setup command`
 
 
 class TracingSettings(Section):
-    """What our code sends to Langfuse (D-23, D-41, D-73)."""
-
-    enabled: bool  # off: spans are no-ops and nothing is sent
-    environment: str  # Langfuse's environment filter: keeps test and demo traces apart
-    fastmcp_mode: Literal["native", "propagation_only", "off"]  # fastmcp.settings.telemetry_mode
-    fastapi_spans: bool  # FastAPI's native OpenTelemetry request spans
-    redacted: str  # replaces a credential in anything traced
+    enabled: bool = True  # the test suite turns it off
+    environment: str = "development"
+    # Continue the plugin's trace from _meta and open no fastmcp spans (D-73).
+    fastmcp_mode: Literal["native", "propagation_only", "off"] = "propagation_only"
+    # FastAPI's request spans have no parent and would stop fastmcp continuing the plugin's trace.
+    fastapi_spans: bool = False
+    redacted: str = "[credential redacted]"
 
 
 class PromptsSettings(Section):
-    """The LLM prompts kept in Langfuse prompt management (D-75)."""
-
-    label: str  # the version our code reads: the one with this label
-    cache_seconds: int  # the SDK refetches a prompt this long after the last fetch
+    label: str = "production"
+    cache_seconds: int = 300
 
 
 class EvalsSettings(Section):
-    """The eval runner (Langfuse experiments, D-74) and the demo."""
-
-    chat_poll_seconds: int
-    chat_timeout_seconds: int
-    demo_team: str
-    test_channel: str
-    sync_poll_seconds: float
-    sync_timeout_seconds: int
-    detail_chars: int
-    top_urls_shown: int
-    score_comment_chars: int
+    chat_poll_seconds: int = 3
+    chat_timeout_seconds: int = 120
+    demo_team: str = "foo"
+    test_channel: str = "runbook-reports"  # demo step 7 posts its injected message here
+    sync_poll_seconds: float = 1
+    sync_timeout_seconds: int = 90  # the Mattermost catch-up runs every 60s
+    detail_chars: int = 150
+    top_urls_shown: int = 3
+    score_comment_chars: int = 500
 
 
 class SyncSettings(Section):
-    """Event-driven sync (D-08, D-09, D-57, D-64): webhook routes, Celery tasks and beat, the
-    Mattermost listener. The secrets come from ``.env`` (``FOO_SYNC__<NAME>``)."""
-
-    hook_name: str
-    max_body_bytes: int
-    max_attempts: int
-    retry_base_seconds: int
-    retry_max_seconds: int
-    mm_catchup_seconds: int
-    mm_reconnect_seconds: float
-    mm_overlap_seconds: int
-    crawl_incremental_hours: int
-    crawl_full_days: int
-    register_timeout: float
-    bookstack_admin_email: str
-    redmine_admin_user: str
-    bookstack_hook_timeout: int
+    hook_name: str = "foo-coworkers-sync"  # our webhooks' name in BookStack
+    max_body_bytes: int = 5_000_000
+    max_attempts: int = 8  # Celery retries a failed sync task with backoff ...
+    retry_base_seconds: int = 15
+    retry_max_seconds: int = 1800
+    mm_catchup_seconds: int = 60
+    mm_reconnect_seconds: float = 5
+    mm_overlap_seconds: int = 30  # catch-up reads this far behind its cursor
+    crawl_incremental_hours: int = 3
+    crawl_full_days: int = 28
+    register_timeout: float = 30
+    bookstack_admin_email: str = "admin@foo.example"  # webhooks are registered in the web UIs
+    redmine_admin_user: str = "admin"
+    bookstack_hook_timeout: int = 5  # BookStack never retries
     # secrets
     gitea_secret: str
     redmine_secret: str
     bookstack_secret: str
-    bookstack_admin_password: str
-    redmine_admin_password: str
 
 
 class CallLimits(Section):
-    """Tool calls allowed in one clock minute and in one UTC day."""
-
     minute: int
     day: int
 
 
 class SecuritySettings(Section):
-    """Rate limits, content screening and the citation check (WS-7, D-25, D-59 to D-62)."""
+    user_limits: CallLimits = CallLimits(minute=20, day=500)  # one person, across all coworkers
+    coworker_limits: CallLimits = CallLimits(minute=60, day=5000)  # one coworker, across everyone
+    classifier_url: str = "https://api.openai.com/v1/chat/completions"
+    classifier_model: str = "gpt-5.4-nano"
+    classifier_reasoning_effort: str = "low"
+    classifier_timeout: float = 30
+    classifier_workers: int = 8
+    # Tool calls carry no post id: links returned this long before a reply count for it (D-60).
+    citation_window_minutes: int = 60
+    listener_retry_seconds: float = 5
+    scan_sample: int = 40  # `security scan`: documents classified besides the pre-filter's hits
+    scan_report_chars: int = 120
+    secret_files: list[Path] = [ROOT / ".env"]  # the app refuses to start while one is group/world-readable
 
-    user_limits: CallLimits
-    coworker_limits: CallLimits
-    classifier_url: str
-    classifier_model: str
-    classifier_reasoning_effort: str
-    classifier_timeout: float
-    classifier_workers: int
-    citation_window_minutes: int
-    listener_retry_seconds: float
-    scan_sample: int
-    scan_report_chars: int
-    secret_files: list[RepoPath]
+
+# Never indexed, returned or acted on (D-05). The draft wiki policy "Acceptable Use of AI Tools"
+# names payroll, HR cases, security and exec channels; the rest are our extras.
+DENYLIST = Denylist(
+    channels=frozenset(
+        {"payroll", "hr-cases", "security-private", "exec-private", "team-exec-*"}
+        | {"team-fin-payroll", "team-people-employee-relations"}
+    ),
+    books=frozenset({"people-ops-confidential"}),
+    projects=frozenset({"security", "people"}),
+    repos=frozenset(),
+)
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="FOO_",
-        env_nested_delimiter="__",
-        env_file=ROOT / ".env",
-        yaml_file=ROOT / "settings.yaml",
-        extra="ignore",
+        env_prefix="FOO_", env_nested_delimiter="__", env_file=ROOT / ".env", extra="ignore"
     )
 
-    # Our own database (D-29) and Celery's broker (D-64)
-    db_url: str
-    redis_url: str
+    db_url: str = "postgresql+psycopg://foo:foopass@localhost:5433/foo"
+    redis_url: str = "redis://localhost:6379/0"
+    admin_password: str  # the seeded admin accounts', the same in all four systems
 
-    # Each system has two base URLs (D-68): ``*_url`` is what people open, used to build every
-    # link we store and cite; ``*_api_url`` is where our code calls it (the Compose service
-    # name inside the containers, the same as ``*_url`` on the host).
-
-    # Mattermost
-    mm_url: str
-    mm_api_url: str
-    mm_admin_user: str
-    mm_admin_password: str
+    # *_url is what people open (every stored link and citation); *_api_url is where our code
+    # calls it: the same on the host, the Compose service name in our containers (D-68).
+    mm_url: str = "http://localhost:8065"
+    mm_api_url: str = "http://localhost:8065"
+    mm_admin_user: str = "admin"
     mm_user_password: str  # the seeded employees', for live evals and the demo
 
-    # Gitea (admin basic auth + Sudo header, D-17)
-    gitea_url: str
-    gitea_api_url: str
-    gitea_admin_user: str
-    gitea_admin_password: str
+    gitea_url: str = "http://localhost:3000"
+    gitea_api_url: str = "http://localhost:3000"
+    gitea_admin_user: str = "foo-admin"
 
-    # BookStack (admin API token)
-    bookstack_url: str
-    bookstack_api_url: str
+    bookstack_url: str = "http://localhost:6875"
+    bookstack_api_url: str = "http://localhost:6875"
     bookstack_token_id: str
     bookstack_token_secret: str
 
-    # Redmine (admin API key + X-Redmine-Switch-User, D-17)
-    redmine_url: str
-    redmine_api_url: str
+    redmine_url: str = "http://localhost:3080"
+    redmine_api_url: str = "http://localhost:3080"
     redmine_admin_api_key: str
 
-    # Shared secret the Agents plugin sends to our MCP servers (D-17)
-    mcp_shared_secret: str
-
-    # LLM
+    mcp_shared_secret: str  # the Agents plugin sends it to our MCP servers (D-17)
     openai_api_key: str = Field(validation_alias="OPENAI_API_KEY")
 
-    # Self-hosted Langfuse (D-23, docker-compose.langfuse.yml)
-    langfuse_url: str
+    langfuse_url: str = "http://localhost:3001"
     langfuse_public_key: str
     langfuse_secret_key: str
 
-    app: AppSettings
-    knowledge: KnowledgeSettings
-    ownership: OwnershipSettings
-    mcp: McpSettings
-    coworkers: CoworkersSettings
+    app: AppSettings = AppSettings()
+    knowledge: KnowledgeSettings = KnowledgeSettings()
+    ownership: OwnershipSettings = OwnershipSettings()
+    mcp: McpSettings = McpSettings()
+    coworkers: CoworkersSettings = CoworkersSettings()
     form: FormSettings
-    evals: EvalsSettings
-    tracing: TracingSettings
-    prompts: PromptsSettings
+    evals: EvalsSettings = EvalsSettings()
+    tracing: TracingSettings = TracingSettings()
+    prompts: PromptsSettings = PromptsSettings()
     sync: SyncSettings
-    security: SecuritySettings
-    denylist: Denylist  # restricted resources (D-05), see denylist.py
-
-    @classmethod
-    def settings_customise_sources(
-        cls,
-        settings_cls: type[BaseSettings],
-        init_settings: PydanticBaseSettingsSource,
-        env_settings: PydanticBaseSettingsSource,
-        dotenv_settings: PydanticBaseSettingsSource,
-        file_secret_settings: PydanticBaseSettingsSource,
-    ) -> tuple[PydanticBaseSettingsSource, ...]:
-        """Highest priority first: arguments, environment, the secrets files, settings.yaml."""
-        return (init_settings, env_settings, dotenv_settings, YamlConfigSettingsSource(settings_cls))
+    security: SecuritySettings = SecuritySettings()
+    denylist: Denylist = DENYLIST
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()  # type: ignore[call-arg]  # values come from settings.yaml and the environment
+    return Settings()  # type: ignore[call-arg]  # the secrets come from the environment

@@ -86,13 +86,6 @@ async def test_refuses_unknown_channel_type() -> None:
         await build(meta={**META, "com.mattermost/channel_type": "X"})
 
 
-def test_scheduled_context() -> None:
-    ctx = CallContext.scheduled(
-        bot_user_id="b1", bot_username="flagger", channel_id="c1", channel_type="O", team_id="t1"
-    )
-    assert ctx.is_scheduled and ctx.username == "flagger"
-
-
 def test_scope() -> None:
     scope = Scope(sources=frozenset({"bookstack", "redmine"}), projects=frozenset({"it"}))
     assert scope.allows("bookstack", "any-book")

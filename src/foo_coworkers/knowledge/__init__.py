@@ -1,15 +1,6 @@
-"""The knowledge layer (WS-1, "the Glean part"): connectors, the hybrid index, ACL
-principals, the ownership graph and live access checks.
-
-Long-lived parts (``KnowledgeServices``: settings, admin clients, connectors, the
-embedding model) are made once per process; the parts that query foo-db
-(``Knowledge``: index, graph, access) are made per database session:
-
-    services = await KnowledgeServices.open(settings)
-    async with sessions() as session:
-        knowledge = services.knowledge(session)
-        await knowledge.index.search("who owns billing?", ctx=ctx, scope=scope, limit=8)
-"""
+"""The knowledge layer ("the Glean part"): connectors, the hybrid index, ACL principals, the
+ownership graph and live access checks. ``KnowledgeServices`` (clients, connectors, the embedding
+model) is made once per process; ``Knowledge`` (index, graph, access) per database session."""
 
 from __future__ import annotations
 
@@ -28,8 +19,6 @@ from foo_coworkers.settings import Settings
 
 @dataclass(frozen=True)
 class Knowledge:
-    """The real KnowledgeIndex, OwnershipGraph and AccessChecker over one session."""
-
     index: PgKnowledgeIndex
     graph: PgOwnershipGraph
     access: PgAccessChecker

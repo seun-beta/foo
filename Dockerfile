@@ -8,12 +8,9 @@ WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-# The code and what it reads at run time; settings.py finds them relative to /app.
+# The code and the coworker templates; settings.py finds them relative to /app.
 COPY src ./src
-COPY scripts ./scripts
-COPY prompts ./prompts
 COPY templates ./templates
-COPY settings.yaml ./
 RUN uv sync --frozen --no-dev
 
 # .local holds the embedding model cache (a bind mount) and Celery beat's schedule (a volume).

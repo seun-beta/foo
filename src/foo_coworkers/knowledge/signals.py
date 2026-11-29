@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from foo_coworkers.knowledge.texts import TEXTS
+from foo_coworkers.knowledge import texts
 from foo_coworkers.models import Document
 from foo_coworkers.models import Link as LinkRow
 from foo_coworkers.settings import KnowledgeSettings
@@ -36,8 +36,6 @@ YEAR = re.compile(r"\b(20\d\d)\b")
 
 @dataclass(frozen=True)
 class SignalDoc:
-    """What the signals need of an indexed document."""
-
     doc_id: str
     source: str
     url: str
@@ -47,8 +45,6 @@ class SignalDoc:
 
 @dataclass(frozen=True)
 class Link:
-    """A chat thread linking an indexed item, and whether it disputes it."""
-
     from_doc: str
     to_doc: str
     disputes: bool
@@ -59,7 +55,6 @@ def urls(text: str) -> set[str]:
 
 
 def dispute_line(text: str) -> str | None:
-    """The first line that disputes something, if any."""
     return next((line for line in text.splitlines() if DISPUTE.search(line)), None)
 
 
@@ -73,12 +68,12 @@ def staleness(
         when = marker.group(1).strip()
         year = YEAR.search(when)
         if year and date(int(year.group(1)), 12, 31) < now.date() - max_age:
-            return TEXTS.reviewed_long_ago.format(when=when)
+            return texts.REVIEWED_LONG_AGO.format(when=when)
         if "year ago" in when or "years ago" in when:
-            return TEXTS.reviewed_long_ago.format(when=when)
+            return texts.REVIEWED_LONG_AGO.format(when=when)
         return None
     if ages and now - updated_at > max_age:
-        return TEXTS.not_updated_since.format(updated=updated_at)
+        return texts.NOT_UPDATED_SINCE.format(updated=updated_at)
     return None
 
 

@@ -1,10 +1,6 @@
-"""The app (D-63, D-64): one FastAPI process serving both MCP servers, the webhooks and a
-health check, with the two websocket listeners running in its lifespan. Background work
-(sync tasks, catch-up, scheduled reports, crawls) runs in Celery (``tasks.py``).
-
-    uv run uvicorn foo_coworkers.app:app --host 127.0.0.1 --port 8790
-
-Run one uvicorn worker: each worker would start its own listeners.
+"""The app (D-63, D-64): one FastAPI process serving both MCP servers, the webhooks and the
+/coworker form, with the two websocket listeners in its lifespan. Run one uvicorn worker: each
+would start its own listeners. Background work runs in Celery (``tasks.py``).
 
     /knowledge/mcp   foo-knowledge (search, conflicts, documents, ownership, routing)
     /redmine/mcp     foo-redmine (create_ticket)
@@ -48,7 +44,6 @@ REDMINE_MCP = redmine_server.build_server().http_app(path="/mcp", stateless_http
 
 
 async def citation_listener(services: Services, admin: Mattermost) -> None:
-    """The citation check (D-60) for every coworker provisioned when the app started."""
     settings = services.settings
     links = ReturnedLinks(services.sessions, settings.security.citation_window_minutes)
     socket_url = settings.mm_api_url.replace("http", "ws", 1) + "/api/v4/websocket"

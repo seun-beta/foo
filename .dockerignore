@@ -1,11 +1,8 @@
-# Only what the Dockerfile copies is needed; keep secrets, data and the venv out.
+# Only what the Dockerfile copies; keep secrets, data and the venv out.
 *
 !pyproject.toml
 !uv.lock
 !.python-version
 !src/
-!scripts/
-!prompts/
 !templates/
-!settings.yaml
 **/__pycache__

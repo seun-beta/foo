@@ -11,8 +11,8 @@ order similarly relevant items but never to bury the one that answers the questi
 A stale or disputed item stays visible with its flags, so the coworker can show the
 conflict instead of silently picking (D-14). Near-duplicates (seven "SaaS review: new
 tool for <region> team" tickets) take at most two places, so the canonical page can
-surface (D-46). The remaining candidates are checked live in their source, best
-first, until ``limit`` pass (D-07); an item the source no longer has, or that is now
+surface (D-46). The remaining candidates are checked live in their source,
+concurrently and best first, until ``limit`` pass (D-07); an item the source no longer has, or that is now
 restricted, leaves the index.
 
 Conflicts: chat threads disputing an item, wiki runbooks that disagree with their
@@ -21,6 +21,7 @@ repo's docs (D-47), and evidence naming more than one owning team.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from foo_coworkers.contracts import CallContext, Conflict, Scope, SearchHit, Source
+from foo_coworkers.knowledge import texts
 from foo_coworkers.knowledge.access import principals_of
 from foo_coworkers.knowledge.claims import REPO_FILES, Disagreement, disagreements
 from foo_coworkers.knowledge.connectors import Connector
@@ -39,7 +41,6 @@ from foo_coworkers.knowledge.embed import Embedder
 from foo_coworkers.knowledge.ownership import PgOwnershipGraph
 from foo_coworkers.knowledge.signals import dispute_line
 from foo_coworkers.knowledge.store import delete_documents
-from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.models import Chunk, Document, Link
 from foo_coworkers.observability import tracing
 from foo_coworkers.settings import KnowledgeSettings
@@ -55,8 +56,6 @@ RUNBOOK_TITLE = "Runbook: "  # wiki runbook pages are "Runbook: <service>"
 
 @dataclass(frozen=True)
 class RepoDisagreement:
-    """A repo file that disagrees with a wiki runbook, and on what."""
-
     file: Document
     found: list[Disagreement]
 
@@ -90,7 +89,6 @@ def freshness(updated_at: datetime, now: datetime, settings: KnowledgeSettings) 
 
 
 def activity(inbound_links: int, settings: KnowledgeSettings) -> float:
-    """A little more for items that chat links to often."""
     return 1 + settings.activity * log1p(inbound_links)
 
 
@@ -146,8 +144,6 @@ class PgKnowledgeIndex:
         return hits
 
     async def _ranked(self, query: str, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
-        """Keyword and vector candidates fused, ranked by authority, freshness, activity and
-        trust, then checked live with the source as the requester until ``limit`` pass."""
         settings = self.settings
         condition = await self._filter(ctx, scope)
         candidates = await self._candidates(query, condition)
@@ -167,21 +163,35 @@ class PgKnowledgeIndex:
                 * activity(doc.inbound_links, settings)
                 * trust
             )
-            scored.append((score, doc_id, snippet))
-        scored.sort(reverse=True)
+            scored.append(_hit(doc, snippet, score, disputes.get(doc_id, ())))
+        scored.sort(key=lambda hit: (hit.score, hit.doc_id), reverse=True)
+        return await self._checked(scored, docs, ctx, limit)
+
+    async def _checked(
+        self, ranked: list[SearchHit], docs: dict[str, Document], ctx: CallContext, limit: int
+    ) -> list[SearchHit]:
+        """The best ``limit`` hits that pass the live check, at most ``max_similar`` near-duplicates
+        of each other. Checks run concurrently, a batch of the best unchecked candidates at a time."""
+        settings = self.settings
         hits: list[SearchHit] = []
-        checks = 0
-        for score, doc_id, snippet in scored:
-            if len(hits) == limit or checks == settings.max_live_checks:
+        checked: set[str] = set()
+        while len(hits) < limit and len(checked) < settings.max_live_checks:
+            batch: list[SearchHit] = []
+            for hit in ranked:
+                if len(hits) + len(batch) == limit or len(checked) + len(batch) == settings.max_live_checks:
+                    break
+                similar = sum(
+                    near_duplicate(hit.source, hit.container, hit.title, other, settings)
+                    for other in [*hits, *batch]
+                )
+                if hit.doc_id not in checked and similar < settings.max_similar:
+                    batch.append(hit)
+            if not batch:
                 break
-            doc = docs[doc_id]
-            similar = sum(near_duplicate(doc.source, doc.container, doc.title, hit, settings) for hit in hits)
-            if similar >= settings.max_similar:
-                continue
-            checks += 1
-            if await self._live_ok(doc, ctx):
-                hits.append(_hit(doc, snippet, score, disputes.get(doc_id, ())))
-        return hits
+            checked.update(hit.doc_id for hit in batch)
+            passed = await self._live([docs[hit.doc_id] for hit in batch], ctx)
+            hits += [hit for hit, ok in zip(batch, passed, strict=True) if ok]
+        return sorted(hits, key=lambda hit: (hit.score, hit.doc_id), reverse=True)
 
     async def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]:
         """Items on ``topic`` that chat disputes, each with its disputing threads; wiki
@@ -205,15 +215,15 @@ class PgKnowledgeIndex:
         disputes = await self._disputes([doc.doc_id for doc in docs], condition)
         return [
             _hit(doc, doc.body[: self.settings.snippet_chars], 0.0, disputes.get(doc.doc_id, ()))
-            for doc in docs
-            if await self._live_ok(doc, ctx)
+            for doc, ok in zip(docs, await self._live(docs, ctx), strict=True)
+            if ok
         ]
 
     async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
         with tracing.span("get-document", as_type="retriever", input={"doc_id": doc_id}) as span:
             condition = await self._filter(ctx, scope)
             docs = await self._docs([doc_id], condition)
-            if not docs or not await self._live_ok(docs[0], ctx):
+            if not docs or not (await self._live(docs, ctx))[0]:
                 span.update(status_message="not found, or not readable by the requester")
                 raise KeyError(doc_id)
             doc = docs[0]
@@ -273,17 +283,26 @@ class PgKnowledgeIndex:
             found.setdefault(disputed, []).append(thread)
         return {doc_id: tuple(threads) for doc_id, threads in found.items()}
 
-    async def _live_ok(self, doc: Document, ctx: CallContext) -> bool:
+    async def _live(self, docs: list[Document], ctx: CallContext) -> list[bool]:
+        """Whether each doc is readable by the requester in its source now, checked concurrently;
+        what the source no longer has is deleted from the index."""
         username = None if ctx.is_scheduled else ctx.username
-        result = await self.connectors[doc.source].check(doc.doc_id, username)
-        if result == "gone":
-            await delete_documents(self.session, [doc.doc_id])
-        return result == "ok"
+        results = await asyncio.gather(
+            *(self.connectors[doc.source].check(doc.doc_id, username) for doc in docs)
+        )
+        gone = [doc.doc_id for doc, result in zip(docs, results, strict=True) if result == "gone"]
+        if gone:
+            await delete_documents(self.session, gone)
+        return [result == "ok" for result in results]
 
     async def _readable_hits(self, doc_ids: list[str], ctx: CallContext, scope: Scope) -> list[SearchHit]:
         condition = await self._filter(ctx, scope)
-        docs = [doc for doc in await self._docs(doc_ids, condition) if await self._live_ok(doc, ctx)]
-        return [_hit(doc, doc.body[: self.settings.snippet_chars], 0.0, ()) for doc in docs]
+        docs = await self._docs(doc_ids, condition)
+        return [
+            _hit(doc, doc.body[: self.settings.snippet_chars], 0.0, ())
+            for doc, ok in zip(docs, await self._live(docs, ctx), strict=True)
+            if ok
+        ]
 
     async def _dispute_conflict(
         self, topic: str, hit: SearchHit, ctx: CallContext, scope: Scope
@@ -297,20 +316,19 @@ class PgKnowledgeIndex:
             return None
         threads.sort(key=lambda thread: thread.updated_at, reverse=True)
         latest = threads[0]
-        summary = TEXTS.dispute_summary.format(
+        summary = texts.DISPUTE_SUMMARY.format(
             latest=latest.updated_at,
             quote=dispute_line(latest.snippet) or latest.title,
             count=len(hit.conflicts_with),
             title=hit.title,
             source=hit.source,
             updated=hit.updated_at,
-            state=TEXTS.dispute_stale.format(reason=hit.stale_reason) if hit.stale else "",
+            state=texts.DISPUTE_STALE.format(reason=hit.stale_reason) if hit.stale else "",
         )
         hits = sorted([hit, *threads], key=lambda item: item.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
 
     async def _runbook_docs(self, service: str, condition: ColumnElement[bool]) -> list[Document]:
-        """The wiki ``Runbook: <service>`` page and the service repo's runbook and credentials docs."""
         wiki = and_(Document.source == "bookstack", Document.title == RUNBOOK_TITLE + service)
         repo = and_(
             Document.source == "gitea",
@@ -337,13 +355,14 @@ class PgKnowledgeIndex:
             if doc.source == "gitea"
             if (found := disagreements(page.body, doc.body))
         ]
-        if not files or not await self._live_ok(page, ctx):
-            return None
-        files = [disagreeing for disagreeing in files if await self._live_ok(disagreeing.file, ctx)]
         if not files:
             return None
+        page_ok, *files_ok = await self._live([page, *(disagreeing.file for disagreeing in files)], ctx)
+        files = [disagreeing for disagreeing, ok in zip(files, files_ok, strict=True) if ok]
+        if not page_ok or not files:
+            return None
         parts = [
-            TEXTS.runbook_part.format(
+            texts.RUNBOOK_PART.format(
                 kind=item.kind,
                 wiki=item.wiki.line,
                 path=repo_path(disagreeing.file.doc_id),
@@ -352,12 +371,12 @@ class PgKnowledgeIndex:
             for disagreeing in files
             for item in disagreeing.found
         ]
-        summary = TEXTS.runbook_summary.format(
+        summary = texts.RUNBOOK_SUMMARY.format(
             title=page.title,
             updated=page.updated_at,
-            state=TEXTS.runbook_stale.format(reason=page.stale_reason) if page.stale else "",
+            state=texts.RUNBOOK_STALE.format(reason=page.stale_reason) if page.stale else "",
             repo=files[0].file.container,
-            parts=TEXTS.runbook_parts_joiner.join(parts),
+            parts=texts.RUNBOOK_PARTS_JOINER.join(parts),
         )
         snippet_chars = self.settings.snippet_chars
         repo = [
@@ -380,32 +399,29 @@ class PgKnowledgeIndex:
         if not hits:
             return None
         parts = [
-            TEXTS.owner_claim.format(
+            texts.OWNER_CLAIM.format(
                 who=claim.who,
                 kinds=", ".join(sorted({item.kind for item in claim.evidence})),
-                state=TEXTS.owner_claim_stale if claim.stale else "",
+                state=texts.OWNER_CLAIM_STALE if claim.stale else "",
             )
             for claim in claims
         ]
-        summary = TEXTS.owner_summary.format(
-            entity=claims[0].entity, claims=TEXTS.owner_claims_joiner.join(parts)
+        summary = texts.OWNER_SUMMARY.format(
+            entity=claims[0].entity, claims=texts.OWNER_CLAIMS_JOINER.join(parts)
         )
         hits.sort(key=lambda hit: hit.updated_at, reverse=True)
         return Conflict(topic=topic, hits=tuple(hits), summary=summary)
 
 
 def repo_path(doc_id: str) -> str:
-    """The file path in a ``gitea:file:<owner>/<repo>:<path>`` doc id."""
     return doc_id.split(":", 3)[3]
 
 
 def wiki_runbook_service(hit: SearchHit) -> str | None:
-    """The service of a wiki page ``Runbook: <service>``."""
     return hit.title.removeprefix(RUNBOOK_TITLE) if hit.title.startswith(RUNBOOK_TITLE) else None
 
 
 def repo_runbook_service(hit: SearchHit) -> str | None:
-    """The service (the repo name) of a repo runbook or credentials doc."""
     is_runbook = hit.doc_id.startswith("gitea:file:") and repo_path(hit.doc_id) in REPO_FILES
     return hit.container.split("/")[-1] if is_runbook else None
 
@@ -418,7 +434,6 @@ RUNBOOK_SERVICE: dict[str, Callable[[SearchHit], str | None]] = {
 
 
 def runbook_services(hits: list[SearchHit]) -> list[str]:
-    """Services whose wiki runbook or repo runbook/credentials doc is among ``hits``."""
     services: list[str] = []
     for hit in hits:
         service_of = RUNBOOK_SERVICE.get(hit.source)

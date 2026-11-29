@@ -1,16 +1,11 @@
-"""The ``/coworker`` slash command and form (D-71): a team creates a coworker from one of
-the file templates without editing files.
+"""The ``/coworker`` slash command and form (D-71): a team creates a coworker from a file
+template without editing files. Creation only: no edit, delete or admin approval yet.
 
-1. ``POST /coworker/command``: Mattermost sends the slash command with the command's token.
-   We open an interactive dialog for the person who typed it; its pickers only list the
-   books, projects and channels that person can see in our index, minus restricted ones.
-2. ``POST /coworker/dialog``: Mattermost sends the submitted form, with the ``state`` we
-   signed for that person. We check the picks again (the username is free, every pick is
-   visible to the requester and not restricted), run the same ``Provisioner.provision``
-   as the CLI, and store the picks in ``coworkers.form_templates``, so every later
-   ``provision`` (and the scheduler) treats it like a file template.
-
-Only creation: no edit, delete or admin approval yet (D-71).
+1. ``POST /coworker/command`` (checked by the command's token) opens a dialog whose pickers list
+   only what the person can see in our index, minus restricted containers.
+2. ``POST /coworker/dialog`` (with the ``state`` we signed for that person) checks the picks again,
+   provisions the coworker and stores the picks in ``coworkers.form_templates``, so every later
+   ``provision`` and the scheduler treat it like a file template.
 """
 
 from __future__ import annotations
@@ -29,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette import status
 
 from foo_coworkers.contracts import Scope, Source
-from foo_coworkers.coworkers import templates
+from foo_coworkers.coworkers import templates, texts
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.provision import Provisioner
 from foo_coworkers.coworkers.templates import AccessRule, Template
@@ -37,7 +32,6 @@ from foo_coworkers.db import Sessions
 from foo_coworkers.denylist import Denylist
 from foo_coworkers.knowledge.access import principals_of
 from foo_coworkers.models import Document, FormTemplate
-from foo_coworkers.prompts import read_yaml
 from foo_coworkers.services import Services
 from foo_coworkers.settings import FormSettings, Settings
 
@@ -49,24 +43,6 @@ PICKERS: dict[str, Source] = {  # form field -> the source its values are contai
     "scope_channels": "mattermost",
 }
 DIALOG_PATH = "/coworker/dialog"
-
-
-@dataclass(frozen=True)
-class FormTexts:
-    """``prompts/coworkers/form.yaml``."""
-
-    title: str
-    introduction: str
-    submit: str
-    labels: dict[str, str]  # field -> label
-    help: dict[str, str]  # field -> help text
-    errors: dict[str, str]
-    opening: str
-    created: str
-    scope_all: str
-
-
-TEXTS = FormTexts(**read_yaml("coworkers/form.yaml"))
 
 
 @dataclass(frozen=True)
@@ -90,7 +66,6 @@ class Submission:
 
 
 def picks(value: Any) -> tuple[str, ...]:
-    """A multi-select's value: a list, a single value, or nothing when left empty."""
     if value is None or value == "":
         return ()
     return tuple(str(item) for item in value) if isinstance(value, list) else (str(value),)
@@ -109,16 +84,15 @@ def problems(
     denylist: Denylist,
     limits: FormSettings,
 ) -> dict[str, str]:
-    """Field -> what is wrong with it; empty if the form can be used as it is."""
     errors: dict[str, str] = {}
     if not valid_name(submission.name, limits):
-        errors["name"] = TEXTS.errors["name_format"].format(max=limits.name_max_chars)
+        errors["name"] = texts.ERRORS["name_format"].format(max=limits.name_max_chars)
     elif name_taken:
-        errors["name"] = TEXTS.errors["name_taken"].format(name=submission.name)
+        errors["name"] = texts.ERRORS["name_taken"].format(name=submission.name)
     if not submission.display_name or len(submission.display_name) > limits.display_name_max_chars:
-        errors["display_name"] = TEXTS.errors["display_name"].format(max=limits.display_name_max_chars)
+        errors["display_name"] = texts.ERRORS["display_name"].format(max=limits.display_name_max_chars)
     if submission.base not in bases:
-        errors["base"] = TEXTS.errors["base"]
+        errors["base"] = texts.ERRORS["base"]
     for field, source in PICKERS.items():
         refused = [
             item
@@ -126,7 +100,7 @@ def problems(
             if item not in visible[source] or denylist.blocks(source, item)
         ]
         if refused:
-            errors[field] = TEXTS.errors["not_visible"].format(items=", ".join(refused))
+            errors[field] = texts.ERRORS["not_visible"].format(items=", ".join(refused))
     return errors
 
 
@@ -157,13 +131,11 @@ def form_template(row: FormTemplate, base: Template, denylist: Denylist) -> Temp
 
 
 def base_templates(settings: Settings) -> dict[str, Template]:
-    """The file templates a form may start from: those without a schedule."""
     files = templates.load_all(settings.coworkers.templates_dir)
     return {template.name: template for template in files if template.schedule is None}
 
 
 async def all_templates(settings: Settings, sessions: Sessions) -> list[Template]:
-    """The file templates, then the form-made ones."""
     files = templates.load_all(settings.coworkers.templates_dir)
     by_name = {template.name: template for template in files}
     async with sessions() as session:
@@ -174,7 +146,6 @@ async def all_templates(settings: Settings, sessions: Sessions) -> list[Template
 async def visible_containers(
     session: AsyncSession, username: str, denylist: Denylist
 ) -> dict[Source, set[str]]:
-    """Per source, the indexed containers holding something ``username`` can read."""
     principals = sorted(await principals_of(session, username))
     rows = await session.execute(
         select(Document.source, Document.container).distinct().where(Document.visibility.overlap(principals))
@@ -195,8 +166,8 @@ def dialog(
     *, url: str, state: str, bases: list[str], visible: dict[Source, set[str]], limits: FormSettings
 ) -> Any:
     def element(field: str, **fields: Any) -> dict[str, Any]:
-        help_text = TEXTS.help[field].format(max=limits.name_max_chars)
-        return {"name": field, "display_name": TEXTS.labels[field], "help_text": help_text, **fields}
+        help_text = texts.HELP[field].format(max=limits.name_max_chars)
+        return {"name": field, "display_name": texts.LABELS[field], "help_text": help_text, **fields}
 
     def options(values: list[str] | set[str]) -> list[dict[str, str]]:
         return [{"text": value, "value": value} for value in sorted(values)]
@@ -207,9 +178,9 @@ def dialog(
     ]
     return {
         "callback_id": "coworker",
-        "title": TEXTS.title,
-        "introduction_text": TEXTS.introduction,
-        "submit_label": TEXTS.submit,
+        "title": texts.TITLE,
+        "introduction_text": texts.INTRODUCTION,
+        "submit_label": texts.SUBMIT,
         "state": state,
         "elements": [
             element("base", type="select", options=options(bases)),
@@ -223,7 +194,7 @@ def dialog(
 def scope_summary(row: FormTemplate) -> str:
     parts = {"spaces": row.spaces, "projects": row.projects, "scope_channels": row.scope_channels}
     return "; ".join(
-        f"{TEXTS.labels[field]}: {', '.join(values) or TEXTS.scope_all}" for field, values in parts.items()
+        f"{texts.LABELS[field]}: {', '.join(values) or texts.SCOPE_ALL}" for field, values in parts.items()
     )
 
 
@@ -246,7 +217,6 @@ def admin(request: Request) -> Mattermost:
 async def command(
     request: Request, services: Services = Depends(services), admin: Mattermost = Depends(admin)
 ) -> dict[str, str]:
-    """The slash command: check its token, then open the form for the person who typed it."""
     settings = services.settings
     fields = {key: values[0] for key, values in parse_qs((await request.body()).decode()).items()}
     if not hmac.compare_digest(fields.get("token", ""), settings.form.command_token):
@@ -263,7 +233,7 @@ async def command(
     )
     body = {"trigger_id": fields["trigger_id"], "url": settings.app.public_url + DIALOG_PATH, "dialog": form}
     await admin.api("POST", "/actions/dialogs/open", body)
-    return {"response_type": "ephemeral", "text": TEXTS.opening}
+    return {"response_type": "ephemeral", "text": texts.OPENING}
 
 
 @router.post(DIALOG_PATH)
@@ -272,7 +242,6 @@ async def submit(
     services: Services = Depends(services),
     admin: Mattermost = Depends(admin),
 ) -> dict[str, Any]:
-    """The submitted form: field errors back to the dialog, or create the coworker."""
     settings = services.settings
     if payload.get("cancelled"):
         return {}
@@ -298,7 +267,7 @@ async def submit(
     if errors:
         return {"errors": errors}
     row = await create(services, admin, submission, username, bases[submission.base])
-    message = TEXTS.created.format(
+    message = texts.CREATED.format(
         name=row.name, display_name=row.display_name, base=row.base, scope=scope_summary(row)
     )
     post = {"channel_id": payload["channel_id"], "message": message}
@@ -309,7 +278,6 @@ async def submit(
 async def create(
     services: Services, admin: Mattermost, submission: Submission, owner: str, base: Template
 ) -> FormTemplate:
-    """Provision the coworker like the CLI does, then keep its picks for later ``provision`` runs."""
     row = FormTemplate(
         name=submission.name,
         base=submission.base,

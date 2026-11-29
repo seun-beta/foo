@@ -28,7 +28,6 @@ TRAILING = ".,;:!?*_"  # punctuation the text puts after a link, never part of o
 
 
 def links_in(text: str) -> list[str]:
-    """The distinct links in ``text``, in order, without trailing punctuation."""
     found: list[str] = []
     for match in LINK.findall(text):
         link = match.rstrip(TRAILING)
@@ -39,8 +38,6 @@ def links_in(text: str) -> list[str]:
 
 @dataclass(frozen=True)
 class Reply:
-    """A coworker's post, with the requester the plugin recorded on it."""
-
     post_id: str
     root_id: str  # the thread to reply in
     channel_id: str
@@ -57,8 +54,6 @@ def unreturned(reply: Reply, returned: Iterable[str], given: Iterable[str]) -> l
 
 
 class ReturnedLinks:
-    """``security.returned_links`` and ``security.citation_checks``."""
-
     def __init__(self, sessions: Sessions, window_minutes: int) -> None:
         self._sessions = sessions
         self._window = timedelta(minutes=window_minutes)
@@ -82,7 +77,6 @@ class ReturnedLinks:
             await session.execute(insert(ReturnedLink), rows)
 
     async def returned_for(self, reply: Reply) -> list[str]:
-        """Links returned in the reply's conversation within the window before now."""
         async with self._sessions() as session:
             found = await session.scalars(
                 select(ReturnedLink.url)
@@ -97,7 +91,6 @@ class ReturnedLinks:
             return list(found)
 
     async def save_check(self, reply: Reply, links: int, flagged: list[str]) -> bool:
-        """Record the check; False if this version of the post was already checked."""
         row = {
             "post_id": reply.post_id,
             "message_sha256": hashlib.sha256(reply.message.encode()).hexdigest(),

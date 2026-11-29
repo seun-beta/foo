@@ -142,9 +142,6 @@ async def test_checker_accepts_links_from_the_coworkers_instructions(sessions: S
 
 
 class ThreadAdmin(Mattermost):
-    """GET /posts/<root>/thread with a person's post, a scheduled report, an earlier LLM
-    reply and one of our flags."""
-
     def __init__(self) -> None:
         pass
 

@@ -27,9 +27,7 @@ class Scenario(Protocol):
     @property
     def title(self) -> str: ...
 
-    async def play(self) -> bool:
-        """Run the scenario and print what happened; False if one of its checks failed."""
-        ...
+    async def play(self) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -101,7 +99,6 @@ async def ask(scenario: Question) -> str:
 
 
 async def run(picks: list[int]) -> list[int]:
-    """Play the picked scenarios; the numbers of those whose checks failed."""
     failed = []
     for number in picks:
         scenario = SCENARIOS[number - 1]

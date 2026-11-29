@@ -22,9 +22,7 @@ deleted, or no longer readable at all."""
 class Connector(Protocol):
     source: Source
 
-    async def identity(self) -> Identity:
-        """Every membership and group in the source, as of now."""
-        ...
+    async def identity(self) -> Identity: ...
 
     def documents(self, since: datetime | None) -> AsyncIterator[Doc]:
         """Everything (``since=None``) or what changed after ``since``. Never yields

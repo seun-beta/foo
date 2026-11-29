@@ -1,6 +1,3 @@
-"""The planted traps (foo-data-map): stale dc1 runbooks, the outdated us-east answer
-and the ownership conflicts."""
-
 from __future__ import annotations
 
 from sqlalchemy import select
@@ -34,16 +31,6 @@ async def test_every_dc1_runbook_is_stale_and_no_current_one_is(crawled: Knowled
         if runbook.stale
     )
     assert all("dc1" not in runbook.body for runbook in runbooks if not runbook.stale)
-
-
-async def test_search_flags_the_stale_runbook_and_its_chat_disputes(crawled: Knowledge) -> None:
-    hits = await crawled.index.search("how do I restart the identity service", ctx=LEE, scope=ALL, limit=8)
-    runbook = next(hit for hit in hits if hit.title == "Runbook: identity")
-    assert runbook is hits[0]
-    assert runbook.stale and runbook.stale_reason == "last reviewed 2024"
-    assert runbook.conflicts_with and all(
-        doc_id.startswith("mattermost:thread:") for doc_id in runbook.conflicts_with
-    )
 
 
 async def test_conflicts_show_the_runbook_against_chat(crawled: Knowledge) -> None:

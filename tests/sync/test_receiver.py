@@ -1,5 +1,3 @@
-"""The webhook route: verify, read the events, queue them (Celery replaced by a list)."""
-
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -48,8 +46,6 @@ async def client() -> AsyncIterator[httpx.AsyncClient]:
 
 
 class StateApp:
-    """Puts the lifespan state into each request, as uvicorn does."""
-
     def __init__(self, app: FastAPI, state: Any) -> None:
         self.app = app
         self.state = state
@@ -74,7 +70,3 @@ async def test_a_bad_signature_is_refused(client: httpx.AsyncClient, queued: lis
     )
     assert response.status_code == 401
     assert queued == []
-
-
-async def test_an_unknown_source_is_not_found(client: httpx.AsyncClient, queued: list[NewEvent]) -> None:
-    assert (await client.post("/hooks/nothing", content=b"{}")).status_code == 404

@@ -1,5 +1,5 @@
 """Every table in foo-db (D-29), as SQLAlchemy models. The models are the schema
-(D-64): ``python -m foo_coworkers.db create`` makes them.
+(D-64): ``python -m foo_coworkers.setup db`` makes them.
 
 Schemas: ``knowledge`` (the index, ACLs, ownership, crawl runs), ``audit`` (tool calls,
 write keys), ``coworkers`` (the registry, scheduled runs), ``sync`` (the Mattermost
@@ -52,7 +52,7 @@ def now_default() -> Any:
     return mapped_column(server_default=func.now())
 
 
-# --- knowledge (WS-1) ------------------------------------------------------------------
+# --- knowledge -------------------------------------------------------------------
 
 
 class Document(Base):
@@ -133,8 +133,6 @@ class Group(Base):
 
 
 class OwnershipEvidence(Base):
-    """One piece of evidence that ``who`` owns ``entity`` (D-13), rebuilt after every crawl."""
-
     __tablename__ = "ownership_evidence"
     __table_args__ = (Index("ownership_evidence_entity", "entity"), {"schema": "knowledge"})
 
@@ -152,8 +150,6 @@ class OwnershipEvidence(Base):
 
 
 class CrawlRun(Base):
-    """Crawl health: the last successful run per source is what counts (D-11)."""
-
     __tablename__ = "crawl_runs"
     __table_args__ = {"schema": "knowledge"}
 
@@ -167,12 +163,10 @@ class CrawlRun(Base):
     error: Mapped[str | None]
 
 
-# --- audit (WS-2) ----------------------------------------------------------------------
+# --- audit -----------------------------------------------------------------------
 
 
 class ToolCall(Base):
-    """One row per MCP tool call (D-15, D-39)."""
-
     __tablename__ = "tool_calls"
     __table_args__ = (
         CheckConstraint("outcome in ('ok', 'refused', 'error')", name="tool_calls_outcome"),
@@ -197,8 +191,6 @@ class ToolCall(Base):
 
 
 class WriteKey(Base):
-    """A write that has run (or is running), so a repeat doesn't run it twice (D-06, D-35)."""
-
     __tablename__ = "write_keys"
     __table_args__ = {"schema": "audit"}
 
@@ -209,12 +201,10 @@ class WriteKey(Base):
     result: Mapped[str | None]  # None while the write is still running
 
 
-# --- coworkers (WS-3) ------------------------------------------------------------------
+# --- coworkers -------------------------------------------------------------------
 
 
 class Coworker(Base):
-    """One provisioned coworker (the registry, D-42)."""
-
     __tablename__ = "coworkers"
     __table_args__ = {"schema": "coworkers"}
 
@@ -258,12 +248,10 @@ class ScheduledRun(Base):
     started_at: Mapped[datetime] = now_default()
 
 
-# --- sync (WS-6) -----------------------------------------------------------------------
+# --- sync ------------------------------------------------------------------------
 
 
 class Cursor(Base):
-    """Where the Mattermost catch-up read up to."""
-
     __tablename__ = "cursors"
     __table_args__ = {"schema": "sync"}
 
@@ -271,7 +259,7 @@ class Cursor(Base):
     value: Mapped[datetime]
 
 
-# --- security (WS-7) -------------------------------------------------------------------
+# --- security --------------------------------------------------------------------
 
 
 class CallCount(Base):
@@ -291,8 +279,6 @@ class CallCount(Base):
 
 
 class ReturnedLink(Base):
-    """A link the guard let through to a requester in a conversation (D-60)."""
-
     __tablename__ = "returned_links"
     __table_args__ = (
         Index("returned_links_conversation", "bot_user_id", "user_id", "channel_id", "at"),
@@ -326,8 +312,6 @@ class CitationCheck(Base):
 
 
 class Classification(Base):
-    """One LLM verdict per screened text and classifier version (D-61, D-62)."""
-
     __tablename__ = "classifications"
     __table_args__ = {"schema": "security"}
 

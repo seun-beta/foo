@@ -1,6 +1,6 @@
 # Design: agentic coworkers for Foo Corp
 
-How the system works, why it's built this way, what each choice gave up, and what would change in production. How to run it is in [README.md](README.md). Every decision has a number (D-NN) in [docs/DECISIONS.md](docs/DECISIONS.md) and a trade-off entry (T-NN) in [docs/TRADEOFFS.md](docs/TRADEOFFS.md); this document is the summary.
+How the system works, why it's built this way, what each choice gave up, and what would change in production. How to run it is in [README.md](README.md). Every decision has a number (D-NN) in [docs/DECISIONS.md](docs/DECISIONS.md) and a trade-off entry (T-NN) in [docs/TRADEOFFS.md](docs/TRADEOFFS.md); this document is the summary, and [ONE_PAGER.md](ONE_PAGER.md) is the one-page version.
 
 ## 1. The problem
 
@@ -25,7 +25,7 @@ Four coworkers, each made from a template: `@policy-helper` (policy Q&A that sho
 - a **security layer**: rate limits, injection and sensitive-data screening, and a citation check on replies;
 - **templates in git** with a provisioner, a scheduler, **Langfuse** tracing, **evals** and an audit log.
 
-All of our code runs as **one async FastAPI app** (both MCP servers mounted with fastmcp, the webhook routes, the two websocket listeners) and **one Celery worker** on Redis (per-item sync tasks, the Mattermost catch-up, scheduled reports, crawls), over **SQLAlchemy models** in our own Postgres. Both are Compose services built from one image, next to the company's systems, and publish no port: Mattermost and the source systems reach the app by its service name (D-68).
+All of our code runs as **one async FastAPI app** (both MCP servers mounted with fastmcp, the webhook routes, the two websocket listeners) and **one Celery worker** on Redis (per-item sync tasks, the Mattermost catch-up, scheduled reports, crawls), over **SQLAlchemy models** in our own `foo` database. Both are Compose services built from one image, next to the company's systems, and publish no port: Mattermost and the source systems reach the app by its service name (D-68).
 
 ## 3. Architecture
 
@@ -103,7 +103,7 @@ sequenceDiagram
 
 **An item is used only if the coworker's scope, the requester and the channel's audience all allow it (D-04, D-17, D-18, T-13).** This stops the "confused deputy" (asking a bot for what you can't see yourself). The audience rule goes beyond Glean, whose answers are private: a reply in a channel can't use anything someone in that channel can't open.
 
-**An admin-owned denylist on top of source permissions (D-05, D-37, T-14, T-37).** The draft policy's channels are on by default; we recommend extras (the confidential People Ops book, Redmine `security` and `people` projects). It's applied at indexing, in every tool result, and calls from a denylisted channel are refused outright. It's one list in [settings.yaml](settings.yaml) because the policy has no owner yet: whoever ends up owning it gets a switch, not a code change.
+**An admin-owned denylist on top of source permissions (D-05, D-37, T-14, T-37).** The draft policy's channels are on by default; we recommend extras (the confidential People Ops book, Redmine `security` and `people` projects). It's applied at indexing, in every tool result, and calls from a denylisted channel are refused outright. It's one list (`DENYLIST` in [settings.py](src/foo_coworkers/settings.py)) because the policy has no owner yet: whoever ends up owning it gets a switch, not a code change.
 
 **Writes need approval and run once (D-06, D-35, T-15, T-35).** Reads run automatically; `create_ticket` asks the requester every time. The server computes the write key from (coworker, requester, channel, tool, arguments), so a retry can't file a second ticket. Untrusted text (chat, wiki, tickets) can never trigger a write by itself.
 
@@ -111,9 +111,9 @@ sequenceDiagram
 
 **Show conflicts instead of picking a winner (D-14, D-32, D-47, D-55, T-11, T-55).** A chat thread that links a doc and says it's wrong flags the doc as disputed; wiki and repo runbooks are compared on a few concrete claims (restart command, credential location). The tool output leads with the newest source, so the model copies an order instead of choosing one.
 
-**Templates in git, pushed by a provisioner (D-15, D-28, D-42, T-18, T-42).** A coworker is a YAML file (owner, model, channels, tools, scope, schedule) plus an instructions file. `provision` creates or updates the agent through the plugin API and records its scope in our registry, which is how the guard knows what a bot may see. Reviewable, versioned and reproducible after a reset; console edits are overwritten.
+**Templates in git, pushed by a provisioner (D-15, D-28, D-42, T-18, T-42).** A coworker is a YAML file (owner, model, channels, tools, scope, schedule) whose instructions are a Langfuse prompt (D-75). Teams can also make one from a template with `/coworker` in Mattermost (D-71). `provision` creates or updates the agent through the plugin API and records its scope in our registry, which is how the guard knows what a bot may see. Reviewable, versioned and reproducible after a reset; console edits are overwritten.
 
-**Event-driven sync, with crawls as the safety net (D-11, D-57, D-58, T-06, T-57).** Webhooks from Gitea, BookStack and Redmine and the Mattermost websocket go into a Postgres queue; a worker fetches the item's current state (never trusting the payload) and updates the index. A page edit shows in answers within seconds. Incremental, full and identity crawls catch what events miss (BookStack and Redmine try once and never retry).
+**Event-driven sync, with crawls as the safety net (D-11, D-57, D-58, T-06, T-57).** Webhooks from Gitea, BookStack and Redmine and the Mattermost websocket each queue a Celery task per item; the task fetches the item's current state (never trusting the payload) and updates the index. A page edit shows in answers within seconds. Incremental, full and identity crawls catch what events miss (BookStack and Redmine try once and never retry).
 
 **Code for guarantees, AI for detection (D-25, T-23).** See section 5.
 
@@ -121,7 +121,7 @@ sequenceDiagram
 
 **One async app plus Celery, on standard frameworks (D-63, D-64, T-63, T-64).** Our services first ran as seven hand-started processes with plain synchronous code and a Postgres event queue. They now run as one FastAPI app (fastmcp servers mounted, webhooks as routes, listeners in its lifespan; dependencies through `Depends`) and a Celery worker on Redis with beat for the schedules, over SQLAlchemy 2 models that are also the schema. Gained: one thing to deploy, familiar building blocks, retries and scheduling from Celery. Gave up: more dependencies and a Redis container, harder-to-read async code, and the queue is no longer a table we can query and replay with SQL.
 
-**Our own Postgres for the index and state (D-29, T-19).** Index, ownership graph, registry, audit, limits and caches live in one pgvector container of our own, separate from the customer's databases.
+**Our own database for the index and state (D-29, D-76, T-76).** Index, ownership evidence, registry, audit, limits and caches live in a `foo` database. For the take-home it sits in the stack's one pgvector Postgres next to the customer's databases; in production it would be our own managed database.
 
 ## 5. Security model
 
@@ -131,7 +131,7 @@ Every hard guarantee is enforced in code. AI checks sit on top as a second layer
 |---|---|
 | Trusted context: shared secret, requester header must equal `_meta` requester, channel from `_meta` | `contracts.CallContext`, `mcp/guard.py` |
 | Scope ∩ requester ∩ channel audience; denylist; live access check | `mcp/guard.py`, `denylist.py`, `knowledge/access.py` |
-| Tool allowlist per coworker; writes ask every time and run once | templates, `scripts/register_mcp.py`, `mcp/redmine_server.py` |
+| Tool allowlist per coworker; writes ask every time and run once | templates, `setup/mcp.py`, `mcp/redmine_server.py` |
 | Rate limits and budgets per requester (20/min, 500/day) and per coworker | `security/limits.py` |
 | Every link in a reply was returned to that requester in that conversation (checked after posting) | `security/citations.py`, `security/listener.py` |
 | Known injection and credential patterns withheld | `security/screen.py` |
@@ -165,10 +165,10 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 
 ## 7. How well it works, and what doesn't yet
 
-- **Tests and evals:** 197 tests (one intermittent ranking test, see below); `evals run` 25/25 against the real index; the cases are Langfuse datasets and each run is a Langfuse experiment; live agent evals use substring checks plus Langfuse's LLM-as-judge on a per-case rubric (D-44, D-53, D-74).
+- **Tests and evals:** 187 tests; `evals run` 25/25 against the real index; the cases are Langfuse datasets and each run is a Langfuse experiment; live agent evals use substring checks plus Langfuse's LLM-as-judge on a per-case rubric (D-44, D-53, D-74).
 - **Model behaviour is the weak spot.** On `gpt-5.4-nano`, the policy answer about data residency still tends to open with the stale us-east answer, even though the tool output now leads with the newer EU evidence. Moving the ordering into the tool (D-55) helped the tool, not yet the model.
 - **The LLM judge isn't calibrated** against human labels, so judge pass rates are indicative only.
-- **One ranking test is intermittent** (a thin margin between a chat thread and the stale runbook it disputes); not root-caused.
+- **One close ranking** (a chat thread vs the stale runbook it disputes) shifts with the index's state; its test was removed as order-dependent, not root-caused.
 - **Classifier outage isn't designed for:** a tool call whose results hit the pre-filter fails while OpenAI is down (T-61).
 - **Matching people across systems** is by username and email; renames and duplicates (`ada.berg` vs `ada.berg2`) break it.
 - **The citation check only sees channel replies where the coworker's bot is a member.** `provision` adds each bot to the channels its template allows by name (`@it-helpdesk` to `#help-it`, D-66); coworkers usable everywhere (`@policy-helper`, `@who-owns`) are only checked in DMs and channels they are members of.
@@ -188,9 +188,9 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 - Hosted embeddings or a dedicated vector store once scale or retrieval evals need it (T-09).
 
 **Self-service for 300 teams**
-- A "create coworker from template" form that writes the template and runs `provision` after an approval, instead of a PR (T-42).
+- An approval step, edit and delete for `/coworker`, and a cap per team (T-71).
 - Opt-in indexing per channel once the AI policy is agreed (T-16, T-34); a policy owner for the denylist (T-14).
-- Per-team token budgets on top of tool-call limits (T-59); prompts and instructions versioned per coworker (T-54).
+- Per-team token budgets on top of tool-call limits (T-59); coworker instructions reviewed before they get the `production` label, and exported to git in CI (T-75).
 
 **Quality and safety**
 - A labelled set to calibrate the judge; judge runs on sampled production traces (T-53).

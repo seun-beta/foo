@@ -1,9 +1,6 @@
-"""Permissions (D-04, D-07, D-12, D-18): lee.kowalski (Engineering) and ada.ali
-(Sales) never see each other's restricted content, the index's ACLs agree with the
-source systems, and the audience checks work."""
-
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import cast
 
@@ -31,7 +28,6 @@ async def _visible(knowledge: Knowledge, username: str) -> dict[str, Row[str, So
 
 
 async def _member_of_private_channel(knowledge: Knowledge) -> tuple[str, str]:
-    """(username, doc_id) of a thread in a private channel and one of its members."""
     rows = await query(
         knowledge.index.session,
         "select m.username, d.doc_id from knowledge.documents d"
@@ -102,10 +98,14 @@ async def test_index_acls_agree_with_the_sources(crawled: Knowledge) -> None:
     ] + [private_thread]
     for username in (LEE, ADA, member):
         visible = await _visible(crawled, username)
-        for doc_id in samples:
-            connector = crawled.index.connectors[cast(Source, doc_id.split(":")[0])]
-            expected = "ok" if doc_id in visible else "denied"
-            assert await connector.check(doc_id, username) == expected, (username, doc_id)
+        live = await asyncio.gather(
+            *(
+                crawled.index.connectors[cast(Source, doc_id.split(":")[0])].check(doc_id, username)
+                for doc_id in samples
+            )
+        )
+        expected = ["ok" if doc_id in visible else "denied" for doc_id in samples]
+        assert dict(zip(samples, live, strict=True)) == dict(zip(samples, expected, strict=True)), username
 
 
 async def test_missing_items_leave_the_index(crawled: Knowledge) -> None:

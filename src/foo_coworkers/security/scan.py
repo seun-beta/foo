@@ -41,7 +41,6 @@ class Group:
 async def scan(
     session: AsyncSession, screen: ContentScreen, sample: int, workers: int
 ) -> tuple[int, list[Group]]:
-    """The number of documents, and the three groups: code-flagged, pre-filter hits, sample."""
     found = await session.execute(
         select(Document.doc_id, Document.title, Document.body).order_by(Document.doc_id)
     )
@@ -70,7 +69,6 @@ def ids(docs: Iterable[IndexedDoc]) -> list[str]:
 
 
 def report(total: int, groups: list[Group], report_chars: int) -> list[str]:
-    """Plain-text lines: per group, how many documents and what the classifier said."""
     lines = [f"{total} documents"]
     for group in groups:
         flagged = {doc_id: verdict for doc_id, verdict in group.classifier.items() if verdict.flag}

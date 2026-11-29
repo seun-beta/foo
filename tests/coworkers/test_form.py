@@ -1,11 +1,9 @@
 from foo_coworkers.contracts import Source
-from foo_coworkers.coworkers import templates
+from foo_coworkers.coworkers import templates, texts
 from foo_coworkers.coworkers.form import (
-    TEXTS,
     Submission,
     all_templates,
     form_template,
-    picks,
     problems,
     signed_state,
 )
@@ -57,7 +55,7 @@ def test_a_valid_form_has_no_problems() -> None:
 def test_name_must_be_a_valid_free_username() -> None:
     for bad in ("X", "1abc", "has space", "a" * 23):
         assert "name" in check(submission(name=bad))
-    assert check(submission(), name_taken=True)["name"] == TEXTS.errors["name_taken"].format(
+    assert check(submission(), name_taken=True)["name"] == texts.ERRORS["name_taken"].format(
         name="expense-helper"
     )
 
@@ -78,10 +76,6 @@ def test_restricted_or_invisible_picks_are_refused() -> None:
     )
     assert set(errors) == {"spaces", "projects", "channels"}
     assert "people-ops-confidential" in errors["spaces"] and "finance" not in errors["spaces"]
-
-
-def test_picks_reads_lists_single_values_and_nothing() -> None:
-    assert (picks(None), picks(""), picks("a"), picks(["a", "b"])) == ((), (), ("a",), ("a", "b"))
 
 
 def test_state_is_per_user() -> None:

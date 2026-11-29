@@ -1,5 +1,4 @@
-"""Shared types and interfaces that the knowledge layer, the MCP servers and the
-coworkers code against. Only the lead changes this file (docs/WORKSTREAMS.md).
+"""Shared types and interfaces of the knowledge layer, the MCP servers and the coworkers.
 
 Identity: every user is identified by their Mattermost username, which equals their
 login in Gitea and Redmine and the local part of their BookStack email.
@@ -49,7 +48,6 @@ class ContextError(Exception):
 
 
 def _trusted_user_id(headers: Mapping[str, str], secret: str) -> str:
-    """The requester's Mattermost user id, once the shared secret checks out."""
     lowered = {name.lower(): value for name, value in headers.items()}
     if not secret or not hmac.compare_digest(lowered.get(MCP_SECRET_HEADER, ""), secret):
         raise ContextError("missing or wrong shared secret")
@@ -133,7 +131,6 @@ class CallContext:
     def scheduled(
         cls, *, bot_user_id: str, bot_username: str, channel_id: str, channel_type: ChannelType, team_id: str
     ) -> CallContext:
-        """Context for a scheduled run that posts into ``channel_id``."""
         return cls(
             user_id=bot_user_id,
             username=bot_username,
@@ -263,9 +260,7 @@ class AccessChecker(Protocol):
         members, O = all members of the team."""
         ...
 
-    async def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
-        """True if every reader holds at least one principal in ``visibility``."""
-        ...
+    async def all_can_read(self, readers: set[str], visibility: Visibility) -> bool: ...
 
 
 class CoworkerRegistry(Protocol):
@@ -276,8 +271,6 @@ class CoworkerRegistry(Protocol):
 
 @dataclass(frozen=True)
 class AuditEntry:
-    """One row per tool call (D-15). Written by the MCP servers."""
-
     tool: str
     ctx: CallContext
     arguments: Mapping[str, Any]

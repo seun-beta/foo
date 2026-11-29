@@ -46,6 +46,5 @@ def guard(services: Services = Depends(services), knowledge: Knowledge = Depends
 
 
 def tool_meta(ctx: Context) -> Mapping[str, Any] | None:
-    """The tool call's ``_meta``, where the patched plugin puts the conversation (D-27)."""
     request = ctx.request_context
     return request.meta if request is not None else None

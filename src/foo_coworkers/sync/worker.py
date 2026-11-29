@@ -30,16 +30,12 @@ TEMPORARY_STATUS = {429} | set(range(500, 600))
 
 @dataclass(frozen=True)
 class Work:
-    """What a handler needs: the session, fresh connectors (their caches of users, channels
-    and projects are read again for every task) and the embedder."""
-
     session: AsyncSession
     connectors: Connectors
     embedder: Embedder
 
 
 async def sync_doc(work: Work, doc_id: str, doc: Doc | None) -> None:
-    """Index the item as it is now, or remove it when the source no longer has it."""
     if doc is None:
         await store.delete_documents(work.session, [doc_id])
     else:

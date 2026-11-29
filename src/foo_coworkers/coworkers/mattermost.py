@@ -30,32 +30,21 @@ class Mattermost:
 
     @classmethod
     async def login(cls, settings: Settings, username: str, password: str) -> Mattermost:
-        section = settings.coworkers
-        return await cls.login_at(
-            settings.mm_api_url,
-            username,
-            password,
-            timeout=section.mattermost_timeout,
-            error_chars=section.error_chars,
-        )
-
-    @classmethod
-    async def login_at(
-        cls, base_url: str, username: str, password: str, *, timeout: float, error_chars: int
-    ) -> Mattermost:
+        base_url, timeout = settings.mm_api_url, settings.coworkers.mattermost_timeout
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 f"{base_url}/api/v4/users/login", json={"login_id": username, "password": password}
             )
         response.raise_for_status()
-        return cls(base_url, response.headers["Token"], timeout=timeout, error_chars=error_chars)
+        return cls(
+            base_url, response.headers["Token"], timeout=timeout, error_chars=settings.coworkers.error_chars
+        )
 
     @classmethod
     async def login_admin(cls, settings: Settings) -> Mattermost:
-        return await cls.login(settings, settings.mm_admin_user, settings.mm_admin_password)
+        return await cls.login(settings, settings.mm_admin_user, settings.admin_password)
 
     def with_token(self, token: str) -> Mattermost:
-        """Another client for the same server, acting with ``token``."""
         return Mattermost(self.base_url, token, timeout=self.timeout, error_chars=self.error_chars)
 
     async def api(self, method: str, path: str, body: Any = None) -> Any:
@@ -78,7 +67,6 @@ class Mattermost:
         return str((await self.api("GET", f"/teams/name/{name}"))["id"])
 
     async def all_channels(self, team_id: str) -> list[dict[str, Any]]:
-        """Public and private channels of a team (admin only for private ones)."""
         channels: list[dict[str, Any]] = []
         for kind in ("", "/private"):
             page = 0

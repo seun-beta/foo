@@ -46,7 +46,6 @@ class Mattermost:
         return self._teams
 
     async def channels(self) -> list[Any]:
-        """Public and private channels that may be indexed (restricted ones left out)."""
         if self._channels is None:
             self._channels = [
                 channel

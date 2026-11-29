@@ -1,29 +1,13 @@
-"""Tracing into the self-hosted Langfuse (D-23, D-41, D-73).
+"""Tracing into the self-hosted Langfuse (D-23, D-73): one trace per coworker turn, only the
+agent's path (no spans for sync, crawls, scheduled reports or the citation check).
 
-    from foo_coworkers.observability import tracing
-
-    with tracing.span("search_knowledge", ctx=ctx, tags=[coworker], as_type="tool", input=args) as span:
-        hits = ...
-        span.update(output=[hit.doc_id for hit in hits])
-
-One trace per coworker turn. The Agents plugin starts it (its LLM calls reach Langfuse
-through the OTel collector) and our plugin patch sends its trace context in each tool
-call's ``_meta``. fastmcp (``propagation_only``, set in ``app.py``) makes that context
-current for the tool call and opens no span of its own, so the guard's ``tool`` span is a
-child of the plugin's "mcp call tool" span and the spans opened here nest under it.
-``span`` claims that remote trace in the baggage, so Langfuse keeps the plugin's
-"agent run" as the turn's only root instead of making each tool call a root too.
-Only the agent's path is traced (D-73): no spans for sync, crawls, scheduled reports or
-the citation check.
-
-``ctx`` sets the trace's user to the requester's Mattermost id, the id the plugin's spans
-carry too, and adds the username, channel and bot as metadata; ``tags`` are set on the
-trace (the coworker's name, so traces can be filtered per coworker). Spans nest: a span
-opened inside another becomes its child. Everything sent goes through ``masked`` first,
-so a credential written in a question or a document never reaches Langfuse.
-
-The SDK flushes in the background; ``shutdown`` at process exit sends what's left, and
-short-lived CLIs that must see their trace straight away call ``flush()``.
+The Agents plugin starts the trace (its LLM calls reach Langfuse through the OTel collector) and
+our plugin patch sends its trace context in each tool call's ``_meta``. fastmcp
+(``propagation_only``) makes that context current and opens no span itself, so our spans nest
+under the plugin's "mcp call tool". ``span`` claims that remote trace in the baggage so Langfuse
+keeps "agent run" as the only root. ``ctx`` sets the trace's user (the requester's Mattermost id,
+as on the plugin's spans); ``tags`` name the coworker. Everything sent goes through ``masked``, so
+a credential in a question or document never reaches Langfuse.
 """
 
 from __future__ import annotations
@@ -84,7 +68,6 @@ def span(
     input: Any = None,
     metadata: dict[str, Any] | None = None,
 ) -> Iterator[Any]:
-    """Open a Langfuse observation; yields it so the caller can ``update(output=...)``."""
     with (
         _joined_remote_trace(),
         client().start_as_current_observation(
@@ -128,7 +111,6 @@ def _context_metadata(ctx: CallContext) -> dict[str, str]:
 
 
 def hit_view(hit: SearchHit) -> dict[str, Any]:
-    """A search result as a retriever span shows it: what ranked where, and why."""
     return {
         "doc_id": hit.doc_id,
         "title": hit.title,

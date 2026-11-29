@@ -10,8 +10,6 @@ from foo_coworkers.contracts import Source, Visibility
 
 @dataclass(frozen=True)
 class Doc:
-    """One indexable item, as fetched from its source."""
-
     doc_id: str  # "<source>:<kind>:<native id>", e.g. "bookstack:page:37"
     source: Source
     container: str  # book slug, project identifier, "<owner>/<repo>" or channel name
@@ -25,7 +23,5 @@ class Doc:
 
 @dataclass
 class Identity:
-    """The identity crawl of one source (D-12)."""
-
     memberships: set[tuple[str, str]] = field(default_factory=set)  # (username, principal)
     groups: set[str] = field(default_factory=set)  # names of teams or channels that exist

@@ -35,7 +35,6 @@ class Redmine:
         return self._logins
 
     async def projects(self) -> dict[int, Any]:
-        """Projects that may be indexed (restricted ones left out), by id."""
         if self._projects is None:
             self._projects = await self._indexable_projects()
         return self._projects
@@ -81,7 +80,6 @@ class Redmine:
                 yield await self._doc(detail, project["identifier"])
 
     async def issue(self, issue_id: int) -> Doc | None:
-        """One issue as it is now; None if it is gone or in a restricted project."""
         response = await self.http.get(f"/issues/{issue_id}.json", params={"include": "journals"})
         if response.status_code in GONE:
             return None

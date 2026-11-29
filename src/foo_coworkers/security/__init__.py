@@ -1,4 +1,4 @@
-"""The security layer (WS-7, D-25): rate limits and budgets, the citation check, prompt
+"""The security layer (D-25): rate limits and budgets, the citation check, prompt
 injection and sensitive-data screening. ``checks`` wires it for the MCP servers' guard."""
 
 from __future__ import annotations
@@ -14,12 +14,10 @@ from foo_coworkers.security.screen import Classifications, Classifier, ContentSc
 from foo_coworkers.settings import SecuritySettings
 
 
-class SecretFileError(Exception):
-    """A secrets file is readable by other users of this machine."""
+class SecretFileError(Exception): ...
 
 
 def checks(section: SecuritySettings, sessions: Sessions, classifier: Classifier) -> SecurityChecks:
-    """The guard's security checks."""
     screen = ContentScreen(classifier, Classifications(sessions), section.classifier_workers)
     return SecurityChecks(
         limiter=CallLimiter(sessions, section),
@@ -29,7 +27,6 @@ def checks(section: SecuritySettings, sessions: Sessions, classifier: Classifier
 
 
 def check_secret_files(paths: list[Path]) -> None:
-    """Each existing file must be private to its owner (mode 600 or stricter)."""
     for path in paths:
         if path.exists() and path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
             raise SecretFileError(f"{path} is readable by other users: run chmod 600 {path}")

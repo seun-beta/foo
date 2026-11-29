@@ -56,7 +56,6 @@ class Template:
 
 
 def load_all(directory: Path) -> list[Template]:
-    """Every template in ``directory`` (``settings.coworkers.templates_dir``)."""
     return [load(path) for path in sorted(directory.glob("*.yaml"))]
 
 
@@ -71,7 +70,6 @@ def load(path: Path) -> Template:
 
 
 def parse(data: dict[str, Any], instructions: str) -> Template:
-    """A template from its YAML ``data`` and the text of its instructions prompt."""
     schedule = data.get("schedule")
     return Template(
         name=str(data["name"]),

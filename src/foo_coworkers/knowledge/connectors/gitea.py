@@ -37,7 +37,6 @@ class Gitea:
         return self._orgs
 
     async def repos(self) -> list[Any]:
-        """Repos that may be indexed (restricted ones left out)."""
         if self._repos is None:
             repos = [
                 repo
@@ -86,12 +85,13 @@ class Gitea:
             raw = await self.http.get(f"/repos/{name}/raw/{path}")
             raw.raise_for_status()
             commit = (await get(self.http, f"/repos/{name}/commits", path=path, limit=1))[0]
+            # Links from gitea_url: Gitea builds html_url from the request's Host (gitea:3000 in Compose).
             docs.append(
                 Doc(
                     doc_id=f"gitea:file:{name}:{path}",
                     source="gitea",
                     container=name,
-                    url=f"{repo['html_url']}/src/branch/{repo['default_branch']}/{path}",
+                    url=f"{self.settings.gitea_url}/{name}/src/branch/{repo['default_branch']}/{path}",
                     title=f"{name}: {path}",
                     body=raw.text,
                     updated_at=datetime.fromisoformat(commit["created"]),
@@ -118,7 +118,7 @@ class Gitea:
             doc_id=f"gitea:pull:{name}:{pull['number']}",
             source="gitea",
             container=name,
-            url=pull["html_url"],
+            url=f"{self.settings.gitea_url}/{name}/pulls/{pull['number']}",
             title=f"{name} PR #{pull['number']}: {pull['title']} ({pull['state']})",
             body="\n".join(lines),
             updated_at=datetime.fromisoformat(pull["updated_at"]),
@@ -127,7 +127,6 @@ class Gitea:
         )
 
     async def repo_files(self, name: str) -> list[Doc] | None:
-        """The repo's indexed files as they are now; None if the repo is gone or restricted."""
         if self.denylist.blocks("gitea", name):
             return None
         response = await self.http.get(f"/repos/{name}")
@@ -137,7 +136,6 @@ class Gitea:
         return await self._files(response.json())
 
     async def pull(self, name: str, number: int) -> Doc | None:
-        """One pull request as it is now; None if it is gone or its repo is restricted."""
         if self.denylist.blocks("gitea", name):
             return None
         response = await self.http.get(f"/repos/{name}/pulls/{number}")

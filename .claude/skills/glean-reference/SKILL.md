@@ -5,7 +5,7 @@ description: How Glean (enterprise search and agents) solves the problems this p
 
 # Glean as reference architecture
 
-We're deliberately modelling parts of the design on Glean (user decision, 2026-11-28). Researched from Glean's public docs and blog in Nov 2026. Blogs are 2022 and 2025 and may be stale; the docs pages were updated Sep to Nov 2026. Treat marketing claims as claims.
+We model parts of the design on Glean (D-10). Researched from Glean's public docs and blog in Nov 2026; treat marketing claims as claims. Each section ends with **what we built**.
 
 ## 1. Connector sync: events are never trusted alone
 Each connector runs several **kinds** of sync (docs: crawling-types, crawling-refresh-rates, crawling-deletion):
@@ -16,7 +16,7 @@ Each connector runs several **kinds** of sync (docs: crawling-types, crawling-re
 - Per-connector admin settings: API calls per second, concurrency, exponential backoff, rate windows.
 - Health: "Active does not guarantee that the latest crawl succeeded", so track the last *successful* run per sync type.
 
-**For us (D-11, Accepted):** we copy this. Each connector implements `events`, `incremental(since)`, `full_scan()` and `identity_sync()`. Default cadences are Glean's: Mattermost 3h, Redmine 6h, Gitea and BookStack 3h incremental; full every 28d; identity every 1h. Shorter for the demo. BookStack and Redmine webhooks never retry, so the incremental crawl is what catches missed events.
+**What we built (D-11, D-57):** webhooks (Gitea, BookStack, Redmine) and a Mattermost websocket listener queue per-item Celery syncs; beat runs an incremental crawl every 3 h and a full crawl (with cleanup of anything no longer returned) every 28 d. A connector (`knowledge/connectors/base.py`) has `identity()`, `documents(since)` and `check(doc_id, username)`; identity syncs with each crawl. BookStack and Redmine webhooks never retry, so the incremental crawl catches what they miss.
 
 ## 2. Identity mapping and permissions: principals, not user lists
 - **Identity mapping** "matches a source account to a Glean user so source permissions apply to the correct person." Permissions are modelled as "groups and memberships" in Glean's own identity schema.
@@ -25,29 +25,26 @@ Each connector runs several **kinds** of sync (docs: crawling-types, crawling-re
 - Indexing API: each document has `allowedUsers`/groups, or `allowAnonymousAccess`. Users must be indexed before they're referenced.
 - Connector modes: indexed, **live retrieval**, federated, hybrid.
 
-**For us (D-12, Accepted):** documents store ACLs as **principals** (`mm:channel:<id>`, `gitea:team:<id>`, `redmine:project:<id>`, `bookstack:role:<id>`, `user:<person_id>`, or `public`), never expanded user lists. A separate `memberships` table (person → principals) is filled by the identity sync. Then a membership change is a cheap row update, not re-indexing thousands of chunks. At query time: expand the requester's principals → filter chunks → live re-check before citing (hybrid mode). Our restricted denylist (D-05) is Glean's exclude rules.
+**What we built (D-12, D-34):** documents store ACLs as **principals** (a channel, team, project, role, a user, or `public`), never expanded user lists; `knowledge.memberships` (person → principal) is filled by the identity sync, so a membership change is a row update, not a re-index. At query time: the requester's principals filter chunks, then each result is live re-checked in the source before it's returned (hybrid mode). The denylist (D-05) is Glean's exclude rules.
 
 ## 3. Knowledge graph
 - Three pillars: **Content, People, Activity**. Stored as triplets, e.g. "(Engineer A, owns, Jira Ticket B)". **Edge properties:** "timestamps, access control, confidence scores, or provenance". Built algorithmically.
 - Entity importance comes from evidence: presence in titles of key docs, frequent linking across popular resources, occurrence in top-shared files.
 - Individual activity stays private to each user; collective insights use "privacy thresholds".
 
-**For us (D-13, Accepted):** a small graph in Postgres (`entities`, `edges`).
-- Entities: Person, Team, Service, Repo, Channel, Doc, Ticket, Customer, Vendor.
-- Edges with provenance and confidence: `owns` (CODEOWNERS 0.9 > README 0.6 > Service Catalog 0.4, decaying with age), `member_of`, `assigned_to`, `authored`, `edited`, `links_to` (chat links tickets, wiki and PRs explicitly), `mentions`.
-- Answers "who owns X", "who knows about X" (recent authors, assignees, repliers) and "route this stuck approval to an active person". This is the fix for the planted ownership traps.
+**What we built (D-13, D-33):** not a general graph. `knowledge.ownership_evidence` holds "team X owns entity Y" claims with their source document, weight (CODEOWNERS > README > Service Catalog, plus team channels and assignees), and age decay; claims combine by noisy-OR, and evidence is ACL-filtered for the requester. `knowledge.links` holds cross-document links. Answers `who_owns` and `route_request`, which fixes the planted ownership traps.
 
 ## 4. Ranking
 - Glean says **hybrid search** (semantic + lexical) and uses activity ("a view, edit, or share") as a ranking signal. No formula is published.
 
-**For us (D-14):** score = hybrid relevance, plus authority (source type, owner confidence), plus freshness (`updated_at`, "last reviewed" markers), plus activity (links, replies, citations). Add a **negative staleness signal from chat**: messages like "that runbook is from 2024" or "dc1 is gone" that link a doc. When top results disagree, the coworker **shows the conflict** rather than picking one.
+**What we built (D-14, D-31, D-32):** vector and full-text results fused by RRF, then small nudges for freshness, staleness markers ("Last reviewed: 2024") and **chat disputes** (posts like "dc1 is gone" that link a doc); signals nudge but never bury. When sources disagree, `find_conflicts` **shows the conflict** rather than picking one.
 
 ## 5. Agents and governance
 - Agent builder: no-code, natural language or templates, branching. Autonomous "auto mode" with 100+ actions. Third-party agents callable as tools.
 - **Sharing controls:** who creators can share or publish agents to (individual, department, company). Assistant **routes** questions to specialised agents by admin rules.
 - Actions "verified against their original scope" (alignment models). Department moderators, action-level controls. 2026: Debug & Trace views (GA), **Content Triggers** and **Agent Access Policies** (beta), scheduled-trigger security, a sandbox for code execution.
 
-**For us (D-15):** a coworker = template + instructions + tools + scope + triggers (mention, schedule, content event) + autonomy. Channel admins create one for their team. Publishing it to other teams needs approval. Before every tool call, check it's within the coworker's scope. Write actions need approval (D-06). Each run has a trace (prompt, retrieved docs, tool calls) viewable by the owner.
+**What we built (D-15, D-42, D-71):** a coworker = YAML template (instructions prompt, tools, scope, channels, optional schedule), provisioned through the plugin API; teams make one from a template with `/coworker`. Every tool call is checked against the coworker's scope and audited; writes need approval (D-06); each turn is one Langfuse trace. Not built: publish-approval for sharing across teams.
 
 ## 6. MCP: Glean is both an MCP server and an MCP host
 **As a server:** a managed remote MCP server exposing permission-aware tools: `search`, `chat`, `read_document`, `code_search`, `employee_search`, `user_activity`, `memory`, `web_search`, `knowledge_graph_query`/`_schema`, `data_analysis`, `run_tool`.
@@ -64,13 +61,11 @@ Each connector runs several **kinds** of sync (docs: crawling-types, crawling-re
 - "Treats all MCP tools as untrusted endpoints": scans inputs and outputs for prompt injection and hidden instructions, and runs agent alignment checks.
 **MCP Gateway:** proxies external MCP servers (Atlassian, GitHub, Slack) and custom tools behind the same `/mcp/{path}` endpoint. It holds downstream credentials, prompts the user to authorize when needed, and can limit access by department, role or data sensitivity. The problem it solves: "MCP servers are appearing inside organizations faster than IT can track them."
 
-**For us (D-16, D-17, D-19):**
-- The **Mattermost Agents plugin is our MCP host** (D-19; see the `mattermost-agents` skill). It already does per-user OAuth to MCP servers, allowlists tools per agent, and has per-tool write approval, much like Glean's host.
-- Servers: **`foo-knowledge` (ours)**; Mattermost = the plugin's embedded server; Redmine = reuse candidate `jztan/redmine-mcp-server`; Gitea = `gitea-mcp` if it takes a per-user token; BookStack = ours.
-- A coworker's template picks **toolsets** (persona servers), not "all tools".
-- Every call runs **as the requesting user**: Gitea `Sudo: <login>` header, Redmine `X-Redmine-Switch-User: <login>` with the admin API key (both verified working), Mattermost by membership check, BookStack by role mapping.
-- Bonus: employees can use `foo-knowledge` from Claude or other MCP hosts too.
-- Production: OAuth 2.1 + PKCE per user, and a gateway for third-party servers (Salesforce, NetSuite and Workday all appear in Foo's chat).
+**What we built (D-16, D-17, D-19, D-36):**
+- The **Mattermost Agents plugin is our MCP host** (see `mattermost-agents`): tool allowlists per agent and per-tool approval, much like Glean's host.
+- Our servers: `foo-knowledge` (search, conflicts, documents, ownership, routing) and `foo-redmine` (`create_ticket`, our own thin write server). Templates grant specific tools, not "all tools".
+- Every call is checked **as the requesting user**: live checks use Gitea `Sudo`, Redmine `X-Redmine-Switch-User`, Mattermost membership and BookStack roles.
+- Production: OAuth 2.1 + PKCE per user instead of the shared-secret header, and a gateway for third-party servers (Salesforce, NetSuite and Workday appear in Foo's chat).
 
 ## Where we deliberately differ
 - Glean is search-first, with agents added. Ours is **team-owned coworkers living in Mattermost channels**, with search as a tool.
@@ -86,4 +81,3 @@ Each connector runs several **kinds** of sync (docs: crawling-types, crawling-re
 - https://developers.glean.com/api-info/indexing/documents/permissions
 - https://www.glean.com/blog/glean-agents-nov-drop-2025 · https://www.glean.com/blog/glean-agents-go-2026
 - MCP: https://docs.glean.com/administration/platform/mcp/about · /security · /create-mcp-servers · /mcp-gateway · /elicitations · https://docs.glean.com/administration/tools/connect-remote-mcp-servers-to-glean · https://www.glean.com/blog/mcp-mar-drop-2026
-- Not yet read: https://docs.glean.com/security/agents/background-agents, https://docs.glean.com/security/agent-sandbox-ptc

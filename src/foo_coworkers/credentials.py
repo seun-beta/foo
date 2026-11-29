@@ -23,7 +23,6 @@ CREDENTIAL_PATTERNS = (
 
 
 def redact(text: str, replacement: str) -> str:
-    """``text`` with every credential match replaced."""
     for pattern in CREDENTIAL_PATTERNS:
         text = pattern.sub(replacement, text)
     return text

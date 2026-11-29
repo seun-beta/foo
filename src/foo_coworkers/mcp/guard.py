@@ -25,6 +25,7 @@ from typing import Any, Literal, Protocol
 
 from fastmcp.exceptions import ToolError
 
+from foo_coworkers import messages
 from foo_coworkers.contracts import (
     AccessChecker,
     AuditEntry,
@@ -38,7 +39,6 @@ from foo_coworkers.contracts import (
 )
 from foo_coworkers.denylist import Denylist
 from foo_coworkers.observability import tracing
-from foo_coworkers.prompts import MESSAGES
 
 log = logging.getLogger(__name__)
 
@@ -73,8 +73,6 @@ class LinkLog(Protocol):
 
 @dataclass(frozen=True)
 class SecurityChecks:
-    """The security layer's hooks in the guard (WS-7, ``foo_coworkers.security.build``)."""
-
     limiter: Limiter
     screen: Screen
     links: LinkLog
@@ -97,7 +95,6 @@ class Call:
     output: str = ""
 
     def reply(self, output: str) -> str:
-        """Record the tool's result for the trace and return it."""
         self.output = output
         return output
 
@@ -137,7 +134,7 @@ class Guard:
             coworker = await self._registry.by_bot_user_id(ctx.bot_user_id)
         except KeyError:
             await self._record(tool, ctx, arguments, "refused", "unknown coworker bot")
-            raise RefusedError(MESSAGES.unknown_coworker) from None
+            raise RefusedError(messages.UNKNOWN_COWORKER) from None
         call = Call(tool, ctx, coworker, arguments)
         with tracing.span(
             tool, ctx=ctx, tags=[coworker.name], as_type="tool", metadata={"coworker": coworker.name}
@@ -242,7 +239,7 @@ class Guard:
         except (ContextError, KeyError) as error:
             # No trusted context, so no audit row (AuditEntry needs one): log it instead.
             log.warning("refused %s: no trusted context: %r", tool, error)
-            raise RefusedError(MESSAGES.no_trusted_context) from None
+            raise RefusedError(messages.NO_TRUSTED_CONTEXT) from None
 
     async def _check_limits(self, ctx: CallContext) -> None:
         refusal = await self._security.limiter.refusal(ctx)
@@ -255,9 +252,9 @@ class Guard:
         try:
             name = await self._directory.channel_name(ctx.channel_id)
         except KeyError:
-            raise RefusedError(MESSAGES.unknown_channel) from None
+            raise RefusedError(messages.UNKNOWN_CHANNEL) from None
         if self._denylist.blocks("mattermost", name):
-            raise RefusedError(MESSAGES.restricted_channel)
+            raise RefusedError(messages.RESTRICTED_CHANNEL)
 
     async def _record(
         self,
@@ -272,8 +269,7 @@ class Guard:
 
 
 def audience_note(ctx: CallContext, held_back: int) -> str:
-    """What to tell the model about results held back for this audience (D-18)."""
     if not held_back:
         return ""
-    where = MESSAGES.audience_where[ctx.channel_type]
-    return MESSAGES.audience_note.format(held_back=held_back, where=where)
+    where = messages.AUDIENCE_WHERE[ctx.channel_type]
+    return messages.AUDIENCE_NOTE.format(held_back=held_back, where=where)

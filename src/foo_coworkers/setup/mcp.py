@@ -1,21 +1,9 @@
-"""Register our MCP servers in the Agents plugin config, idempotently.
-
-    uv run python scripts/register_mcp.py
-
-For each of our servers: add or update its entry (keeping its id), with the shared-secret
-header and each tool's approval policy (reads auto-run everywhere; writes ask, D-06).
-Then clear the plugin's tool cache and turn our servers off and on, so open user sessions
-pick up the new tool lists. Other entries in the config are left exactly as they are.
-Finally list each server's tools as the plugin sees them.
-
-The config is a full-replace PUT shared with other people, so every change reads the
-config, changes only our entries and writes it back straight away.
-"""
+"""Register our MCP servers in the Agents plugin config, idempotently: our entries (with the
+shared-secret header and approval policies, D-06) are added or replaced, every other entry kept.
+The config is a full-replace PUT, so each change reads it and writes it straight back."""
 
 from __future__ import annotations
 
-import asyncio
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -68,7 +56,6 @@ def our_entry(name: str, existing: dict[str, Any] | None, secret: str, enabled: 
 
 
 def with_our_servers(config: dict[str, Any], secret: str, enabled: bool) -> dict[str, Any]:
-    """The config with our entries added or replaced; every other entry unchanged."""
     servers = config["mcp"]["servers"] or []
     by_name = {server["name"]: server for server in servers}
     updated = [
@@ -84,7 +71,7 @@ async def plugin_client() -> httpx.AsyncClient:
     async with httpx.AsyncClient() as anonymous:
         login = await anonymous.post(
             settings.mm_api_url + "/api/v4/users/login",
-            json={"login_id": settings.mm_admin_user, "password": settings.mm_admin_password},
+            json={"login_id": settings.mm_admin_user, "password": settings.admin_password},
         )
     login.raise_for_status()
     return httpx.AsyncClient(
@@ -102,7 +89,7 @@ async def update_config(
     (await client.put("/admin/config", json=change(response.json()))).raise_for_status()
 
 
-async def register() -> bool:
+async def register() -> None:
     secret = get_settings().mcp_shared_secret
     async with await plugin_client() as client:
         await update_config(client, lambda config: with_our_servers(config, secret, enabled=False))
@@ -110,19 +97,13 @@ async def register() -> bool:
         await update_config(client, lambda config: with_our_servers(config, secret, enabled=True))
         response = await client.get("/admin/mcp/tools")
     response.raise_for_status()
-    ok = True
+    failed = []
     for server in response.json()["servers"]:
         if server["name"] not in SERVERS:
             continue
         tools = sorted(tool["name"] for tool in server.get("tools") or [])
         print(f"{server['name']}: error={server.get('error')!r} tools={tools}")
-        ok = ok and not server.get("error")
-    return ok
-
-
-def main() -> None:
-    sys.exit(0 if asyncio.run(register()) else 1)
-
-
-if __name__ == "__main__":
-    main()
+        if server.get("error"):
+            failed.append(server["name"])
+    if failed:
+        raise RuntimeError(f"the plugin can't reach {failed}")

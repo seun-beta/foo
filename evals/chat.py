@@ -24,7 +24,6 @@ async def ask(user: str, coworker: str, question: str) -> str:
 
 
 async def dm_with(mm: Mattermost, username: str) -> str:
-    """The id of the DM channel between ``mm``'s user and ``username``."""
     me = (await mm.api("GET", "/users/me"))["id"]
     return str((await mm.api("POST", "/channels/direct", [me, await mm.user_id(username)]))["id"])
 

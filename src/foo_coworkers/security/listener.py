@@ -20,8 +20,8 @@ import websockets
 from websockets.asyncio.client import connect
 
 from foo_coworkers.coworkers.mattermost import Mattermost
+from foo_coworkers.security import texts
 from foo_coworkers.security.citations import Reply, ReturnedLinks, links_in, unreturned
-from foo_coworkers.security.texts import MESSAGES
 
 log = logging.getLogger(__name__)
 
@@ -40,8 +40,6 @@ class FlagPoster(Protocol):
 
 
 class AdminReader:
-    """Reads threads and usernames as the admin."""
-
     def __init__(self, admin: Mattermost) -> None:
         self._admin = admin
 
@@ -61,8 +59,6 @@ class AdminReader:
 
 
 class BotPoster:
-    """Posts a flag in the reply's thread as the coworker's own bot."""
-
     def __init__(self, clients: dict[str, Mattermost]) -> None:
         self._clients = clients  # bot user id -> a client with that bot's token
 
@@ -96,7 +92,6 @@ class CitationChecker:
         self._instruction_links = instruction_links
 
     async def handle(self, bot_user_id: str, event: dict[str, Any]) -> list[str] | None:
-        """Check one websocket event; the flagged links, or None if it isn't a reply to check."""
         reply = reply_in(bot_user_id, event)
         if reply is None:
             return None
@@ -107,7 +102,7 @@ class CitationChecker:
         is_new = await self._links.save_check(reply, len(links_in(reply.message)), flagged)
         if is_new and flagged:
             log.warning("citation check flagged %s in post %s", flagged, reply.post_id)
-            message = MESSAGES.citation_flag.format(
+            message = texts.CITATION_FLAG.format(
                 count=len(flagged),
                 username=await self._reader.username(reply.requester_id),
                 links=", ".join(flagged),
@@ -140,7 +135,6 @@ def reply_in(bot_user_id: str, event: dict[str, Any]) -> Reply | None:
 async def watch(
     socket_url: str, bot_user_id: str, token: str, checker: CitationChecker, retry_seconds: float
 ) -> None:
-    """Follow one bot's websocket until cancelled, reconnecting after an error."""
     while True:
         try:
             async with connect(socket_url, additional_headers={"Authorization": f"Bearer {token}"}) as socket:
@@ -153,7 +147,6 @@ async def watch(
 
 
 async def instruction_links(admin: Mattermost, bot_user_ids: list[str]) -> dict[str, list[str]]:
-    """The links in each coworker's instructions, as provisioned in the Agents plugin."""
     agents = await admin.plugin("GET", "/agents")
     return {
         agent["botUserID"]: links_in(agent["customInstructions"])

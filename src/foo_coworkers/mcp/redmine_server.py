@@ -16,26 +16,21 @@ import httpx
 from fastmcp import Context, FastMCP
 from fastmcp.dependencies import CurrentHeaders, Depends
 
-from foo_coworkers import prompts
+from foo_coworkers import messages, prompts
 from foo_coworkers.denylist import Denylist
 from foo_coworkers.mcp import deps
 from foo_coworkers.mcp.audit import AuditStore, WriteClaim
 from foo_coworkers.mcp.guard import Call, Guard, RefusedError
-from foo_coworkers.prompts import MESSAGES
 from foo_coworkers.services import Services
 
 Headers = Mapping[str, str] | None
 Meta = Mapping[str, Any] | None
 
 
-class RedmineError(Exception):
-    """Redmine refused the request (for example the user can't add issues there)."""
+class RedmineError(Exception): ...
 
 
 class Redmine:
-    """Redmine's REST API with the admin key (the shared admin client), acting as one user per
-    request."""
-
     def __init__(self, client: httpx.AsyncClient, url: str, timeout: float, error_chars: int) -> None:
         self.url = url  # what people open: the ticket link is built from it (D-68)
         self._client = client
@@ -51,7 +46,7 @@ class Redmine:
         )
         if response.status_code in (403, 404, 422):
             raise RedmineError(
-                MESSAGES.redmine_said.format(
+                messages.REDMINE_SAID.format(
                     status=response.status_code, body=response.text[: self._error_chars]
                 )
             )
@@ -93,32 +88,32 @@ class RedmineTools:
         arguments = {"project": project, "subject": subject, "description": description}
         async with self._guard.call("create_ticket", headers, meta, arguments) as call:
             if not call.coworker.scope.allows("redmine", project):
-                raise RefusedError(MESSAGES.ticket_project_out_of_scope.format(project=project))
+                raise RefusedError(messages.TICKET_PROJECT_OUT_OF_SCOPE.format(project=project))
             if self._denylist.blocks("redmine", project):
-                raise RefusedError(MESSAGES.ticket_project_restricted.format(project=project))
+                raise RefusedError(messages.TICKET_PROJECT_RESTRICTED.format(project=project))
             key = write_key(call)
             state, previous = await self._keys.claim_write(key, call.tool, call.ctx.user_id)
             if state == "done":
                 call.detail = "repeat of an earlier write"
-                return call.reply(MESSAGES.ticket_already_filed.format(previous=previous))
+                return call.reply(messages.TICKET_ALREADY_FILED.format(previous=previous))
             if state == "running":
-                raise RefusedError(MESSAGES.ticket_in_progress)
+                raise RefusedError(messages.TICKET_IN_PROGRESS)
             try:
                 issue_id = await self._redmine.create_issue(
                     as_user=call.ctx.username, project=project, subject=subject, description=description
                 )
             except RedmineError as error:
                 await self._keys.release_write(key)
-                raise RefusedError(MESSAGES.ticket_refused_by_redmine.format(error=error)) from None
+                raise RefusedError(messages.TICKET_REFUSED_BY_REDMINE.format(error=error)) from None
             except Exception:
                 await self._keys.release_write(key)
                 raise
-            result = MESSAGES.ticket.format(issue_id=issue_id, url=self._redmine.url)
+            result = messages.TICKET.format(issue_id=issue_id, url=self._redmine.url)
             await self._keys.finish_write(key, result)
             call.detail = f"created #{issue_id}"
             call.doc_ids = [f"redmine:issue:{issue_id}"]
             call.links = [f"{self._redmine.url}/issues/{issue_id}"]
-            return call.reply(MESSAGES.ticket_filed.format(ticket=result))
+            return call.reply(messages.TICKET_FILED.format(ticket=result))
 
 
 def redmine_tools(
@@ -135,8 +130,6 @@ def redmine_tools(
 
 
 def build_server() -> FastMCP:
-    """The MCP server. What the model reads about it (its instructions and each tool's
-    description) are the Langfuse prompts ``mcp/redmine/...`` (D-75), read here."""
     server = FastMCP("foo-redmine", instructions=prompts.text("mcp/redmine/instructions"))
 
     @server.tool(description=prompts.text("mcp/redmine/create_ticket"))

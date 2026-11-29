@@ -21,15 +21,13 @@ REDMINE_PAGE_SIZE = 100
 
 
 class Clients:
-    """Open with ``await Clients.open(settings)`` (logs in to Mattermost); close with ``aclose``."""
-
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         timeout = settings.knowledge.client_timeout
         self.mm = httpx.AsyncClient(base_url=f"{settings.mm_api_url}/api/v4", timeout=timeout)
         self.gitea = httpx.AsyncClient(
             base_url=f"{settings.gitea_api_url}/api/v1",
-            auth=(settings.gitea_admin_user, settings.gitea_admin_password),
+            auth=(settings.gitea_admin_user, settings.admin_password),
             timeout=timeout,
         )
         self.bookstack = httpx.AsyncClient(
@@ -50,7 +48,7 @@ class Clients:
         clients = cls(settings)
         login = await clients.mm.post(
             "/users/login",
-            json={"login_id": settings.mm_admin_user, "password": settings.mm_admin_password},
+            json={"login_id": settings.mm_admin_user, "password": settings.admin_password},
         )
         login.raise_for_status()
         clients.mm.headers["Authorization"] = f"Bearer {login.headers['Token']}"

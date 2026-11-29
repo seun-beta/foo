@@ -1,5 +1,3 @@
-"""Shared test setup: a guard over fakes, and request headers / _meta for a given channel."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

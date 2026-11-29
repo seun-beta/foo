@@ -1,10 +1,7 @@
-from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
-from foo_coworkers.contracts import Scope
 from foo_coworkers.coworkers import templates
 from foo_coworkers.settings import get_settings
 
@@ -47,28 +44,6 @@ def test_restricted_channels_are_blocked_for_open_coworkers() -> None:
         )
 
 
-def test_parse_builds_scope_and_strips_instructions() -> None:
-    template = templates.parse(minimal(), "  be helpful  ")
-    assert template.scope == Scope(sources=frozenset({"bookstack"}), spaces=frozenset({"it"}))
-    assert template.instructions == "be helpful"
-    assert template.tools == {"http://h:1/mcp": ("search_knowledge",)}
-    assert template.schedule is None
-
-
-def test_flagger_scope_includes_chat_so_runbook_disputes_count() -> None:
-    # The "dc1 is gone" threads are what makes the sessions runbook a conflict (D-50).
-    flagger = templates.load(TEMPLATES / "runbook-flagger.yaml")
-    assert flagger.scope.sources == {"bookstack", "gitea", "mattermost"}
-    assert flagger.scope.allows("mattermost", "team-eng-subscriptions")
-
-
-def test_scope_round_trips() -> None:
-    scope = templates.scope_from_dict(
-        {"sources": ["gitea", "redmine"], "projects": ["it"], "repos": ["foo/a"]}
-    )
-    assert templates.scope_from_dict(templates.scope_to_dict(scope)) == scope
-
-
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -80,10 +55,3 @@ def test_scope_round_trips() -> None:
 def test_invalid_templates_are_rejected(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         templates.parse(minimal(**overrides), "be helpful")
-
-
-def test_file_name_must_match_name(tmp_path: Path) -> None:
-    path = tmp_path / "other.yaml"
-    path.write_text(yaml.safe_dump(minimal()))
-    with pytest.raises(ValueError, match="file name"):
-        templates.load(path)

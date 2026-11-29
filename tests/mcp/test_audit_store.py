@@ -1,5 +1,3 @@
-"""The Postgres audit store, against a throwaway database on foo-db."""
-
 from sqlalchemy import select
 
 from foo_coworkers.contracts import AuditEntry, CallContext

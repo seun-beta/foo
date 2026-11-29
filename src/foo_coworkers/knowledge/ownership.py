@@ -1,7 +1,7 @@
 """Ownership graph (D-13): who owns a service, weighted by evidence.
 
 Evidence is rebuilt from the indexed documents after every crawl, strongest first
-(the weights, their half-life and the other numbers: ``ownership`` in settings.yaml):
+(the weights, their half-life and the other numbers: ``OwnershipSettings``):
 
 - CODEOWNERS: the current truth; ``# was: @org/team (team dissolved)`` comments mark
   dissolved teams;
@@ -33,8 +33,8 @@ from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from foo_coworkers.contracts import CallContext, Evidence, EvidenceKind, OwnerClaim
+from foo_coworkers.knowledge import texts
 from foo_coworkers.knowledge.access import principals_of
-from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.models import Document, Group, OwnershipEvidence
 from foo_coworkers.observability import tracing
 from foo_coworkers.settings import OwnershipSettings
@@ -50,9 +50,6 @@ DOUBT = re.compile(
 
 @dataclass(frozen=True)
 class EvidenceRow:
-    """One row of ``knowledge.ownership_evidence``: one piece of evidence that ``who``
-    owns ``entity``."""
-
     entity: str
     who: str
     kind: EvidenceKind
@@ -70,8 +67,6 @@ EVIDENCE_COLUMNS = tuple(getattr(OwnershipEvidence, field.name) for field in fie
 
 @dataclass(frozen=True)
 class DocRow:
-    """What the evidence rules need of an indexed document."""
-
     doc_id: str
     source: str
     container: str
@@ -93,7 +88,6 @@ def mentions(name: str, text: str) -> bool:
 
 
 def codeowners(body: str) -> tuple[list[str], set[str]]:
-    """Owners named by the rules, and teams the comments say were dissolved."""
     owners: list[str] = []
     dissolved: set[str] = set()
     for line in body.splitlines():
@@ -145,7 +139,6 @@ def is_codeowners(doc: DocRow) -> bool:
 
 
 def codeowners_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings) -> list[EvidenceRow]:
-    """CODEOWNERS: every owner its rules name owns the repo's service."""
     if not is_codeowners(doc):
         return []
     owners, _ = codeowners(doc.body)
@@ -156,7 +149,7 @@ def codeowners_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings)
             entity,
             owner,
             "codeowners",
-            TEXTS.codeowners_detail.format(repo=doc.container, owner=owner),
+            texts.CODEOWNERS_DETAIL.format(repo=doc.container, owner=owner),
             now,
             settings,
         )
@@ -165,30 +158,28 @@ def codeowners_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings)
 
 
 def readme_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings) -> list[EvidenceRow]:
-    """The repo README's "Owned by **team**" lines."""
     if not (doc.doc_id.startswith("gitea:file:") and doc.title.endswith(": README.md")):
         return []
     entity = doc.container.split("/")[-1]
     return [
         _row(
-            doc, entity, who, "readme", TEXTS.readme_detail.format(repo=doc.container, who=who), now, settings
+            doc, entity, who, "readme", texts.README_DETAIL.format(repo=doc.container, who=who), now, settings
         )
         for who in OWNED_BY.findall(doc.body)
     ]
 
 
 def catalog_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings) -> list[EvidenceRow]:
-    """Wiki tables with Service and Owner columns (the Service Catalog)."""
     if doc.source != "bookstack":
         return []
-    note = TEXTS.catalog_note.format(reason=doc.stale_reason) if doc.stale_reason else ""
+    note = texts.CATALOG_NOTE.format(reason=doc.stale_reason) if doc.stale_reason else ""
     return [
         _row(
             doc,
             service,
             who,
             "catalog",
-            TEXTS.catalog_detail.format(title=doc.title, note=note, service=service, who=who),
+            texts.CATALOG_DETAIL.format(title=doc.title, note=note, service=service, who=who),
             now,
             settings,
         )
@@ -199,11 +190,10 @@ def catalog_evidence(doc: DocRow, now: datetime, settings: OwnershipSettings) ->
 def assignee_evidence(
     doc: DocRow, claimed: dict[str, set[str]], now: datetime, settings: OwnershipSettings
 ) -> list[EvidenceRow]:
-    """The assignee of a Redmine issue whose title names a claimed service."""
     if not (doc.source == "redmine" and doc.owner):
         return []
     return [
-        _row(doc, entity, doc.owner, "assignee", TEXTS.assignee_detail.format(title=doc.title), now, settings)
+        _row(doc, entity, doc.owner, "assignee", texts.ASSIGNEE_DETAIL.format(title=doc.title), now, settings)
         for entity in sorted(entity for entity in claimed if mentions(entity, doc.title))
     ]
 
@@ -217,7 +207,7 @@ def chat_evidence(
         return []
     disputes = DOUBT.search(doc.body) is not None
     first_line = doc.body.splitlines()[0][: settings.chat_detail_chars]
-    detail = (TEXTS.chat_disputes_detail if disputes else TEXTS.chat_says_detail).format(line=first_line)
+    detail = (texts.CHAT_DISPUTES_DETAIL if disputes else texts.CHAT_SAYS_DETAIL).format(line=first_line)
     return [
         _row(doc, entity, who, "chat", detail, now, settings, disputes)
         for entity in sorted(entity for entity in claimed if mentions(entity, doc.body))
@@ -242,7 +232,6 @@ MENTION_EVIDENCE: tuple[
 
 
 def dissolved_teams(docs: list[DocRow]) -> set[str]:
-    """Teams a CODEOWNERS comment says were dissolved."""
     dissolved: set[str] = set()
     for doc in docs:
         if is_codeowners(doc):
@@ -290,7 +279,7 @@ def team_channel_rows(
         if team not in newest:
             continue
         thread = newest[team]
-        detail = TEXTS.team_channel_detail.format(team=team, active=thread.updated_at)
+        detail = texts.TEAM_CHANNEL_DETAIL.format(team=team, active=thread.updated_at)
         url = thread.url.split("/pl/")[0] + f"/channels/{team}"
         rows.append(replace(_row(thread, entity, team, "chat", detail, now, settings), url=url))
     return rows
@@ -304,14 +293,14 @@ def _mark_stale(row: EvidenceRow, current: set[str], groups: set[str], dissolved
         return row
     reasons = []
     if row.who in dissolved:
-        reasons.append(TEXTS.stale_dissolved.format(who=row.who))
+        reasons.append(texts.STALE_DISSOLVED.format(who=row.who))
     elif row.who not in groups:
-        reasons.append(TEXTS.stale_no_such_team.format(who=row.who))
+        reasons.append(texts.STALE_NO_SUCH_TEAM.format(who=row.who))
     if current and row.who not in current:
-        reasons.append(TEXTS.stale_contradicted)
+        reasons.append(texts.STALE_CONTRADICTED)
     if not reasons:
         return row
-    detail = TEXTS.stale_detail.format(detail=row.detail, reasons=TEXTS.stale_reasons_joiner.join(reasons))
+    detail = texts.STALE_DETAIL.format(detail=row.detail, reasons=texts.STALE_REASONS_JOINER.join(reasons))
     return replace(row, detail=detail, stale=True)
 
 
@@ -341,7 +330,6 @@ class PgOwnershipGraph:
         return max(found, key=len) if found else None
 
     async def evidence_doc_ids(self, entity: str) -> list[str]:
-        """Documents with code, README or catalog evidence about ``entity``."""
         found = await self.session.scalars(
             select(OwnershipEvidence.doc_id)
             .distinct()

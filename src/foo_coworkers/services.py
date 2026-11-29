@@ -36,7 +36,7 @@ class Services:
         directory = await MattermostDirectory.open(
             settings.mm_api_url,
             settings.mm_admin_user,
-            settings.mm_admin_password,
+            settings.admin_password,
             settings.mcp.directory_timeout,
         )
         return cls(

@@ -1,5 +1,3 @@
-"""The security checks inside the guard, through the real tool code of both MCP servers."""
-
 import json
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -27,8 +25,6 @@ class Refuse:
 
 
 class MarkScreen(PassScreen):
-    """Marks every hit and evidence item, so the test sees the screen ran."""
-
     async def hits(self, hits: list[SearchHit]) -> list[SearchHit]:
         return [replace(found, title="screened") for found in hits]
 

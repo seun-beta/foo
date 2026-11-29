@@ -32,5 +32,4 @@ class MemoryLinks:
 
 
 def passing_checks() -> SecurityChecks:
-    """Checks that let everything through and remember the links."""
     return SecurityChecks(limiter=NoLimits(), screen=PassScreen(), links=MemoryLinks())

@@ -10,7 +10,7 @@ max_tool_turns: 6
 
 channels:
   access: allow
-  names: [ws3-scheduler-test]
+  names: [runbook-reports]
 users:
   access: all
 
@@ -24,7 +24,7 @@ scope:
 schedule:
   every_hours: 168 # weekly
   team: foo
-  channel: ws3-scheduler-test
+  channel: runbook-reports
   title_contains: runbook
 
 # The agent's instructions (customInstructions): this Langfuse prompt (D-75).

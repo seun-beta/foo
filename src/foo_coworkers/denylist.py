@@ -1,10 +1,5 @@
-"""Restricted resources that are never indexed, returned or acted on (D-05).
-
-One list shared by ingestion (knowledge), the MCP servers and the coworker templates:
-``get_settings().denylist``, from the ``denylist`` section of ``settings.yaml`` (where
-its provenance is noted). Only the lead changes it. Names may use shell-style wildcards
-(``team-exec-*``).
-"""
+"""Restricted resources, never indexed, returned or acted on (D-05). The list is ``DENYLIST`` in
+settings.py; names may use shell-style wildcards (``team-exec-*``)."""
 
 from __future__ import annotations
 

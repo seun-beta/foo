@@ -53,8 +53,6 @@ def test_agent_body_maps_template_to_plugin_fields() -> None:
 
 
 class FakeMattermost(Mattermost):
-    """The Mattermost and plugin routes the provisioner uses, in memory."""
-
     def __init__(self) -> None:
         self.agents: list[dict[str, Any]] = []
         self.calls: list[tuple[str, str]] = []

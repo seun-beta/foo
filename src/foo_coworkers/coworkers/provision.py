@@ -15,7 +15,7 @@ from typing import Any
 from foo_coworkers.contracts import CoworkerConfig
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
-from foo_coworkers.coworkers.templates import AccessRule, Template
+from foo_coworkers.coworkers.templates import AccessRule, Schedule, Template
 
 # llm.ChannelAccessLevel / llm.UserAccessLevel in the plugin (llm/configuration.go)
 ACCESS_LEVEL = {"all": 0, "allow": 1, "block": 2, "none": 3}
@@ -42,7 +42,6 @@ def match_channels(names: tuple[str, ...], channels: list[dict[str, Any]]) -> li
 
 
 def channels_to_join(template: Template, channels: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The channels a coworker's bot is added to: those its template allows by name."""
     if template.channels.access != "allow":
         return []
     ids = match_channels(template.channels.names, channels)
@@ -80,8 +79,6 @@ def agent_body(
 
 
 class Provisioner:
-    """Open with ``await Provisioner.open(mm, registry)`` (reads channels and LLM services)."""
-
     def __init__(
         self,
         mm: Mattermost,
@@ -102,6 +99,8 @@ class Provisioner:
         return cls(mm, registry, channels, services)
 
     async def provision(self, template: Template) -> Provisioned:
+        if template.schedule:
+            await self._ensure_channel(template.schedule)
         body = agent_body(
             template,
             service_id=self.services[template.service],
@@ -122,6 +121,18 @@ class Provisioner:
         for channel in channels_to_join(template, self.channels):
             await self.mm.add_to_channel(agent["botUserID"], channel["team_id"], channel["id"])
         return Provisioned(template.name, agent["id"], agent["botUserID"], created=not existing)
+
+    async def _ensure_channel(self, schedule: Schedule) -> None:
+        """A scheduled report's channel is created (public) when missing, so setup runs from the seed."""
+        if any(channel["name"] == schedule.channel for channel in self.channels):
+            return
+        body = {
+            "team_id": await self.mm.team_id(schedule.team),
+            "name": schedule.channel,
+            "display_name": schedule.channel.replace("-", " ").capitalize(),
+            "type": "O",
+        }
+        self.channels.append(await self.mm.api("POST", "/channels", body))
 
     def _channel_ids(self, rule: AccessRule) -> list[str]:
         return match_channels(rule.names, self.channels) if rule.names else []

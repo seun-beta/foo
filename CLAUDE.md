@@ -23,6 +23,6 @@ Mattermost 12.1.0 + Agents 2.9.0 (our patched build `2.9.0+foo.1`, `plugin-patch
 - **Reuse over build (D-21):** check whether the tools or their ecosystem already do it (plugins, native webhooks, existing MCP servers) before writing code; another language is fine if it removes a lot of our code.
 - **Checks only at the end:** run ruff, mypy and pytest once, when the work is done, not after each change.
 - Python. Every secret goes in the one gitignored `.env` at the repo root (D-70); snapshots and caches in `.local/` (gitignored). Never commit either.
-- The seeded services are the customer's systems: don't modify their data unless the task needs it, and ask before destructive actions (`docker compose down -v` wipes everything).
+- The seeded services are the customer's systems: don't modify their data unless the task needs it. Resetting our stack (`docker compose -p takehome down -v`, which restores the customer data from `seed/`, then re-running setup) is fine without asking (user, 2026-11-29). Ask before wiping Langfuse's volumes: the eval datasets live only there.
 - Record every design decision in `docs/DECISIONS.md` as it's made (status Proposed until the user agrees), and its trade-off in `docs/TRADEOFFS.md`.
 - When you learn a reusable procedure or gotcha, add it to the relevant skill.

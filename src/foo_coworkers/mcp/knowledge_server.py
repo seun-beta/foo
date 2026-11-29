@@ -12,13 +12,11 @@ from typing import Any
 from fastmcp import Context, FastMCP
 from fastmcp.dependencies import CurrentHeaders, Depends
 
-from foo_coworkers import prompts
+from foo_coworkers import messages, prompts
 from foo_coworkers.contracts import KnowledgeIndex, OwnerClaim, OwnershipGraph, SearchHit
-from foo_coworkers.knowledge import Knowledge
-from foo_coworkers.knowledge.texts import TEXTS
+from foo_coworkers.knowledge import Knowledge, texts
 from foo_coworkers.mcp import deps
 from foo_coworkers.mcp.guard import Guard, RefusedError, audience_note
-from foo_coworkers.prompts import MESSAGES
 from foo_coworkers.services import Services
 
 Headers = Mapping[str, str] | None
@@ -26,8 +24,6 @@ Meta = Mapping[str, Any] | None
 
 
 class KnowledgeTools:
-    """The tools, independent of the MCP transport. Each returns JSON text for the model."""
-
     def __init__(
         self,
         guard: Guard,
@@ -93,12 +89,12 @@ class KnowledgeTools:
             try:
                 doc = await self._index.get_document(doc_id, ctx=call.ctx, scope=call.coworker.scope)
             except KeyError:
-                raise RefusedError(MESSAGES.no_document.format(doc_id=doc_id)) from None
+                raise RefusedError(messages.NO_DOCUMENT.format(doc_id=doc_id)) from None
             shown, held_back = await self._guard.visible(call, [doc])
             if not shown:
                 if held_back:
                     raise RefusedError(audience_note(call.ctx, held_back))
-                raise RefusedError(MESSAGES.no_document.format(doc_id=doc_id))
+                raise RefusedError(messages.NO_DOCUMENT.format(doc_id=doc_id))
             call.doc_ids = [doc.doc_id]
             return call.reply(_dumps(_hit(shown[0], text_key="text")))
 
@@ -131,7 +127,7 @@ class KnowledgeTools:
                         {
                             "entity": entity,
                             "route_to": None,
-                            "note": note or MESSAGES.no_owner.format(entity=entity),
+                            "note": note or messages.NO_OWNER.format(entity=entity),
                         }
                     )
                 )
@@ -165,9 +161,9 @@ def _unclear_route(
     """No route: every team claim rests on stale evidence (a dissolved team, a stale
     catalog). The stale candidates with their evidence, and where to ask instead."""
     stale = [claim for claim in claims if claim.stale]
-    unclear = TEXTS.ownership_unclear.format(
+    unclear = texts.OWNERSHIP_UNCLEAR.format(
         entity=entity,
-        candidates=TEXTS.ownership_unclear_joiner.join(claim.who for claim in stale),
+        candidates=texts.OWNERSHIP_UNCLEAR_JOINER.join(claim.who for claim in stale),
         ask_in=ask_in,
     )
     return {
@@ -238,8 +234,6 @@ def knowledge_tools(
 
 
 def build_server() -> FastMCP:
-    """The MCP server. What the model reads about it (its instructions and each tool's
-    description) are the Langfuse prompts ``mcp/knowledge/...`` (D-75), read here."""
     server = FastMCP("foo-knowledge", instructions=prompts.text("mcp/knowledge/instructions"))
 
     @server.tool(description=prompts.text("mcp/knowledge/search_knowledge"))

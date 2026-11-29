@@ -67,7 +67,6 @@ class BookStack:
             yield await self._doc(await get(self.http, f"/pages/{page['id']}"), page["book_slug"])
 
     async def page(self, page_id: int) -> Doc | None:
-        """One page as it is now; None if it is gone, a draft or in a restricted book."""
         response = await self.http.get(f"/pages/{page_id}")
         if response.status_code in GONE:
             return None
@@ -79,7 +78,6 @@ class BookStack:
         return await self._doc(page, book["slug"])
 
     async def book_page_ids(self, book_slug: str) -> list[int]:
-        """The ids of the pages in a book now (none if the book is gone)."""
         books = (await get(self.http, "/books", **{"filter[slug]": book_slug}))["data"]
         if not books:
             return []

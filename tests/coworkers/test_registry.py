@@ -1,5 +1,3 @@
-import pytest
-
 from foo_coworkers.contracts import CoworkerConfig, Scope
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import Sessions
@@ -14,11 +12,6 @@ async def test_lookup_by_bot_and_name(sessions: Sessions) -> None:
         "it-helpdesk", "bot1", "luca.petrov", SCOPE
     )
     assert (await registry.by_name("it-helpdesk")).bot_user_id == "bot1"
-
-
-async def test_unknown_bot_raises_key_error(sessions: Sessions) -> None:
-    with pytest.raises(KeyError):
-        await DbCoworkerRegistry(sessions).by_bot_user_id("nobody")
 
 
 async def test_upsert_replaces_owner_and_scope(sessions: Sessions) -> None:

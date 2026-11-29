@@ -1,6 +1,3 @@
-"""The eval tasks and checks themselves, against small fakes (the real runs are Langfuse
-experiments over the crawled index, D-74)."""
-
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
@@ -41,7 +38,6 @@ def hit(url: str) -> SearchHit:
 
 
 def claim(who: str, *, stale: bool = False) -> dict[str, object]:
-    """A claim as the ownership task outputs it."""
     return {"who": who, "confidence": 0.5, "stale": stale}
 
 
@@ -92,7 +88,6 @@ CONFLICT_INPUT: Case = {
 
 
 def conflicts(*url_sets: list[str]) -> dict[str, object]:
-    """Conflicts as the conflict task outputs them: each one's hit urls."""
     return {"conflicts": list(url_sets)}
 
 

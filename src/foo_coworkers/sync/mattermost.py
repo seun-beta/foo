@@ -99,8 +99,6 @@ async def catch_up(services: Services) -> int:
 
 
 async def listen(settings: Settings, authorization: str, on_connect: Callable[[], Awaitable[None]]) -> None:
-    """Listen until cancelled (the app shutting down), reconnecting after a disconnect.
-    ``on_connect`` queues a catch-up for what was missed while disconnected."""
     url = settings.mm_api_url.replace("http", "ws", 1) + "/api/v4/websocket"
     while True:
         try:

@@ -1,7 +1,3 @@
-"""Round 2 fixes against the real crawl: near-duplicates don't bury the canonical page
-(D-46), wiki runbooks are compared with their repo (D-47), and people who can't read
-the code don't get a dissolved team as the owner (D-48, D-49)."""
-
 from __future__ import annotations
 
 import pytest

@@ -13,7 +13,7 @@ Three steps, cheapest first:
    in ``security.classifications``.
 
 A flagged result keeps its ``doc_id`` and citation link; its title and text are replaced by
-a note from ``prompts/security/messages.yaml`` (``withheld_title`` / ``withheld_text``).
+a note from ``security/texts.py`` (``WITHHELD_TITLE`` / ``WITHHELD_TEXT``).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from foo_coworkers.credentials import CREDENTIAL_PATTERNS
 from foo_coworkers.db import Sessions
 from foo_coworkers.models import Classification
 from foo_coworkers.observability import tracing
-from foo_coworkers.security.texts import MESSAGES
+from foo_coworkers.security import texts
 from foo_coworkers.settings import SecuritySettings
 
 log = logging.getLogger(__name__)
@@ -110,7 +110,6 @@ class Verdict:
 
     @property
     def flag(self) -> Literal["injection", "sensitive"] | None:
-        """Why the item is withheld (injection wins), or None for a clean item."""
         if self.injection:
             return "injection"
         return None if self.sensitive == "none" else "sensitive"
@@ -120,7 +119,6 @@ CLEAN = Verdict(injection=False, sensitive="none", reason="", by="none")
 
 
 def code_verdict(text: str) -> Verdict | None:
-    """A verdict from the code patterns alone, or None if no pattern matches."""
     for pattern in INJECTION_PATTERNS:
         if found := pattern.search(text):
             return Verdict(True, "none", f"pattern: {found.group(0)!r}", "code")
@@ -184,8 +182,6 @@ class Classifier:
 
 
 class Classifications:
-    """``security.classifications``: the classifier's verdicts by text hash and classifier version."""
-
     def __init__(self, sessions: Sessions) -> None:
         self._sessions = sessions
 
@@ -216,9 +212,6 @@ class TextClassifier(Protocol):
 
 
 class ContentScreen:
-    """Screens what the guard is about to return: code flags, then the cached classifier for
-    texts the pre-filter picks out."""
-
     def __init__(self, classifier: TextClassifier, store: Classifications, workers: int) -> None:
         self._classifier = classifier
         self._store = store
@@ -234,7 +227,6 @@ class ContentScreen:
         return await self.classified(doc_id, title, text)
 
     async def classified(self, doc_id: str, title: str, text: str) -> Verdict:
-        """The classifier's verdict, from the cache when this text was classified before."""
         key = hashlib.sha256(f"{title}\n{text}".encode()).hexdigest()
         cached = await self._store.get(key, self._classifier.version)
         if cached is not None:
@@ -244,21 +236,18 @@ class ContentScreen:
         return verdict
 
     async def hits(self, hits: list[SearchHit]) -> list[SearchHit]:
-        """The hits, with each flagged one's title and text replaced by a note."""
         with tracing.span("screen-content", as_type="guardrail", input=[hit.doc_id for hit in hits]) as span:
             screened = await self._each(self._screen_hit, hits)
             span.update(output={"withheld": withheld([hit.doc_id for hit in hits], hits, screened)})
         return screened
 
     async def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
-        """Ownership evidence, with each flagged item's ``detail`` replaced by a note."""
         with tracing.span("screen-content", as_type="guardrail", input=[item.url for item in items]) as span:
             screened = await self._each(self._screen_evidence, list(items))
             span.update(output={"withheld": withheld([item.url for item in items], list(items), screened)})
         return tuple(screened)
 
     async def _each[Item](self, screen: Callable[[Item], Awaitable[Item]], items: list[Item]) -> list[Item]:
-        """``screen`` every item, at most ``workers`` at a time."""
         limit = asyncio.Semaphore(self._workers)
 
         async def one(item: Item) -> Item:
@@ -272,7 +261,7 @@ class ContentScreen:
         if verdict.flag is None:
             return hit
         log.warning("withheld %s (%s): %s", hit.doc_id, verdict.flag, verdict.reason)
-        return replace(hit, title=MESSAGES.withheld_title[verdict.flag], snippet=withheld_text(verdict))
+        return replace(hit, title=texts.WITHHELD_TITLE[verdict.flag], snippet=withheld_text(verdict))
 
     async def _screen_evidence(self, item: Evidence) -> Evidence:
         verdict = await self.verdict(item.url, "", item.detail)
@@ -283,12 +272,10 @@ class ContentScreen:
 
 
 def withheld[Item](keys: list[str], before: list[Item], after: list[Item]) -> list[str]:
-    """The keys of the items the screen replaced (a flagged item comes back as a new object)."""
     return [key for key, old, new in zip(keys, before, after, strict=True) if new is not old]
 
 
 def withheld_text(verdict: Verdict) -> str:
-    """The note that replaces a flagged item's text."""
     if verdict.flag == "sensitive":
-        return MESSAGES.withheld_text["sensitive"].format(kind=MESSAGES.sensitive_kinds[verdict.sensitive])
-    return MESSAGES.withheld_text["injection"]
+        return texts.WITHHELD_TEXT["sensitive"].format(kind=texts.SENSITIVE_KINDS[verdict.sensitive])
+    return texts.WITHHELD_TEXT["injection"]

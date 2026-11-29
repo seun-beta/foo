@@ -38,7 +38,6 @@ async def run_crawl(services: KnowledgeServices, sessions: db.Sessions, args: ar
 
 
 async def dm_as(services: KnowledgeServices, username: str) -> CallContext:
-    """A DM context for ``username``, for trying things out from the command line."""
     user = await get(services.clients.mm, f"/users/username/{username}")
     return CallContext(
         user_id=user["id"],

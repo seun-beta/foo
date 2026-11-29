@@ -62,6 +62,5 @@ class AuditStore:
             await session.execute(update(WriteKey).where(WriteKey.key == key).values(result=result))
 
     async def release_write(self, key: str) -> None:
-        """Forget a claim whose write failed, so a retry can run it."""
         async with self._sessions() as session, session.begin():
             await session.execute(delete(WriteKey).where(WriteKey.key == key, WriteKey.result.is_(None)))

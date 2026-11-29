@@ -1,15 +1,6 @@
-import importlib.util
-import sys
-from pathlib import Path
 from typing import Any
 
-from foo_coworkers.settings import ROOT
-
-spec = importlib.util.spec_from_file_location("register_mcp", Path(ROOT, "scripts", "register_mcp.py"))
-assert spec and spec.loader
-register_mcp = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = register_mcp  # dataclasses look their module up there
-spec.loader.exec_module(register_mcp)
+from foo_coworkers.setup import mcp as register_mcp
 
 OTHER = {"id": "abc", "name": "d19-stub", "enabled": True, "baseURL": "http://x/mcp", "tool_configs": []}
 

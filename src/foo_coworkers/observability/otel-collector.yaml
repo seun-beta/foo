@@ -1,7 +1,7 @@
 # OpenTelemetry Collector between the Agents plugin and Langfuse (D-41).
 # The plugin (telemetryOutput "otlp") sends OTLP/gRPC with no auth to
 # host.docker.internal:4317. Langfuse takes OTLP/HTTP at /api/public/otel with Basic
-# auth (base64 "public_key:secret_key", LANGFUSE_OTLP_AUTH in .env).
+# auth: its project keys.
 receivers:
   otlp:
     protocols:
@@ -27,7 +27,7 @@ processors:
   transform/agents-to-langfuse:
     error_mode: ignore
     trace_statements:
-      # The same environment as our code's spans (settings.yaml tracing.environment), so a
+      # The same environment as our code's spans (TracingSettings.environment), so a
       # turn's trace isn't split across two environments in Langfuse.
       - context: resource
         statements:
@@ -42,13 +42,20 @@ processors:
           - set(span.attributes["langfuse.session.id"], span.attributes["agents.thread.root_post.id"]) where span.attributes["agents.thread.root_post.id"] != nil
   batch: {}
 
+extensions:
+  basicauth/langfuse:
+    client_auth:
+      username: ${env:LANGFUSE_PUBLIC_KEY}
+      password: ${env:LANGFUSE_SECRET_KEY}
+
 exporters:
   otlphttp/langfuse:
     endpoint: http://langfuse-web:3000/api/public/otel
-    headers:
-      Authorization: "Basic ${env:LANGFUSE_OTLP_AUTH}"
+    auth:
+      authenticator: basicauth/langfuse
 
 service:
+  extensions: [basicauth/langfuse]
   pipelines:
     traces:
       receivers: [otlp]

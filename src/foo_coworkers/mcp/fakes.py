@@ -1,10 +1,5 @@
-"""In-memory stand-ins for the knowledge layer and the coworker registry, for the MCP
-server tests.
-
-The fake access model: each user holds a set of principals (``public`` always); a DM's
-readers are the requester, a private channel's are its listed members, and a public
-channel's are every user the fake knows (the whole team).
-"""
+"""In-memory stand-ins for the knowledge layer and the registry, for the MCP server tests. A DM's
+readers are the requester, a private channel's its listed members, a public channel's every user."""
 
 from __future__ import annotations
 
@@ -46,8 +41,6 @@ class FakeAccess:
 
 @dataclass
 class FakeIndex:
-    """Word-match search over a fixed list, filtered by scope and the requester's access."""
-
     access: FakeAccess
     docs: list[SearchHit]
     conflict_list: list[Conflict] = field(default_factory=list)

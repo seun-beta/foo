@@ -1,5 +1,3 @@
-"""The full crawl of the seeded data, the incremental crawl and the denylist (D-05)."""
-
 from __future__ import annotations
 
 from dataclasses import replace

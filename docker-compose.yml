@@ -5,20 +5,23 @@ x-foo-coworkers: &foo-coworkers
   image: foo-coworkers
   env_file: .env # every secret (D-70)
   environment:
-    FOO_DB_URL: postgresql+psycopg://foo:foopass@foo-db:5432/foo
+    FOO_DB_URL: postgresql+psycopg://foo:foopass@postgres:5432/foo
     FOO_REDIS_URL: redis://redis:6379/0
     FOO_MM_API_URL: http://mattermost:8065
     FOO_GITEA_API_URL: http://gitea:3000
     FOO_BOOKSTACK_API_URL: http://wiki
     FOO_REDMINE_API_URL: http://redmine:3000
-    FOO_LANGFUSE_URL: http://host.docker.internal:3001 
+    FOO_LANGFUSE_URL: http://host.docker.internal:3001
   extra_hosts: ["host.docker.internal:host-gateway"]
   volumes:
-    - ./.local/fastembed:/app/.local/fastembed 
+    - ./.local/fastembed:/app/.local/fastembed
 services:
+  # The customer's databases (Mattermost, Gitea, Redmine) and ours (foo, D-29) in one Postgres.
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:5433:5432" # foo-db for our code and tests on the host
     environment:
       POSTGRES_USER: mmuser
       POSTGRES_PASSWORD: mmpass
@@ -28,7 +31,7 @@ services:
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
       - ${SEED_DIR:-./seed}:/seed:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mmuser -d mattermost"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U mmuser -d mattermost"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -177,24 +180,8 @@ services:
       retries: 30
       start_period: 60s
 
-  foo-db:
-    image: pgvector/pgvector:pg16
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:5433:5432"
-    environment:
-      POSTGRES_USER: foo
-      POSTGRES_PASSWORD: foopass
-      POSTGRES_DB: foo
-    volumes:
-      - foodb:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U foo -d foo"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-
-    redis:
+  # Celery's broker (D-64).
+  redis:
     image: redis:8-alpine
     restart: unless-stopped
     ports:
@@ -207,9 +194,9 @@ services:
 
   setup:
     <<: *foo-coworkers
-    command: sh -c "python scripts/seed_prompts.py && python -m foo_coworkers.db create && python -m foo_coworkers.coworkers provision"
+    command: python -m foo_coworkers.setup prompts db coworkers
     depends_on:
-      foo-db: {condition: service_healthy}
+      postgres: {condition: service_healthy}
       mattermost: {condition: service_healthy}
 
   # Both MCP servers, the webhooks and the two websocket listeners. One uvicorn worker:
@@ -259,7 +246,7 @@ services:
 
   register:
     <<: *foo-coworkers
-    command: sh -c "python scripts/register_mcp.py && python scripts/register_webhooks.py"
+    command: python -m foo_coworkers.setup mcp webhooks
     depends_on:
       app: {condition: service_healthy}
       gitea: {condition: service_healthy}
@@ -296,5 +283,4 @@ volumes:
   wikidb:
   wikidata:
   redminefiles:
-  foodb:
   celery-beat:

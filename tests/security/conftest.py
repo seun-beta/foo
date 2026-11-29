@@ -1,5 +1,3 @@
-"""Shared setup for the security tests."""
-
 from __future__ import annotations
 
 from foo_coworkers.settings import SecuritySettings, get_settings

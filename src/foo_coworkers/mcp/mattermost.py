@@ -10,9 +10,6 @@ _ID = re.compile(r"[a-z0-9]{26}")  # the shape of every Mattermost id
 
 
 class MattermostDirectory:
-    """Maps user and channel ids to names. Names are cached for the life of the process.
-    Open with ``await MattermostDirectory.open(...)`` (logs in as the admin)."""
-
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
         self._usernames: dict[str, str] = {}
@@ -34,11 +31,9 @@ class MattermostDirectory:
         await self._client.aclose()
 
     async def username(self, user_id: str) -> str:
-        """Raises KeyError if Mattermost has no such user."""
         return await self._lookup(self._usernames, f"/users/{user_id}", "username", user_id)
 
     async def channel_name(self, channel_id: str) -> str:
-        """Raises KeyError if Mattermost has no such channel."""
         return await self._lookup(self._channels, f"/channels/{channel_id}", "name", channel_id)
 
     async def _lookup(self, cache: dict[str, str], path: str, field: str, key: str) -> str:

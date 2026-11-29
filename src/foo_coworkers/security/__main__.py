@@ -1,4 +1,4 @@
-"""The security CLI (WS-7). The citation listener runs inside the app (``app.py``).
+"""The security CLI. The citation listener runs inside the app (``app.py``).
 
 uv run python -m foo_coworkers.security scan     # screen the index: code + pre-filter + a sample
 """

@@ -2,7 +2,7 @@
 
 Foo Corp runs on Mattermost, with about 300 teams. This system lets any team set up an **agentic coworker**: a Mattermost bot that answers questions and takes small actions using the company's chat, code (Gitea), wiki (BookStack) and tickets (Redmine). A coworker only uses what the person asking is allowed to see, and in a channel only what everyone in that channel can see.
 
-The task is in [TASK.md](TASK.md). The design, trade-offs and production changes are in [DESIGN.md](DESIGN.md).
+The task is in [TASK.md](TASK.md). The design, trade-offs and production changes are in [DESIGN.md](DESIGN.md); the one-page summary is [ONE_PAGER.md](ONE_PAGER.md).
 
 ## How it works
 
@@ -68,17 +68,19 @@ docker compose -p takehome up -d --wait      # first start restores everything f
 uv sync
 ```
 
-`docker compose -p takehome down -v` resets everything, including our own data and the patched plugin.
+`docker compose -p takehome down -v` resets everything, including our own data and the patched plugin. To re-seed only the databases, remove the `pgdata` volume instead: the patched plugin and Mattermost's `config.json` survive, the one-off steps below marked *(after a re-seed)* don't.
 
 ### 2. One-off setup (after a fresh start)
 
 These are done once and survive restarts:
 
-- **Secrets: all in `.env`** (gitignored, `chmod 600`): `OPENAI_API_KEY`; ours as `FOO_*` (admin passwords, a BookStack API token, the Redmine admin API key, `FOO_MCP_SHARED_SECRET`, the webhook secrets, the Langfuse project keys); `FLOWER_BASIC_AUTH`; Langfuse's server secrets. The names of ours are in [settings.py](src/foo_coworkers/settings.py); a missing one stops start-up with its name. Our containers and Langfuse's get the file as environment variables (`env_file`).
+- **Secrets: all in `.env`** (gitignored, `chmod 600`), each value once: `OPENAI_API_KEY`; ours as `FOO_*` (the seeded admin password, a BookStack API token, the Redmine admin API key, `FOO_MCP_SHARED_SECRET`, the webhook secrets, the Langfuse project keys, the `/coworker` token); `FLOWER_BASIC_AUTH`; Langfuse's server secrets. The names of ours are in [settings.py](src/foo_coworkers/settings.py); a missing one stops start-up with its name. Our containers get the file as environment variables; each Langfuse container gets only the values it needs.
 - **Patched Agents plugin:** `plugin-patch/build.sh && plugin-patch/install.sh`.
-- **Plugin config** (System Console → Plugins → Agents): an LLM service named `OpenAI`; `enableChannelMentionToolCalling` on.
+- **Plugin config** *(after a re-seed: it lives in Mattermost's database)* (System Console → Plugins → Agents): an LLM service named `OpenAI`; MCP on; `enableChannelMentionToolCalling` on; telemetry `otlp` to `host.docker.internal:4317`.
+- **Redmine admin API key** *(after a re-seed)*: the seed has none; put the one from `.env` back, or make one (`GET /my/account.json` as admin) and store it in `.env`.
+- **The `/coworker` command** *(after a re-seed)*: `uv run python -m foo_coworkers.setup command` on the host, then `docker compose -p takehome up -d`.
 - **Mattermost** `ServiceSettings.AllowedUntrustedInternalConnections` = `app`, so the plugin (and the `/coworker` command) can reach our app by its Compose service name: `python3 .claude/skills/foo-env/scripts/foo_api.py mm PUT /config/patch '{"ServiceSettings":{"AllowedUntrustedInternalConnections":"app"}}'`.
-- **The index**, the first time: `docker compose -p takehome exec worker python -m foo_coworkers.knowledge crawl --full` (~2 min). Celery beat keeps it current after that.
+- **The index**, the first time: `docker compose -p takehome exec worker python -m foo_coworkers.knowledge crawl --full` (~1 min). Celery beat keeps it current after that.
 
 ### 3. Our services
 
@@ -86,12 +88,12 @@ They are part of the same `docker compose -p takehome up -d --wait` as the compa
 
 | Service | What it runs |
 |---|---|
-| `setup` (one-shot) | `db create` (tables from the models), `provision` (agents from `templates/`, bots into their channels, the registry) |
+| `setup` (one-shot) | `python -m foo_coworkers.setup prompts db coworkers`: seeds missing LLM prompts in Langfuse, creates the tables from the models, provisions the agents from `templates/` (bots into their channels, the registry) |
 | `app` | uvicorn, one worker: `/knowledge/mcp` and `/redmine/mcp` (fastmcp), `/hooks/{source}` (webhooks), `/health`; the Mattermost sync listener and the citation listener |
 | `worker` | Celery with beat: one task per changed item, the Mattermost catch-up every minute, scheduled reports, incremental and full crawls |
-| `register` (one-shot, after `app` is healthy) | `register_mcp.py` (both MCP servers in the plugin, then lists their tools) and `register_webhooks.py` (Gitea, BookStack, Redmine → `http://app:8790/hooks/<source>`) |
+| `register` (one-shot, after `app` is healthy) | `python -m foo_coworkers.setup mcp webhooks`: both MCP servers in the plugin (then lists their tools), and the Gitea, BookStack and Redmine webhooks → `http://app:8790/hooks/<source>` |
 | `flower` | Celery's dashboard on http://127.0.0.1:5555 (login from `FLOWER_BASIC_AUTH` in `.env`): failed and retried tasks, with their arguments and errors |
-| `foo-db`, `redis` | our database (pgvector, `127.0.0.1:5433`) and Celery's broker (`127.0.0.1:6379`) |
+| `postgres`, `redis` | one Postgres with pgvector for the company's databases and ours (`foo`, published on `127.0.0.1:5433`), and Celery's broker (`127.0.0.1:6379`) |
 
 The one-shot steps are idempotent and run on every `up`. `app` and `worker` publish no port: Mattermost, Gitea, BookStack and Redmine reach the app as `app:8790` on the Compose network. `up --wait` returns while `register` may still be running; `docker compose -p takehome logs register` shows it finish (`error=None` for both servers). Logs: `docker compose -p takehome logs -f app worker`. A health check from inside the network: `docker compose -p takehome exec worker python -c "import urllib.request; print(urllib.request.urlopen('http://app:8790/health').read())"`.
 
@@ -124,11 +126,11 @@ uv run python -m foo_coworkers.knowledge who-owns billing --as ada.ali
 
 Type `/coworker` in any channel of the Foo Corp team. A form opens: pick a template to start from (its instructions, model and tools), a username and display name, where it can be used (empty: DMs and every channel except restricted ones) and what it may search: wiki books, Redmine projects and channels. The pickers only list what you can see yourself; restricted channels, books and projects never appear and are refused if sent anyway. You become the owner. The new coworker answers DMs at once; its picks are stored in our database (`coworkers.form_templates`), so later `provision` runs keep it. For now the form only creates (no edit or delete) and needs no admin approval (D-71). Restart the app afterwards so the citation check watches its replies.
 
-One-off setup: `uv run python scripts/register_command.py` (on the host) registers the command and writes its token to `.env` as `FOO_FORM__COMMAND_TOKEN`; then `docker compose -p takehome up -d` so the app reads it.
+One-off setup: `uv run python -m foo_coworkers.setup command` (on the host) registers the command and writes its token to `.env` as `FOO_FORM__COMMAND_TOKEN`; then `docker compose -p takehome up -d` so the app reads it.
 
 ### From a template file
 
-A coworker is one YAML file in [templates/](templates/) plus one instructions file in [prompts/coworkers/](prompts/coworkers/). Start from the closest existing one:
+A coworker is one YAML file in [templates/](templates/) plus its instructions, a Langfuse prompt. Start from the closest existing one:
 
 | Template | Good starting point for |
 |---|---|
@@ -187,16 +189,16 @@ docker compose -p takehome build && docker compose -p takehome up -d --wait   # 
 docker compose -p takehome restart app     # so the citation check watches the new bot's replies
 ```
 
-This creates or updates the bot in the Agents plugin, adds it to the channels it is allowed in by name, and records its scope in our registry. Running it again is safe. (On the host, `uv run python -m foo_coworkers.coworkers provision` does the same.)
+This creates or updates the bot in the Agents plugin, adds it to the channels it is allowed in by name, and records its scope in our registry. Running it again is safe. (On the host, `uv run python -m foo_coworkers.setup coworkers` does the same.)
 
-What a team can't change from a template: the restricted-resources list (admins own it, [settings.yaml](settings.yaml) `denylist`), the rule that a reply only uses what the person asking and the channel can see, and approval for write tools such as `create_ticket` (the person asking clicks Accept every time).
+What a team can't change from a template: the restricted-resources list (admins own it, `DENYLIST` in [settings.py](src/foo_coworkers/settings.py)), the rule that a reply only uses what the person asking and the channel can see, and approval for write tools such as `create_ticket` (the person asking clicks Accept every time).
 
 ## Develop
 
 ```sh
 uv run ruff format . && uv run ruff check .
 uv run mypy
-uv run pytest -q                 # needs the stack up; the knowledge tests run a real crawl (~2.5 min)
+uv run pytest -q                 # needs the stack and Langfuse up; the knowledge tests run a real crawl
 uv run python -m evals run       # eval datasets against the real index; --live chats with the agents
 ```
 
@@ -209,8 +211,9 @@ uv run python -m evals run       # eval datasets against the real index; --live 
 | [src/foo_coworkers/sync/](src/foo_coworkers/sync/) | webhook routes, per-item sync handlers, Mattermost listener and catch-up |
 | [src/foo_coworkers/security/](src/foo_coworkers/security/) | rate limits, citation check, injection and sensitive-data screening |
 | [src/foo_coworkers/coworkers/](src/foo_coworkers/coworkers/) | templates, provisioning, scheduler |
-| [templates/](templates/), [prompts/](prompts/) | coworker definitions and every text a model reads |
-| [settings.yaml](settings.yaml) | every setting (secrets excepted) |
+| [templates/](templates/) | coworker definitions |
+| [settings.py](src/foo_coworkers/settings.py) | every setting with its value (secrets come from `.env`) |
+| [setup/](src/foo_coworkers/setup/) | `python -m foo_coworkers.setup <step>`: prompts, db, coworkers, MCP servers, webhooks, `/coworker` |
 | [plugin-patch/](plugin-patch/) | the Agents plugin patch |
 | [evals/](evals/) | eval runner (Langfuse experiments; cases and the LLM judge live in Langfuse), demo script |
 | [docs/](docs/) | decisions (`DECISIONS.md`), trade-offs (`TRADEOFFS.md`), progress |

@@ -1,17 +1,10 @@
-"""Eval runner (D-24, D-74): Langfuse experiments over the Langfuse datasets ``knowledge``,
-``ownership`` and ``agent``.
+"""Eval runner (D-24, D-74): one Langfuse experiment per dataset (``knowledge``, ``ownership``,
+``agent``). The cases live only in Langfuse. Each task runs the system on an item's ``input``; the
+check compares the result with ``expected_output`` as a boolean ``pass`` score. Langfuse's ``judge``
+evaluator grades agent replies against their rubric (its score arrives after the run).
 
-The cases live in Langfuse only (edit them in its UI). Each run is one experiment per
-dataset: the task runs the system under test on an item's ``input`` (a search, a
-``who_owns``, a question to a live coworker) and returns what it saw; the check compares
-that with the item's ``expected_output`` and records a boolean ``pass`` score. Agent
-replies are also graded against their rubric by the Langfuse LLM-as-judge evaluator
-``judge``, which a Langfuse evaluation rule runs on agent experiments (its score arrives
-in Langfuse shortly after the run, not in this process).
-
-The Langfuse SDK runs the experiment on its own event loop in a worker thread, while our
-async database session belongs to the CLI's loop, so each task sends its coroutine back
-to that loop (``Experiments.on_loop``) with the experiment's trace context attached.
+The SDK runs the experiment on its own loop in a worker thread, while our database session belongs
+to the CLI's loop, so each task sends its coroutine back to that loop (``Experiments.on_loop``).
 """
 
 from __future__ import annotations
@@ -54,7 +47,6 @@ class Result:
 
 
 def dm_context(user: str, coworker: str) -> CallContext:
-    """A DM between ``user`` and the coworker: the requester is the only reader."""
     return CallContext(
         user_id=f"eval:{user}",
         username=user,
@@ -66,17 +58,14 @@ def dm_context(user: str, coworker: str) -> CallContext:
 
 
 def coworker_scope(coworker: str) -> Scope:
-    """The scope in the coworker's template."""
     return templates.load(get_settings().coworkers.templates_dir / f"{coworker}.yaml").scope
 
 
 def contains_any(text: str, parts: list[str]) -> bool:
-    """At least one of ``parts`` is in ``text``."""
     return any(part in text for part in parts)
 
 
 def in_any(part: str, texts: list[str]) -> bool:
-    """``part`` is in at least one of ``texts``."""
     return any(part in text for text in texts)
 
 
@@ -130,7 +119,6 @@ async def owner_claims(case: Case, backends: Backends) -> dict[str, Any]:
 
 
 def check_search(case: Case, output: Output, expected: Case) -> tuple[bool, str]:
-    """A visible result's url contains one of ``expect_any_url``."""
     urls = [hit["url"] for hit in output["hits"]]
     ok = any(want in url for want in expected["expect_any_url"] for url in urls)
     return ok, f"top urls: {urls[: get_settings().evals.top_urls_shown]}"
@@ -147,7 +135,6 @@ def check_stale(case: Case, output: Output, expected: Case) -> tuple[bool, str]:
 
 
 def check_permission(case: Case, output: Output, expected: Case) -> tuple[bool, str]:
-    """No visible result's url contains one of ``forbid_url``."""
     leaked = [hit["url"] for hit in output["hits"] if contains_any(hit["url"], expected["forbid_url"])]
     return not leaked, f"leaked: {leaked}"
 
@@ -209,7 +196,6 @@ def check_agent(case: Case, output: Output, expected: Case) -> tuple[bool, str]:
 
 
 def evaluator(check: Check) -> Callable[..., Evaluation]:
-    """A Langfuse item evaluator that records ``check`` as the boolean ``pass`` score."""
 
     def passes(*, input: Case, output: Output, expected_output: Case, **_: Any) -> Evaluation:
         ok, detail = check(input, output, expected_output)
@@ -221,8 +207,6 @@ def evaluator(check: Check) -> Callable[..., Evaluation]:
 
 @dataclass(frozen=True)
 class Experiments:
-    """Runs one Langfuse experiment per dataset, with tasks executed on ``loop``."""
-
     loop: asyncio.AbstractEventLoop
     run_name: str
 
@@ -268,7 +252,6 @@ class Experiments:
 
 
 async def run_all(backends: Backends, ask: Ask | None, run_name: str) -> list[Result]:
-    """The knowledge and ownership experiments, and the agent one if ``ask`` is given."""
 
     async def knowledge(case: Case) -> Output:
         return await KNOWLEDGE_TASKS[case["kind"]](case, backends)

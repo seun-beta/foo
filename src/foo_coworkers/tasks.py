@@ -32,8 +32,6 @@ log = logging.getLogger(__name__)
 
 
 class WorkerRuntime:
-    """One event loop and one ``Services`` per worker process."""
-
     def __init__(self) -> None:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.services: Services | None = None

@@ -1,14 +1,8 @@
-"""Scheduled coworker runs (the Agents plugin has no cron, D-19 gap; choice in D-40).
-
-The scheduler lists the stale items itself and posts the report as the coworker's
-own bot. It does not ask the plugin to run an agent turn: the plugin ignores posts from
-its own agent bots, and a post from any other bot would make that bot the requester
-(see D-40). People ask follow-up questions by @mentioning the coworker in the report's
-thread, which the plugin handles as a normal conversation.
-
-The run uses ``CallContext.scheduled``: the requester is the coworker's bot, so only
-the coworker's scope and the audience rule (D-18, everyone in the target channel must
-be able to read an item) decide what the report shows.
+"""Scheduled coworker runs (the Agents plugin has no cron; D-40). The scheduler lists the stale
+items itself and posts the report as the coworker's bot: the plugin ignores posts from its own
+bots, and a post from any other bot would make that bot the requester. Follow-ups are normal
+@mentions in the report's thread. The context is ``CallContext.scheduled``, so only the coworker's
+scope and the audience rule (everyone in the channel can read an item) decide what is shown.
 """
 
 from __future__ import annotations
@@ -16,11 +10,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from foo_coworkers import messages
 from foo_coworkers.contracts import AccessChecker, CallContext, KnowledgeIndex, SearchHit
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.coworkers.templates import Schedule, Template
-from foo_coworkers.prompts import MESSAGES
 
 
 def run_key(schedule: Schedule, now: datetime) -> str:
@@ -30,22 +24,21 @@ def run_key(schedule: Schedule, now: datetime) -> str:
 
 
 def stale_report(hits: list[SearchHit], *, display_name: str) -> str:
-    """The message the coworker posts: stale items, oldest first."""
     stale = sorted((hit for hit in hits if hit.stale), key=lambda hit: hit.updated_at)
     if not stale:
-        return MESSAGES.stale_report_none.format(display_name=display_name)
+        return messages.STALE_REPORT_NONE.format(display_name=display_name)
     rows = [
-        MESSAGES.stale_report_row.format(
+        messages.STALE_REPORT_ROW.format(
             title=hit.title,
             url=hit.url,
-            owner=hit.owner or MESSAGES.stale_report_unknown_owner,
+            owner=hit.owner or messages.STALE_REPORT_UNKNOWN_OWNER,
             updated_at=hit.updated_at,
             reason=(hit.stale_reason or "").replace("|", "/"),
         )
         for hit in stale
     ]
-    intro = MESSAGES.stale_report_intro.format(display_name=display_name, count=len(stale))
-    return "\n".join([intro, "", MESSAGES.stale_report_table, *rows])
+    intro = messages.STALE_REPORT_INTRO.format(display_name=display_name, count=len(stale))
+    return "\n".join([intro, "", messages.STALE_REPORT_TABLE, *rows])
 
 
 class BotPoster:
@@ -70,8 +63,6 @@ class BotPoster:
 
 
 class Post(Protocol):
-    """``BotPoster.post``, or a fake in tests."""
-
     async def __call__(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str: ...
 
 
@@ -85,8 +76,6 @@ async def run_scheduled(
     post: Post,
     now: datetime,
 ) -> str | None:
-    """Post this period's report unless it was already posted. Returns the post id, or
-    None if there was nothing to do."""
     schedule = template.schedule
     if schedule is None:
         raise ValueError(f"{template.name} has no schedule")
@@ -125,7 +114,6 @@ async def run_due(
     admin: Mattermost,
     poster: BotPoster,
 ) -> list[str]:
-    """Run every scheduled template whose current period has no report yet."""
     posted = []
     for template in templates:
         if template.schedule is None:

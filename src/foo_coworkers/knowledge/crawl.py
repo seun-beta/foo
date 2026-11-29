@@ -1,17 +1,11 @@
-"""Crawls (D-11). Each source runs its identity crawl, then a full or incremental
-content crawl; afterwards the denylist purge and the derived signals and ownership
-graph run over everything.
-
-- Full: every item; anything the source no longer returns is deleted (cleanup).
-- Incremental: items changed since the last *successful* crawl of that source
-  started. Refuses if there has never been one (run a full crawl first).
-
-Each source runs in its own transaction; its crawl run is recorded in another, so a
-failed crawl is still on record.
-"""
+"""Crawls (D-11): per source an identity crawl, then a full crawl (every item; what the source no
+longer returns is deleted) or an incremental one (items changed since the last successful crawl
+started). Then the denylist purge, signals and ownership graph run over everything. Each source
+runs in its own transaction and records its run in another, so a failed crawl is on record."""
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -27,9 +21,19 @@ from foo_coworkers.settings import Settings
 async def crawl(
     sessions: Sessions, connectors: Connectors, embedder: Embedder, settings: Settings, *, full: bool
 ) -> dict[str, Any]:
-    report: dict[str, Any] = {}
-    for source, connector in connectors.by_source().items():
-        report[source] = await crawl_source(sessions, connector, embedder, settings.denylist, full=full)
+    by_source = connectors.by_source()
+    # Every source runs to the end and records its run, even when another fails.
+    results = await asyncio.gather(
+        *(
+            crawl_source(sessions, connector, embedder, settings.denylist, full=full)
+            for connector in by_source.values()
+        ),
+        return_exceptions=True,
+    )
+    errors = [result for result in results if isinstance(result, BaseException)]
+    if errors:
+        raise errors[0]
+    report: dict[str, Any] = dict(zip(by_source, results, strict=True))
     now = datetime.now(UTC)
     async with sessions() as session, session.begin():
         await store.lock(session, store.DERIVED_LOCK)
