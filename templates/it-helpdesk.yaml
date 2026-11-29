@@ -22,5 +22,5 @@ scope:
   projects: [it]
   channels: [help-it]
 
-# The agent's instructions (customInstructions), in prompts/coworkers/.
-instructions_file: it-helpdesk.md
+# The agent's instructions (customInstructions): this Langfuse prompt (D-75).
+instructions_prompt: coworkers/it-helpdesk

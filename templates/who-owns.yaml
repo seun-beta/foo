@@ -18,5 +18,5 @@ tools:
 scope:
   sources: [gitea, bookstack, redmine, mattermost]
 
-# The agent's instructions (customInstructions), in prompts/coworkers/.
-instructions_file: who-owns.md
+# The agent's instructions (customInstructions): this Langfuse prompt (D-75).
+instructions_prompt: coworkers/who-owns

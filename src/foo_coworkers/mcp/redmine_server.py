@@ -16,11 +16,12 @@ import httpx
 from fastmcp import Context, FastMCP
 from fastmcp.dependencies import CurrentHeaders, Depends
 
+from foo_coworkers import prompts
 from foo_coworkers.denylist import Denylist
 from foo_coworkers.mcp import deps
 from foo_coworkers.mcp.audit import AuditStore, WriteClaim
 from foo_coworkers.mcp.guard import Call, Guard, RefusedError
-from foo_coworkers.prompts import MESSAGES, server_prompts
+from foo_coworkers.prompts import MESSAGES
 from foo_coworkers.services import Services
 
 Headers = Mapping[str, str] | None
@@ -120,9 +121,6 @@ class RedmineTools:
             return call.reply(MESSAGES.ticket_filed.format(ticket=result))
 
 
-PROMPTS = server_prompts("redmine")
-
-
 def redmine_tools(
     services: Services = Depends(deps.services), guard: Guard = Depends(deps.guard)
 ) -> RedmineTools:
@@ -137,10 +135,11 @@ def redmine_tools(
 
 
 def build_server() -> FastMCP:
-    """The MCP server; what the model reads about it comes from prompts/mcp/redmine.yaml."""
-    server = FastMCP("foo-redmine", instructions=PROMPTS.instructions)
+    """The MCP server. What the model reads about it (its instructions and each tool's
+    description) are the Langfuse prompts ``mcp/redmine/...`` (D-75), read here."""
+    server = FastMCP("foo-redmine", instructions=prompts.text("mcp/redmine/instructions"))
 
-    @server.tool(description=PROMPTS.tools["create_ticket"])
+    @server.tool(description=prompts.text("mcp/redmine/create_ticket"))
     async def create_ticket(
         project: str,
         subject: str,

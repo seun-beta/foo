@@ -19,7 +19,7 @@ def minimal(**overrides: Any) -> dict[str, Any]:
         "service": "OpenAI",
         "model": "gpt-5.4-nano",
         "max_tool_turns": 3,
-        "instructions_file": "who-owns.md",
+        "instructions_prompt": "coworkers/who-owns",
         "channels": {"access": "all"},
         "users": {"access": "all"},
         "tools": {"http://h:1/mcp": ["search_knowledge"]},

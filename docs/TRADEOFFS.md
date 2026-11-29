@@ -467,6 +467,18 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up (amendment):** keeping tool calls out of the trace list relies on an SDK internal (the `langfuse_trace_id` baggage key); an SDK upgrade can bring the extra rows back, which only a look at the trace list shows.
 - **Revisit when:** the plugin propagates trace context itself (upstream PR), or it sends prompt and completion text (then decide what to mask, D-05 channels first).
 
+### T-74 Evals as Langfuse experiments 🟡 (D-74)
+- **Chose / over:** Langfuse datasets, experiments and an LLM-as-judge evaluator **over** YAML datasets in git and our own judge call.
+- **Gained:** runs side by side in the Langfuse UI (compare experiments, per-item diffs, the trace of each task); cases editable without a commit, and items can be added from a production trace; the judge is versioned in Langfuse and the same evaluator can later score sampled production traces (T-53).
+- **Gave up:** the cases aren't in git (no review of a changed expectation, and a fresh Langfuse has none); the CLI no longer waits for the judge, so its exit code ignores the rubric; the rule filters on the agent dataset's id, so recreating the dataset silently stops judging.
+- **Revisit when:** evals gate CI (then export the datasets to git and wait for the `judge` score before exiting), or a second environment needs the same cases.
+
+### T-75 LLM prompts in Langfuse, seeded once from files 🟡 (D-75)
+- **Chose / over:** Langfuse prompt management as the source of truth for the 14 LLM prompts **over** files in git.
+- **Gained:** prompt edits and rollbacks without a deploy (move the `production` label), version history with commit messages, each classifier generation linked to the prompt version that made it, and a place to compare versions on the evals.
+- **Gave up:** Langfuse is now a hard dependency of the app, the worker, `provision` and the tests (no fallback, by rule); prompt changes aren't in code review or git history; the seed files go stale after the first edit in Langfuse; coworker instructions, MCP descriptions and the classifier still need `provision` or a restart to pick up a new version.
+- **Revisit when:** more than one environment (then promote with labels `staging` → `production`, and export prompts to git in CI for review); or the plugin can read prompts itself.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester and the W3C trace context in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).

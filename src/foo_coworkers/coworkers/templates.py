@@ -1,8 +1,8 @@
 """Coworker templates: one YAML file per coworker in ``templates/`` (D-15, D-28).
 
 A template holds everything needed to create the agent in the Agents plugin (name,
-model, tool grants, channel and user access, and ``instructions_file``: its
-instructions in ``prompts/coworkers/``) plus what only our code uses: the accountable
+model, tool grants, channel and user access, and ``instructions_prompt``: the
+Langfuse prompt holding its instructions, D-75) plus what only our code uses: the accountable
 owner, the scope (contracts.Scope) and an optional schedule.
 """
 
@@ -64,14 +64,14 @@ def load(path: Path) -> Template:
     data = yaml.safe_load(path.read_text())
     if not isinstance(data, dict):
         raise ValueError(f"{path.name}: expected a mapping")
-    template = parse(data, prompts.read(f"coworkers/{data['instructions_file']}"))
+    template = parse(data, prompts.text(str(data["instructions_prompt"])))
     if path.stem != template.name:
         raise ValueError(f"{path.name}: file name must match name {template.name!r}")
     return template
 
 
 def parse(data: dict[str, Any], instructions: str) -> Template:
-    """A template from its YAML ``data`` and the text of its instructions file."""
+    """A template from its YAML ``data`` and the text of its instructions prompt."""
     schedule = data.get("schedule")
     return Template(
         name=str(data["name"]),

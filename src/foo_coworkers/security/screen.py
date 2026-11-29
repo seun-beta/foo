@@ -8,9 +8,9 @@ Three steps, cheapest first:
    patterns (keys, tokens, ``password: <value>``). A match is flagged, no model involved.
 2. **Pre-filter** (``needs_review``): words that hint at either problem (AI, instructions,
    passwords, salary, health, ...). Only texts that match go to the classifier.
-3. **Classifier** (``Classifier``): a small OpenAI model with the prompt in
-   ``prompts/security/classifier.md``, one call per distinct text and classifier version, cached in
-   ``security.classifications``.
+3. **Classifier** (``Classifier``): a small OpenAI model with the Langfuse chat prompt
+   ``security/classifier`` (D-75), one call per distinct text and classifier version, cached
+   in ``security.classifications``.
 
 A flagged result keeps its ``doc_id`` and citation link; its title and text are replaced by
 a note from ``prompts/security/messages.yaml`` (``withheld_title`` / ``withheld_text``).
@@ -31,17 +31,19 @@ from typing import Literal, Protocol
 import httpx
 from sqlalchemy.dialects.postgresql import insert
 
+from foo_coworkers import prompts
 from foo_coworkers.contracts import Evidence, SearchHit
 from foo_coworkers.credentials import CREDENTIAL_PATTERNS
 from foo_coworkers.db import Sessions
 from foo_coworkers.models import Classification
 from foo_coworkers.observability import tracing
-from foo_coworkers.security.texts import CLASSIFIER_SYSTEM, CLASSIFIER_USER, MESSAGES
+from foo_coworkers.security.texts import MESSAGES
 from foo_coworkers.settings import SecuritySettings
 
 log = logging.getLogger(__name__)
 
 TOKEN_KINDS = ("prompt_tokens", "completion_tokens")  # Chat Completions usage fields
+CLASSIFIER_PROMPT = "security/classifier"  # Langfuse chat prompt; variables {{title}}, {{text}}
 
 INJECTION_PATTERNS = (
     # "ignore all previous instructions" and its variants
@@ -133,12 +135,14 @@ def needs_review(text: str) -> bool:
 
 
 class Classifier:
-    """The LLM second line: one Chat Completions call per text, JSON verdict."""
+    """The LLM second line: one Chat Completions call per text, JSON verdict. The prompt is
+    read once, here, so every verdict of this process comes from the same version."""
 
     def __init__(self, api_key: str, settings: SecuritySettings) -> None:
         self._model = settings.classifier_model
-        prompts = hashlib.sha256((CLASSIFIER_SYSTEM + CLASSIFIER_USER).encode()).hexdigest()
-        self.version = f"{self._model}/{prompts[:12]}"  # the cache key: a new model or prompt re-classifies
+        self._prompt = prompts.chat_prompt(CLASSIFIER_PROMPT)
+        digest = hashlib.sha256(json.dumps(self._prompt.prompt, sort_keys=True).encode()).hexdigest()
+        self.version = f"{self._model}/{digest[:12]}"  # the cache key: a new model or prompt re-classifies
         self.calls = 0  # counted for the scan's cost report
         self.tokens: Counter[str] = Counter()  # by TOKEN_KINDS
         self._url = settings.classifier_url
@@ -155,10 +159,7 @@ class Classifier:
             "model": self._model,
             "reasoning_effort": self._effort,
             "response_format": VERDICT_SCHEMA,
-            "messages": [
-                {"role": "system", "content": CLASSIFIER_SYSTEM},
-                {"role": "user", "content": CLASSIFIER_USER.format(title=title, text=text)},
-            ],
+            "messages": self._prompt.compile(title=title, text=text),
         }
         with tracing.span(
             "classify-text",
@@ -174,6 +175,7 @@ class Classifier:
             self.tokens.update(usage)
             answer = json.loads(result["choices"][0]["message"]["content"])
             span.update(
+                prompt=self._prompt,  # links the generation to the prompt version it used
                 model=self._model,
                 output=answer,
                 usage_details={"input": usage["prompt_tokens"], "output": usage["completion_tokens"]},

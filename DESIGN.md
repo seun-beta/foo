@@ -165,7 +165,7 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 
 ## 7. How well it works, and what doesn't yet
 
-- **Tests and evals:** 197 tests (one intermittent ranking test, see below); `evals run` 25/25 against the real index; live agent evals use substring checks plus an LLM judge on a per-case rubric (D-44, D-53).
+- **Tests and evals:** 197 tests (one intermittent ranking test, see below); `evals run` 25/25 against the real index; the cases are Langfuse datasets and each run is a Langfuse experiment; live agent evals use substring checks plus Langfuse's LLM-as-judge on a per-case rubric (D-44, D-53, D-74).
 - **Model behaviour is the weak spot.** On `gpt-5.4-nano`, the policy answer about data residency still tends to open with the stale us-east answer, even though the tool output now leads with the newer EU evidence. Moving the ordering into the tool (D-55) helped the tool, not yet the model.
 - **The LLM judge isn't calibrated** against human labels, so judge pass rates are indicative only.
 - **One ranking test is intermittent** (a thin margin between a chat thread and the stale runbook it disputes); not root-caused.

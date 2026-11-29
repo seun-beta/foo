@@ -17,7 +17,9 @@ def test_masked_redacts_strings_at_any_depth_and_keeps_other_values() -> None:
 
 
 def test_a_span_under_a_remote_parent_claims_its_trace_so_it_is_not_an_app_root() -> None:
-    remote = SpanContext(trace_id=0xABC, span_id=0xDEF, is_remote=True, trace_flags=TraceFlags(TraceFlags.SAMPLED))
+    remote = SpanContext(
+        trace_id=0xABC, span_id=0xDEF, is_remote=True, trace_flags=TraceFlags(TraceFlags.SAMPLED)
+    )
     token = otel_context.attach(trace.set_span_in_context(NonRecordingSpan(remote)))
     try:
         with _joined_remote_trace():

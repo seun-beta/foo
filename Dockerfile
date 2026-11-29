@@ -1,5 +1,3 @@
-# Our code (D-68): one image for the app (uvicorn) and the Celery worker. Secrets come from
-# the environment (Compose env_file), never from the image.
 FROM python:3.12-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.6.4 /uv /bin/uv

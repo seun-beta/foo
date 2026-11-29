@@ -1,13 +1,25 @@
-"""Text the models read, kept in files under ``prompts/`` (D-54).
+"""The text models read, from two places.
 
-- ``prompts/mcp/<server>.yaml``: an MCP server's instructions and one description per tool;
-- ``prompts/messages.yaml``: refusals, the audience note and other text in tool results;
-- ``prompts/coworkers/<name>.md``: each coworker's instructions (named by its template);
-- ``prompts/evals/judge.md`` and ``judge_user.md``: the eval judge's system prompt and
-  user-message layout.
+**LLM prompts: Langfuse prompt management (D-75).** Edited and versioned in Langfuse;
+our code reads the version with the ``settings.prompts.label`` label. Names:
 
-Each file is read once, when the module that uses it is imported, so a missing file or
-key stops the program at start-up.
+- ``coworkers/<name>``: each coworker's instructions (a template's ``instructions_prompt``),
+  sent to the Agents plugin when the coworker is provisioned;
+- ``mcp/<server>/instructions`` and ``mcp/<server>/<tool>``: an MCP server's instructions
+  and its tools' descriptions, read when the server is built (app start-up);
+- ``security/classifier``: a chat prompt (system + user, with ``{{variables}}``), linked to
+  the generation that used it in the trace.
+
+The eval judge's prompt is in its Langfuse LLM-as-judge evaluator ``judge`` (D-74).
+
+``scripts/seed_prompts.py`` creates each one in a fresh Langfuse from ``foo_coworkers.llm_prompts``
+(Python, so a prompt can be built with f-strings or Jinja).
+A prompt missing from Langfuse is an error: there is no local fallback.
+
+**Texts built into tool results and replies: files under ``prompts/`` (D-54).**
+``messages.yaml`` (refusals, the audience note, ...), ``knowledge.yaml``,
+``security/messages.yaml`` and ``coworkers/form.yaml``; placeholders in braces are filled
+with ``str.format``. Each is read when the module that uses it is imported.
 """
 
 from __future__ import annotations
@@ -16,16 +28,31 @@ from dataclasses import dataclass
 from typing import Any
 
 import yaml
+from langfuse.model import ChatPromptClient, TextPromptClient
 
-from foo_coworkers.settings import ROOT
+from foo_coworkers.observability import tracing
+from foo_coworkers.settings import ROOT, get_settings
 
 PROMPTS = ROOT / "prompts"
 
 
-@dataclass(frozen=True)
-class ServerPrompts:
-    instructions: str
-    tools: dict[str, str]  # tool name -> description
+def text_prompt(name: str) -> TextPromptClient:
+    settings = get_settings().prompts
+    return tracing.client().get_prompt(
+        name, label=settings.label, type="text", cache_ttl_seconds=settings.cache_seconds
+    )
+
+
+def chat_prompt(name: str) -> ChatPromptClient:
+    settings = get_settings().prompts
+    return tracing.client().get_prompt(
+        name, label=settings.label, type="chat", cache_ttl_seconds=settings.cache_seconds
+    )
+
+
+def text(name: str) -> str:
+    """The text of the Langfuse text prompt ``name``."""
+    return text_prompt(name).prompt.strip()
 
 
 @dataclass(frozen=True)
@@ -55,24 +82,11 @@ class Messages:
     stale_report_unknown_owner: str
 
 
-def read(name: str) -> str:
-    """A text file under ``prompts/``, without the line break at its end."""
-    return (PROMPTS / name).read_text().strip()
-
-
 def read_yaml(name: str) -> dict[str, Any]:
     data = yaml.safe_load((PROMPTS / name).read_text())
     if not isinstance(data, dict):
         raise ValueError(f"prompts/{name}: expected a mapping")
     return data
-
-
-def server_prompts(name: str) -> ServerPrompts:
-    data = read_yaml(f"mcp/{name}.yaml")
-    return ServerPrompts(
-        instructions=str(data["instructions"]),
-        tools={str(tool): str(description) for tool, description in data["tools"].items()},
-    )
 
 
 MESSAGES = Messages(**read_yaml("messages.yaml"))

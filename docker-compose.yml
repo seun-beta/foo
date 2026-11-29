@@ -1,19 +1,5 @@
-# Foo Corp's internal systems. Everything binds to localhost only.
-# On first start the databases and file stores are restored from ./seed.
-#   Mattermost  http://localhost:8065   chat
-#   Gitea       http://localhost:3000   code
-#   BookStack   http://localhost:6875   wiki
-#   Redmine     http://localhost:3080   tickets
-#   foo-db      localhost:5433          our pgvector database (D-29)
-# Our code (D-68) runs as `app` and `worker` (one image, built from ./Dockerfile) and
-# publishes no port; `setup` and `register` are idempotent one-shot steps.
-
-# The project name, so a plain `docker compose ...` from this directory (named "working")
-# acts on the running stack instead of starting a second one beside it.
 name: takehome
 
-# What every container of ours shares: the image, the secrets, and the internal URLs.
-# Links people click keep the public localhost URLs from settings.yaml (D-68).
 x-foo-coworkers: &foo-coworkers
   build: .
   image: foo-coworkers
@@ -25,11 +11,10 @@ x-foo-coworkers: &foo-coworkers
     FOO_GITEA_API_URL: http://gitea:3000
     FOO_BOOKSTACK_API_URL: http://wiki
     FOO_REDMINE_API_URL: http://redmine:3000
-    FOO_LANGFUSE_URL: http://host.docker.internal:3001 # its own compose project, published on the host
+    FOO_LANGFUSE_URL: http://host.docker.internal:3001 
   extra_hosts: ["host.docker.internal:host-gateway"]
   volumes:
-    - ./.local/fastembed:/app/.local/fastembed # the embedding model, downloaded once
-
+    - ./.local/fastembed:/app/.local/fastembed 
 services:
   postgres:
     image: postgres:16-alpine
@@ -192,8 +177,6 @@ services:
       retries: 30
       start_period: 60s
 
-  # Our own data (index, ACL principals, ownership graph, audit, coworkers), D-29.
-  # Separate from the customer's Postgres above so it can be reset on its own.
   foo-db:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
@@ -211,8 +194,7 @@ services:
       timeout: 5s
       retries: 20
 
-  # Celery's broker for our background work (D-64).
-  redis:
+    redis:
     image: redis:8-alpine
     restart: unless-stopped
     ports:
@@ -223,12 +205,9 @@ services:
       timeout: 5s
       retries: 20
 
-  # Our code (D-63, D-64, D-68). One-shot, before the app: our tables and the coworkers
-  # (agents, bots' channels, registry), which the citation listener reads at start.
-  # Idempotent; runs on every `up`.
   setup:
     <<: *foo-coworkers
-    command: sh -c "python -m foo_coworkers.db create && python -m foo_coworkers.coworkers provision"
+    command: sh -c "python scripts/seed_prompts.py && python -m foo_coworkers.db create && python -m foo_coworkers.coworkers provision"
     depends_on:
       foo-db: {condition: service_healthy}
       mattermost: {condition: service_healthy}
@@ -250,7 +229,6 @@ services:
       retries: 30
       start_period: 20s
 
-  # Celery with beat: per-item sync, the Mattermost catch-up, scheduled reports, crawls.
   worker:
     <<: *foo-coworkers
     restart: unless-stopped
@@ -279,9 +257,6 @@ services:
     depends_on:
       redis: {condition: service_healthy}
 
-  # One-shot, once the app answers: register both MCP servers with the Agents plugin (and
-  # check it can list their tools), and the sync webhooks. Redmine resolves a hook's host
-  # when it is saved, so the `app` container must exist first.
   register:
     <<: *foo-coworkers
     command: sh -c "python scripts/register_mcp.py && python scripts/register_webhooks.py"
@@ -291,7 +266,6 @@ services:
       wiki: {condition: service_healthy}
       redmine: {condition: service_healthy}
 
-  # One-shot: unpack repositories and wiki uploads into their volumes on first start.
   restore-files:
     image: postgres:16-alpine
     entrypoint:

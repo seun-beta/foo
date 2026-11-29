@@ -133,22 +133,24 @@ class TracingSettings(Section):
     redacted: str  # replaces a credential in anything traced
 
 
-class EvalsSettings(Section):
-    """The eval runner, the LLM judge (D-53) and the demo."""
+class PromptsSettings(Section):
+    """The LLM prompts kept in Langfuse prompt management (D-75)."""
 
-    judge_url: str
-    judge_model: str
-    judge_timeout: float
+    label: str  # the version our code reads: the one with this label
+    cache_seconds: int  # the SDK refetches a prompt this long after the last fetch
+
+
+class EvalsSettings(Section):
+    """The eval runner (Langfuse experiments, D-74) and the demo."""
+
     chat_poll_seconds: int
     chat_timeout_seconds: int
     demo_team: str
     test_channel: str
     sync_poll_seconds: float
     sync_timeout_seconds: int
-    default_user: str
     detail_chars: int
     top_urls_shown: int
-    reply_chars: int
     score_comment_chars: int
 
 
@@ -262,6 +264,7 @@ class Settings(BaseSettings):
     form: FormSettings
     evals: EvalsSettings
     tracing: TracingSettings
+    prompts: PromptsSettings
     sync: SyncSettings
     security: SecuritySettings
     denylist: Denylist  # restricted resources (D-05), see denylist.py

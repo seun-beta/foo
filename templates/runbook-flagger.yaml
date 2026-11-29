@@ -27,5 +27,5 @@ schedule:
   channel: ws3-scheduler-test
   title_contains: runbook
 
-# The agent's instructions (customInstructions), in prompts/coworkers/.
-instructions_file: runbook-flagger.md
+# The agent's instructions (customInstructions): this Langfuse prompt (D-75).
+instructions_prompt: coworkers/runbook-flagger

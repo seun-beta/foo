@@ -12,12 +12,13 @@ from typing import Any
 from fastmcp import Context, FastMCP
 from fastmcp.dependencies import CurrentHeaders, Depends
 
+from foo_coworkers import prompts
 from foo_coworkers.contracts import KnowledgeIndex, OwnerClaim, OwnershipGraph, SearchHit
 from foo_coworkers.knowledge import Knowledge
 from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.mcp import deps
 from foo_coworkers.mcp.guard import Guard, RefusedError, audience_note
-from foo_coworkers.prompts import MESSAGES, server_prompts
+from foo_coworkers.prompts import MESSAGES
 from foo_coworkers.services import Services
 
 Headers = Mapping[str, str] | None
@@ -221,9 +222,6 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-PROMPTS = server_prompts("knowledge")
-
-
 def knowledge_tools(
     services: Services = Depends(deps.services),
     knowledge: Knowledge = Depends(deps.knowledge),
@@ -240,10 +238,11 @@ def knowledge_tools(
 
 
 def build_server() -> FastMCP:
-    """The MCP server; what the model reads about it comes from prompts/mcp/knowledge.yaml."""
-    server = FastMCP("foo-knowledge", instructions=PROMPTS.instructions)
+    """The MCP server. What the model reads about it (its instructions and each tool's
+    description) are the Langfuse prompts ``mcp/knowledge/...`` (D-75), read here."""
+    server = FastMCP("foo-knowledge", instructions=prompts.text("mcp/knowledge/instructions"))
 
-    @server.tool(description=PROMPTS.tools["search_knowledge"])
+    @server.tool(description=prompts.text("mcp/knowledge/search_knowledge"))
     async def search_knowledge(
         query: str,
         ctx: Context,
@@ -252,7 +251,7 @@ def build_server() -> FastMCP:
     ) -> str:
         return await tools.search_knowledge(headers, deps.tool_meta(ctx), query)
 
-    @server.tool(description=PROMPTS.tools["find_conflicts"])
+    @server.tool(description=prompts.text("mcp/knowledge/find_conflicts"))
     async def find_conflicts(
         topic: str,
         ctx: Context,
@@ -261,7 +260,7 @@ def build_server() -> FastMCP:
     ) -> str:
         return await tools.find_conflicts(headers, deps.tool_meta(ctx), topic)
 
-    @server.tool(description=PROMPTS.tools["get_document"])
+    @server.tool(description=prompts.text("mcp/knowledge/get_document"))
     async def get_document(
         doc_id: str,
         ctx: Context,
@@ -270,7 +269,7 @@ def build_server() -> FastMCP:
     ) -> str:
         return await tools.get_document(headers, deps.tool_meta(ctx), doc_id)
 
-    @server.tool(description=PROMPTS.tools["who_owns"])
+    @server.tool(description=prompts.text("mcp/knowledge/who_owns"))
     async def who_owns(
         entity: str,
         ctx: Context,
@@ -279,7 +278,7 @@ def build_server() -> FastMCP:
     ) -> str:
         return await tools.who_owns(headers, deps.tool_meta(ctx), entity)
 
-    @server.tool(description=PROMPTS.tools["route_request"])
+    @server.tool(description=prompts.text("mcp/knowledge/route_request"))
     async def route_request(
         entity: str,
         ctx: Context,

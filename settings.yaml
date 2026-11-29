@@ -30,6 +30,13 @@ tracing:
   fastapi_spans: false
   redacted: "[credential redacted]"
 
+# The LLM prompts live in Langfuse prompt management (D-75): coworker instructions, MCP
+# server instructions and tool descriptions, the classifier's prompt. (The eval judge's prompt
+# is in its Langfuse evaluator, D-74.)
+prompts:
+  label: production # edit in Langfuse, then move this label to the new version
+  cache_seconds: 300
+
 # The knowledge layer (WS-1).
 knowledge:
   embedding_model: BAAI/bge-small-en-v1.5 # local fastembed model; 384 dimensions (migration 1xx)
@@ -100,19 +107,14 @@ form:
 
 # Evals and the demo.
 evals:
-  judge_url: https://api.openai.com/v1/chat/completions
-  judge_model: gpt-5.4-mini # one step above the coworkers' gpt-5.4-nano (D-53)
-  judge_timeout: 60
   chat_poll_seconds: 3 # live cases poll the DM for the coworker's reply this often ...
   chat_timeout_seconds: 120 # ... for at most this long
   demo_team: foo
   test_channel: ws3-scheduler-test # demo step 7 posts its injected message here (and deletes it)
   sync_poll_seconds: 1 # demo steps 6 and 7 check the index for a change this often ...
   sync_timeout_seconds: 90 # ... for at most this long (the Mattermost catch-up runs every 60s)
-  default_user: lee.kowalski # ownership cases without a user ask as this person
   detail_chars: 150 # `evals run` prints this much of each case's detail
   top_urls_shown: 3 # a search case's detail lists this many result urls
-  reply_chars: 200 # a live case's detail quotes this much of the reply
   score_comment_chars: 500 # Langfuse score comments are cut to this length
 
 # Event-driven sync (WS-6, D-08, D-09). Secrets (FOO_SYNC__GITEA_SECRET, _REDMINE_SECRET,

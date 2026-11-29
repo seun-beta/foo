@@ -141,7 +141,6 @@ A coworker is one YAML file in [templates/](templates/) plus one instructions fi
 
 ```sh
 cp templates/it-helpdesk.yaml templates/finance-desk.yaml
-cp prompts/coworkers/it-helpdesk.md prompts/coworkers/finance-desk.md
 ```
 
 **2. Edit the YAML.**
@@ -176,10 +175,10 @@ scope:                             # where it may look; an empty list means the 
 #   channel: ask-finance
 #   title_contains: expense
 
-instructions_file: finance-desk.md
+instructions_prompt: coworkers/finance-desk   # its instructions, a prompt in Langfuse
 ```
 
-**3. Write its instructions** in `prompts/coworkers/finance-desk.md`: who it serves, what to answer, when to route a request elsewhere. Keep the rules about citing sources from the template you copied.
+**3. Write its instructions** as a Langfuse text prompt named `coworkers/finance-desk` (Langfuse → Prompts → New prompt, label `production`; or copy `coworkers/it-helpdesk` there): who it serves, what to answer, when to route a request elsewhere. Keep the rules about citing sources from the prompt you copied. Every LLM prompt lives in Langfuse, versioned (D-75); `src/foo_coworkers/llm_prompts/` (Python) only seeds a fresh Langfuse.
 
 **4. Create it.**
 
@@ -213,5 +212,5 @@ uv run python -m evals run       # eval datasets against the real index; --live 
 | [templates/](templates/), [prompts/](prompts/) | coworker definitions and every text a model reads |
 | [settings.yaml](settings.yaml) | every setting (secrets excepted) |
 | [plugin-patch/](plugin-patch/) | the Agents plugin patch |
-| [evals/](evals/) | eval datasets, LLM judge, demo script |
+| [evals/](evals/) | eval runner (Langfuse experiments; cases and the LLM judge live in Langfuse), demo script |
 | [docs/](docs/) | decisions (`DECISIONS.md`), trade-offs (`TRADEOFFS.md`), progress |

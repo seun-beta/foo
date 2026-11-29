@@ -1,15 +1,3 @@
-# Self-hosted Langfuse (D-23, D-41): traces of coworker runs stay on this machine.
-# Trimmed from upstream langfuse/docker-compose.yml (v4): no AI gateway, no host ports
-# except the UI (127.0.0.1:3001) and the OTLP gRPC receiver for the Agents plugin
-# (127.0.0.1:4317). Its own compose project ("langfuse"), so
-# `docker compose -p takehome down -v` never touches it.
-#
-#   docker compose -f docker-compose.langfuse.yml up -d --wait
-#   open http://localhost:3001   (login: LANGFUSE_INIT_USER_* in .env)
-#
-# Secrets: every service reads .env (gitignored; the project's one secrets file, D-70).
-# The project keys in it must match FOO_LANGFUSE_PUBLIC_KEY / FOO_LANGFUSE_SECRET_KEY
-# there too. See the dev-workflow skill, "Langfuse".
 name: langfuse
 
 x-langfuse-env: &langfuse-env
@@ -20,7 +8,7 @@ x-langfuse-env: &langfuse-env
   CLICKHOUSE_CLUSTER_ENABLED: "false"
   REDIS_HOST: redis
   REDIS_PORT: "6379"
-  TELEMETRY_ENABLED: "false" # no usage telemetry to Langfuse Inc.
+  TELEMETRY_ENABLED: "false" 
   LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
   LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
   LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio

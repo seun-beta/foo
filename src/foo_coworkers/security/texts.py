@@ -1,11 +1,12 @@
-"""The security checks' text, from ``prompts/security/`` (D-54): refusals and notes in tool
-results, the citation check's reply, and the classifier's prompts."""
+"""The security checks' text, from ``prompts/security/messages.yaml`` (D-54): refusals and
+notes in tool results and the citation check's reply. The classifier's prompt is in
+Langfuse (``security/classifier``, D-75)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from foo_coworkers.prompts import read, read_yaml
+from foo_coworkers.prompts import read_yaml
 
 
 @dataclass(frozen=True)
@@ -22,5 +23,3 @@ class SecurityMessages:
 
 
 MESSAGES = SecurityMessages(**read_yaml("security/messages.yaml"))
-CLASSIFIER_SYSTEM = read("security/classifier.md")
-CLASSIFIER_USER = read("security/classifier_user.md")  # placeholders: {title}, {text}
