@@ -460,9 +460,16 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** a post by another integration in the thread can bring links the check then accepts.
 - **Revisit when:** other bots post in coworker threads: record the scheduler's links in `security.returned_links` instead, and go back to people-only.
 
+### T-73 One trace per turn through a second plugin patch 🟡 (D-73)
+- **Chose / over:** sending the plugin's trace context in `_meta` and continuing it in our servers **over** separate plugin and server traces grouped only by user and channel.
+- **Gained:** one Langfuse trace shows a whole question: each LLM call (title included), each tool call, what retrieval found, what the guard let through or held back and why, what the screen withheld, the classifier's cost. Debugging an answer means opening one trace, and nothing else is in the list.
+- **Gave up:** a bigger plugin fork to rebuild per release (trace context, title context); FastAPI's HTTP spans (off, or they break the link); no traces for the pipeline (sync, crawls, citation check), so their problems need logs and Flower; trace contents include company text (kept on this machine, credentials masked).
+- **Gave up (amendment):** keeping tool calls out of the trace list relies on an SDK internal (the `langfuse_trace_id` baggage key); an SDK upgrade can bring the extra rows back, which only a look at the trace list shows.
+- **Revisit when:** the plugin propagates trace context itself (upstream PR), or it sends prompt and completion text (then decide what to mask, D-05 channels first).
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
-- Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).
+- Upstream our Agents plugin patch (channel, team, bot, requester and the W3C trace context in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).
 - MCP servers in stateless HTTP mode, so a restart doesn't break every user's session (the plugin doesn't reconnect on "session not found").
 - An MCP gateway that enforces the denylist and audit centrally; allowlisted third-party servers such as Salesforce, NetSuite and Workday (T-03).
 - Identity from SSO/SCIM, not username matching (T-08).

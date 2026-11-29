@@ -1,5 +1,6 @@
 """Fixtures shared by every test package."""
 
+import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
@@ -9,6 +10,9 @@ import pytest
 
 from foo_coworkers import db
 from foo_coworkers.settings import get_settings
+
+# No traces from tests: set before anything reads the (cached) settings.
+os.environ["FOO_TRACING__ENABLED"] = "false"
 
 
 def plain_url(url: str) -> str:

@@ -9,11 +9,29 @@ receivers:
         endpoint: 0.0.0.0:4317
 
 processors:
+  # Only the agent's path goes to Langfuse (D-73). Dropped: REST API calls from the webapp
+  # and admin tools and the permission checks when a message is posted (each would be a
+  # trace of its own; the turn's trace starts at "agent run"), and key.selection (which
+  # API key the plugin picked, inside each LLM call).
+  filter/plugin-noise:
+    error_mode: ignore
+    traces:
+      span:
+        - IsMatch(span.name, "^(GET|POST|PUT|PATCH|DELETE) ")
+        - IsMatch(span.name, "^abac ")
+        - span.name == "message has been posted"
+        - span.name == "key.selection"
+
   # The plugin uses its own agents.* attribute names; copy the ones Langfuse reads
   # (model and token usage on LLM spans, user and session on the trace).
   transform/agents-to-langfuse:
     error_mode: ignore
     trace_statements:
+      # The same environment as our code's spans (settings.yaml tracing.environment), so a
+      # turn's trace isn't split across two environments in Langfuse.
+      - context: resource
+        statements:
+          - set(resource.attributes["langfuse.environment"], "development")
       - context: span
         statements:
           - set(span.attributes["gen_ai.request.model"], span.attributes["agents.llm.model"]) where span.attributes["agents.llm.model"] != nil
@@ -34,5 +52,5 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [transform/agents-to-langfuse, batch]
+      processors: [filter/plugin-noise, transform/agents-to-langfuse, batch]
       exporters: [otlphttp/langfuse]

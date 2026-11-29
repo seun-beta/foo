@@ -20,7 +20,6 @@ from foo_coworkers.denylist import Denylist
 from foo_coworkers.mcp import deps
 from foo_coworkers.mcp.audit import AuditStore, WriteClaim
 from foo_coworkers.mcp.guard import Call, Guard, RefusedError
-from foo_coworkers.observability import tracing
 from foo_coworkers.prompts import MESSAGES, server_prompts
 from foo_coworkers.services import Services
 
@@ -43,25 +42,20 @@ class Redmine:
         self._error_chars = error_chars
 
     async def create_issue(self, *, as_user: str, project: str, subject: str, description: str) -> int:
-        with tracing.span(
-            "create-redmine-issue", input={"as_user": as_user, "project": project, "subject": subject}
-        ) as span:
-            response = await self._client.post(
-                "/issues.json",
-                headers={"X-Redmine-Switch-User": as_user},
-                json={"issue": {"project_id": project, "subject": subject, "description": description}},
-                timeout=self._timeout,
-            )
-            span.update(metadata={"status": response.status_code})
-            if response.status_code in (403, 404, 422):
-                raise RedmineError(
-                    MESSAGES.redmine_said.format(
-                        status=response.status_code, body=response.text[: self._error_chars]
-                    )
+        response = await self._client.post(
+            "/issues.json",
+            headers={"X-Redmine-Switch-User": as_user},
+            json={"issue": {"project_id": project, "subject": subject, "description": description}},
+            timeout=self._timeout,
+        )
+        if response.status_code in (403, 404, 422):
+            raise RedmineError(
+                MESSAGES.redmine_said.format(
+                    status=response.status_code, body=response.text[: self._error_chars]
                 )
-            response.raise_for_status()
-            issue_id: int = response.json()["issue"]["id"]
-            span.update(output={"issue_id": issue_id})
+            )
+        response.raise_for_status()
+        issue_id: int = response.json()["issue"]["id"]
         return issue_id
 
 

@@ -5,7 +5,7 @@ description: Start, reset, log into and query the local Foo Corp stack (Mattermo
 
 # Foo Corp local environment
 
-All services bind to localhost. Compose project name is **`takehome`** (containers are `takehome-<svc>-1`).
+All services bind to localhost. Compose project name is **`takehome`** (containers are `takehome-<svc>-1`), set by `name: takehome` in `docker-compose.yml`. Before that was there, a plain `docker compose up` from this directory (named `working`) started a **second stack** as project `working` beside the real one (2026-11-29; removed with `docker compose -p working down -v`, which only touches that project's new volumes).
 
 | Service | Web / API root | Admin | API auth used by scripts |
 |---|---|---|---|

@@ -124,10 +124,12 @@ class FormSettings(Section):
 
 
 class TracingSettings(Section):
-    """What our code sends to Langfuse (D-23, D-41, D-72)."""
+    """What our code sends to Langfuse (D-23, D-41, D-73)."""
 
+    enabled: bool  # off: spans are no-ops and nothing is sent
     environment: str  # Langfuse's environment filter: keeps test and demo traces apart
     fastmcp_mode: Literal["native", "propagation_only", "off"]  # fastmcp.settings.telemetry_mode
+    fastapi_spans: bool  # FastAPI's native OpenTelemetry request spans
     redacted: str  # replaces a credential in anything traced
 
 

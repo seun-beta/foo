@@ -1,4 +1,4 @@
-"""Tracing into the self-hosted Langfuse (D-23, D-41, D-72).
+"""Tracing into the self-hosted Langfuse (D-23, D-41, D-73).
 
     from foo_coworkers.observability import tracing
 
@@ -11,7 +11,10 @@ through the OTel collector) and our plugin patch sends its trace context in each
 call's ``_meta``. fastmcp (``propagation_only``, set in ``app.py``) makes that context
 current for the tool call and opens no span of its own, so the guard's ``tool`` span is a
 child of the plugin's "mcp call tool" span and the spans opened here nest under it.
-Work with no turn (sync, crawls, scheduled reports) starts its own trace.
+``span`` claims that remote trace in the baggage, so Langfuse keeps the plugin's
+"agent run" as the turn's only root instead of making each tool call a root too.
+Only the agent's path is traced (D-73): no spans for sync, crawls, scheduled reports or
+the citation check.
 
 ``ctx`` sets the trace's user to the requester's Mattermost id, the id the plugin's spans
 carry too, and adds the username, channel and bot as metadata; ``tags`` are set on the
@@ -31,6 +34,9 @@ from functools import lru_cache
 from typing import Any, Literal
 
 from langfuse import Langfuse, propagate_attributes
+from langfuse._client.propagation import LANGFUSE_TRACE_ID_BAGGAGE_KEY
+from opentelemetry import baggage, trace
+from opentelemetry import context as otel_context
 
 from foo_coworkers.contracts import CallContext, OwnerClaim, SearchHit
 from foo_coworkers.credentials import redact
@@ -62,6 +68,7 @@ def client() -> Langfuse:
         public_key=settings.langfuse_public_key,
         secret_key=settings.langfuse_secret_key,
         base_url=settings.langfuse_url,
+        tracing_enabled=settings.tracing.enabled,
         environment=settings.tracing.environment,
         mask=mask,
     )
@@ -76,21 +83,39 @@ def span(
     as_type: SpanType = "span",
     input: Any = None,
     metadata: dict[str, Any] | None = None,
-    model: str | None = None,
 ) -> Iterator[Any]:
     """Open a Langfuse observation; yields it so the caller can ``update(output=...)``."""
-    with client().start_as_current_observation(
-        name=name, as_type=as_type, input=input, metadata=metadata, model=model
-    ) as observation:
-        if ctx is None and not tags:
-            yield observation
-            return
-        with propagate_attributes(
+    with (
+        _joined_remote_trace(),
+        client().start_as_current_observation(
+            name=name, as_type=as_type, input=input, metadata=metadata
+        ) as observation,
+        propagate_attributes(
             user_id=ctx.user_id if ctx else None,
             tags=list(tags) or None,
             metadata=_context_metadata(ctx) if ctx else None,
-        ):
-            yield observation
+        ),
+    ):
+        yield observation
+
+
+@contextmanager
+def _joined_remote_trace() -> Iterator[None]:
+    """When the current span came from another process (the plugin's "mcp call tool"),
+    claim its trace in the baggage, the way the SDK does for its own roots, so the span
+    opened here stays a child: without it the SDK marks it as another app root and the
+    turn lists as one trace per tool call. The baggage key is an SDK internal, imported so
+    that a rename fails at import."""
+    parent = trace.get_current_span().get_span_context()
+    if not parent.is_remote:
+        yield
+        return
+    claimed = baggage.set_baggage(LANGFUSE_TRACE_ID_BAGGAGE_KEY, trace.format_trace_id(parent.trace_id))
+    token = otel_context.attach(claimed)
+    try:
+        yield
+    finally:
+        otel_context.detach(token)
 
 
 def _context_metadata(ctx: CallContext) -> dict[str, str]:

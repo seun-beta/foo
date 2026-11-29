@@ -163,7 +163,6 @@ class Classifier:
         with tracing.span(
             "classify-text",
             as_type="generation",
-            model=self._model,
             input=body["messages"],
             metadata={"reasoning_effort": self._effort},
         ) as span:
@@ -175,6 +174,7 @@ class Classifier:
             self.tokens.update(usage)
             answer = json.loads(result["choices"][0]["message"]["content"])
             span.update(
+                model=self._model,
                 output=answer,
                 usage_details={"input": usage["prompt_tokens"], "output": usage["completion_tokens"]},
             )

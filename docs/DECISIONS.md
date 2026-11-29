@@ -87,7 +87,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-70 | Every secret in one `.env` | Accepted (user's call, 2026-11-29) |
 | D-71 | `/coworker` slash command: a team creates a coworker from a template in a Mattermost form | Proposed (round 4; scope of the form decided in the brief) |
 | D-72 | Links in a thread's scheduled report count as given to the citation check | Proposed (round 4) |
-| D-72 | Tracing: one Langfuse trace per turn (plugin trace context in `_meta`), spans for our tools, guard, classifier and Celery tasks, credentials masked | Proposed (in progress) |
+| D-73 | Tracing: only the agent's path, one Langfuse trace per question (plugin trace context in `_meta`, title call inside the turn), spans for our tools, retrieval, guardrails and classifier, credentials masked | Proposed (user chose "ours + linked", 2026-11-29) |
 
 ---
 
@@ -461,7 +461,7 @@ Our MCP servers:
 **Status:** Proposed (WS-3); builds on D-23
 **Findings:** the plugin's `telemetryOutput: "otlp"` exports OTLP over **gRPC**, insecure, with **no headers** (`telemetry/telemetry.go`), and its own `agents.*` attribute names. Langfuse only accepts OTLP over **HTTP** with Basic auth. So the plugin can't send to Langfuse directly.
 **Decision:** `docker-compose.langfuse.yml` (own compose project `langfuse`, UI on 127.0.0.1:3001, Langfuse 4.88.0) includes an `otel-collector` (contrib 0.140.0) on 127.0.0.1:4317. The plugin points at `host.docker.internal:4317`; the collector renames `agents.llm.model`/`input_tokens`/`output_tokens`/`agents.user.id`/`agents.thread.root_post.id` to `gen_ai.*`/`langfuse.*` and forwards to Langfuse. Verified: plugin LLM calls show up as generations with model and token usage; MCP calls as spans with server and tool name. Our Python code uses `observability/tracing.py` (`tracing.span(name, ctx=...)`, Langfuse SDK 5.x) with user = requester and session = channel.
-**Limits:** plugin spans carry **no prompt or response text** and are split over several traces per turn (its turn-id generator); content-level traces come from our MCP servers. Langfuse v4 is "events only": the v1 `traces`/`observations`/`scores` read APIs are gone; use `/api/public/v2/observations`.
+**Limits:** plugin spans carry **no prompt or response text** and are split over several traces per turn (its turn-id generator); content-level traces come from our MCP servers. **Amended by D-73:** one trace per turn, our spans inside it, user = Mattermost id, no channel session. Langfuse v4 is "events only": the v1 `traces`/`observations`/`scores` read APIs are gone; use `/api/public/v2/observations`.
 
 ## D-42 Coworker templates as YAML in git, provisioned through the plugin API
 **Status:** Proposed (WS-3); implements D-03, D-15, D-28
@@ -711,3 +711,19 @@ Our MCP servers:
 **Verified:** the same question after the fix: the reply's link is checked and not flagged (`security.citation_checks` row with `flagged = {}`); unit test `test_people_and_scheduled_reports_give_links_llm_replies_and_flags_dont`.
 **Gave up:** any other integration's bot post in the thread now vouches for its links too.
 **Trade-off:** T-72.
+
+## D-73 Tracing: one trace per turn, with our tools inside it
+**Status:** Proposed (the user chose "ours + linked", 2026-11-29); amends D-41
+**Before:** Langfuse got the plugin's spans (model and tokens, no text) and our scheduler's and evals' spans. The MCP tool calls, the guard's decisions, the classifier's OpenAI calls and the Celery sync were not traced, and nothing tied a plugin trace to ours.
+**Decision (following Langfuse's agent skill, `langfuse/skills`, instrumentation and best practices):**
+- **Linking:** the plugin patch (D-27) also puts its "mcp call tool" span's W3C `traceparent` in tool-call `_meta` (`withTraceContext`, `mcp/client.go`, Go test). fastmcp reads it in `propagation_only` mode (no fastmcp spans of its own), so the guard's span is a child of the plugin's. FastAPI's native request spans are off (`FastAPI(telemetry={"tracing": False})`): they are roots with no parent (the plugin sends no `traceparent` header), and fastmcp keeps a current span over `_meta`, so they broke the link.
+- **Only the agent's path (the user's rule: "Langfuse is for agentic stuff, not code tracing"):** `tool` per call from the guard (arguments added after the channel check, the exact text returned to the model, coworker tag, refusals as WARNING); `retriever` for `search-index`, `get-document`, `find-owners`; `guardrail` for `filter-audience` (shown / held back / dropped, reader count) and `screen-content` (withheld ids); `generation` for `classify-text` (model, usage, cost); the evals' evaluator spans. **Not traced:** sync, crawls, scheduled reports (no LLM), the Redmine HTTP call inside `create_ticket`, the citation check (after posting, outside the turn), the plugin's `key.selection`.
+- **One trace per question:** the plugin's title call ran with `context.Background()` (against the plugin's own rule to thread `ctx`), so it was a trace of its own. The patch passes the turn's context (detached, it runs in a goroutine) to `GenerateTitle`, so the title is the last generation in the turn's trace.
+- **Identity:** user = the requester's Mattermost id (the plugin's spans carry the same id; the username is metadata); session = the plugin's thread root post id, not the channel.
+- **Masking:** everything sent passes a mask that redacts credential patterns (`credentials.py`, shared with the screen, D-62).
+- **Collector:** drops the plugin's REST API, `abac` and `key.selection` spans, sets environment `development` like ours.
+- **Settings:** `tracing.enabled` (off in tests), `environment`, `fastmcp_mode`, `fastapi_spans`, `redacted`.
+**Verified (2026-11-29):** demo scenarios 1, 3 and 5 to 9 through the plugin: each question is one trace (`agent run` → `llm chat completion` → `mcp call tool` → `search_knowledge` → `search-index`, `filter-audience`, `screen-content` → `classify-text`, then the title `llm chat completion`), and nothing else is sent; #help-it shows `readers: 3021`; demo 8's withheld post appears in `screen-content`; a refused call is a WARNING with no input; `password: Hunter2xyz99` in a query arrives as `[credential redacted]`.
+**Found (2026-11-29, after a fresh Langfuse):** the turn had one trace id, but Langfuse listed it three times: `agent run` and one row per tool call. The Langfuse SDK (5.2.0) marks a span as an *app root* when its parent was not made in this process and the baggage holds no `langfuse_trace_id` for the trace; our tool span's parent is the plugin's (remote, from `_meta`). **Fix:** `tracing.span` puts `langfuse_trace_id=<the remote trace id>` in the baggage when the current span is remote, as the SDK does for its own roots (key imported from `langfuse._client.propagation`, so a rename fails at import). Verified: the same question now has one root (`agent run`) with all 22 observations under it; unit tests in `tests/observability/test_tracing.py`. The root carries no user or tags (they're on our spans only).
+**Limits:** the plugin still sends no prompt or completion text, so the LLM generations show tokens and cost but not what was said; the trace has no Langfuse session (our tools don't get the thread's root post id), so turns of one conversation aren't grouped; pipeline problems (sync lag, crawl failures) are not in Langfuse and need logs or Flower.
+**Trade-off:** T-73.

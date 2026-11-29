@@ -1,3 +1,68 @@
+diff --git a/conversation/service.go b/conversation/service.go
+index 542f622..933cf75 100644
+--- a/conversation/service.go
++++ b/conversation/service.go
+@@ -645,8 +645,11 @@ func (s *Service) writeToolRound(conversationID string, tt toolrunner.ToolTurn,
+ // GenerateTitle generates a short title for the conversation and saves it.
+ // This should be called asynchronously (in a goroutine) after conversation creation.
+ // The lm parameter provides the language model for title generation.
+-// The context parameter provides bot/user context for the LLM call.
++// The context parameter provides bot/user context for the LLM call. ctx carries the
++// turn's span, so the title call is traced inside the turn; pass a detached context
++// (telemetry.DetachContext) because this runs after the turn's handler returns.
+ func (s *Service) GenerateTitle(
++	ctx stdcontext.Context,
+ 	conversationID string,
+ 	lm llm.LanguageModel,
+ 	userMessage string,
+@@ -663,7 +666,7 @@ func (s *Service) GenerateTitle(
+ 		OperationSubType: llm.SubTypeNoStream,
+ 	}
+ 
+-	title, err := lm.ChatCompletionNoStream(stdcontext.Background(), req,
++	title, err := lm.ChatCompletionNoStream(ctx, req,
+ 		llm.WithMaxGeneratedTokens(25),
+ 		llm.WithReasoningDisabled(),
+ 		llm.WithToolsDisabled(),
+diff --git a/conversation/service_test.go b/conversation/service_test.go
+index 4c7abe3..ee91817 100644
+--- a/conversation/service_test.go
++++ b/conversation/service_test.go
+@@ -1363,7 +1363,7 @@ func TestGenerateTitle(t *testing.T) {
+ 
+ 	mockLLM := &testLLM{noStreamResponse: `"Go Programming Language"`}
+ 
+-	err = svc.GenerateTitle(result.ConversationID, mockLLM, "Tell me about Go", &llm.Context{})
++	err = svc.GenerateTitle(context.Background(), result.ConversationID, mockLLM, "Tell me about Go", &llm.Context{})
+ 	require.NoError(t, err)
+ 
+ 	conv, err := s.GetConversation(result.ConversationID)
+diff --git a/conversations/handle_messages.go b/conversations/handle_messages.go
+index 882a163..e1389df 100644
+--- a/conversations/handle_messages.go
++++ b/conversations/handle_messages.go
+@@ -415,8 +415,10 @@ func (c *Conversations) handleMentionViaConversation(
+ 	}
+ 
+ 	if convResult.IsNew {
++		titleCtx := telemetry.DetachContext(ctx) // the title call stays in this turn's trace
+ 		go func() {
+ 			if genErr := c.convService.GenerateTitle(
++				titleCtx,
+ 				convResult.Conversation.ID,
+ 				bot.LLM(),
+ 				post.Message,
+@@ -503,8 +505,9 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
+ 	}
+ 
+ 	if convResult.IsNew {
++		titleCtx := telemetry.DetachContext(ctx) // the title call stays in this turn's trace
+ 		go func() {
+-			if titleErr := c.convService.GenerateTitle(convResult.ConversationID, bot.LLM(), post.Message, llmContext); titleErr != nil {
++			if titleErr := c.convService.GenerateTitle(titleCtx, convResult.ConversationID, bot.LLM(), post.Message, llmContext); titleErr != nil {
+ 				c.mmClient.LogError("Failed to generate title", "error", titleErr.Error())
+ 			}
+ 		}()
 diff --git a/mcp/client.go b/mcp/client.go
 index 75a35df..0ada3d4 100644
 --- a/mcp/client.go

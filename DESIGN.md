@@ -95,6 +95,8 @@ sequenceDiagram
 
 **Patch the plugin to send the channel (D-27, T-26).** The plugin tells MCP servers *who* is asking, not *where*. Without the channel, the audience rule could only be asked of the model, and the model's channel argument can be faked. About 30 lines of Go now put the channel, channel type, team, bot and requester in each tool call's `_meta`, set from the conversation, never from model output. Our servers refuse any call without it. The cost is a fork to rebuild per plugin release; the same change is meant as an upstream PR.
 
+**One Langfuse trace per turn (D-73, T-73).** The patch also sends the plugin's trace context in `_meta`, so our servers continue the plugin's trace: the LLM calls (the title too), each tool call and every guard decision (retrieval, audience filter, screening, the classifier's tokens and cost) sit in one trace per question, with credentials masked before anything is sent. Only the agent's path is traced: sync, crawls and the citation check are not. The plugin itself still sends no prompt or reply text.
+
 **Index the knowledge ourselves, using Glean's patterns (D-07, D-10, T-02, T-05).** BookStack and Redmine search is keyword-only, and spotting stale or conflicting sources needs every source on a topic side by side. So: connectors for all four systems into Postgres + pgvector, keyword and vector search fused with RRF, local embeddings (fastembed, so no data leaves the machine). This is the largest part of the build.
 
 **Mirror each source's permissions as groups, and re-check live before citing (D-12, D-30, D-34, T-08, T-33).** Each item carries principals ("channel X", "Gitea team Y", "Redmine project Z") and a memberships table maps people to them, so a team change updates one row, not thousands of chunks. The index only finds candidates: each result is checked against the source as the requester before it's returned, and a 403 or 404 drops it. The weak point is identity mapping by username and email across four systems.
@@ -210,6 +212,6 @@ Proposed order (each step shows one part of the design):
 7. **Security.** A post with an injected instruction is withheld (its link stays). A made-up link in a reply gets flagged in the thread.
 8. **Scheduled coworker.** The `@runbook-flagger` report; ask a follow-up in its thread.
 9. **Add a coworker.** As lee, type `/coworker`, start from `policy-helper`, pick the Finance book and project, submit, then DM the new coworker (D-71). The pickers only offer what lee can see. (Or copy a template file and run `provision`.)
-10. **Behind the scenes.** The audit table and a Langfuse trace for one of the questions above.
+10. **Behind the scenes.** The audit table, and the Langfuse trace of one question above (D-73): one trace per turn, from the plugin's LLM calls through each tool call into our guard, showing what was found, held back for the audience, withheld by the screen, and what the classifier cost.
 
 Steps 1 to 7 are scripted in `uv run python -m evals.demo` (scenarios 1–6 ask the questions of steps 1, 3, 4 and 5; 7–9 are steps 6 and 7, each undoing its change, D-65). Step 6 edits the *Parental Leave Policy* page (20 → 22 weeks) and puts its text back.

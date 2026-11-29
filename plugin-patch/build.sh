@@ -45,7 +45,7 @@ cp "$REL/mattermost-ai/plugin.json" "$SRC/plugin.json"   # embedded manifest = r
 
 echo "4/5 test + build (linux-amd64)"
 (cd "$SRC/build/manifest" && go build -o ../bin/manifest .)
-(cd "$SRC" && ./build/bin/manifest apply && go test ./mcp/ -run 'TestPrepareToolCallMetadata|TestWithTraceContext' -count=1)
+(cd "$SRC" && ./build/bin/manifest apply && go test ./mcp/ -run 'TestPrepareToolCallMetadata|TestWithTraceContext' -count=1 && go test ./conversation/ -run TestGenerateTitle -count=1)
 (cd "$SRC/server" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -trimpath \
     -o "$REL/mattermost-ai/server/dist/plugin-linux-amd64" .)
 

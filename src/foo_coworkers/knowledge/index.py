@@ -38,10 +38,10 @@ from foo_coworkers.knowledge.connectors import Connector
 from foo_coworkers.knowledge.embed import Embedder
 from foo_coworkers.knowledge.ownership import PgOwnershipGraph
 from foo_coworkers.knowledge.signals import dispute_line
-from foo_coworkers.observability import tracing
 from foo_coworkers.knowledge.store import delete_documents
 from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.models import Chunk, Document, Link
+from foo_coworkers.observability import tracing
 from foo_coworkers.settings import KnowledgeSettings
 
 WORD = re.compile(r"[\w./-]+")
@@ -138,7 +138,9 @@ class PgKnowledgeIndex:
     # --- KnowledgeIndex -----------------------------------------------------------
 
     async def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
-        with tracing.span("search-index", as_type="retriever", input={"query": query, "limit": limit}) as span:
+        with tracing.span(
+            "search-index", as_type="retriever", input={"query": query, "limit": limit}
+        ) as span:
             hits = await self._ranked(query, ctx, scope, limit)
             span.update(output=[tracing.hit_view(hit) for hit in hits])
         return hits

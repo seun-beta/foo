@@ -8,6 +8,10 @@
 # Our code (D-68) runs as `app` and `worker` (one image, built from ./Dockerfile) and
 # publishes no port; `setup` and `register` are idempotent one-shot steps.
 
+# The project name, so a plain `docker compose ...` from this directory (named "working")
+# acts on the running stack instead of starting a second one beside it.
+name: takehome
+
 # What every container of ours shares: the image, the secrets, and the internal URLs.
 # Links people click keep the public localhost URLs from settings.yaml (D-68).
 x-foo-coworkers: &foo-coworkers

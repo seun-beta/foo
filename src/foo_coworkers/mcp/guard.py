@@ -10,7 +10,7 @@
    and sensitive data (D-61, D-62), and their links recorded for the citation check (D-60).
 6. One audit row per call (D-15): ok, refused or error.
 
-Each call with a trusted context is one ``tool`` span in the turn's Langfuse trace (D-72):
+Each call with a trusted context is one ``tool`` span in the turn's Langfuse trace (D-73):
 the arguments, the exact text the model got back, and refusals as warnings. Arguments are
 added only after the channel check, so nothing asked in a restricted channel is traced.
 """
@@ -174,9 +174,7 @@ class Guard:
         shown: list[SearchHit] = []
         held_back: list[str] = []
         dropped: list[str] = []
-        with tracing.span(
-            "filter-audience", as_type="guardrail", input=[hit.doc_id for hit in hits]
-        ) as span:
+        with tracing.span("filter-audience", as_type="guardrail", input=[hit.doc_id for hit in hits]) as span:
             for hit in hits:
                 if not call.coworker.scope.allows(hit.source, hit.container) or self._denylist.blocks(
                     hit.source, hit.container
@@ -211,16 +209,26 @@ class Guard:
         ) as span:
             for claim in claims:
                 evidence = tuple(
-                    [item for item in claim.evidence if await self._access.all_can_read(readers, item.visibility)]
+                    [
+                        item
+                        for item in claim.evidence
+                        if await self._access.all_can_read(readers, item.visibility)
+                    ]
                 )
                 held_back += len(claim.evidence) - len(evidence)
                 if evidence:
                     kept.append(replace(claim, evidence=evidence))
             span.update(
-                output={"shown": {claim.who: [item.url for item in claim.evidence] for claim in kept}, "held_back": held_back},
+                output={
+                    "shown": {claim.who: [item.url for item in claim.evidence] for claim in kept},
+                    "held_back": held_back,
+                },
                 metadata={"readers": len(readers)},
             )
-        shown = [replace(claim, evidence=await self._security.screen.evidence(claim.evidence)) for claim in kept]
+        # One screening pass over every claim's evidence, then back into its claims in order.
+        everything = tuple(item for claim in kept for item in claim.evidence)
+        screened = iter(await self._security.screen.evidence(everything))
+        shown = [replace(claim, evidence=tuple(next(screened) for _ in claim.evidence)) for claim in kept]
         call.links += [item.url for claim in kept for item in claim.evidence]
         return shown, held_back
 

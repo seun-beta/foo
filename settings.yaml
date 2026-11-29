@@ -20,10 +20,14 @@ redmine_url: http://localhost:3080
 redmine_api_url: http://localhost:3080
 langfuse_url: http://localhost:3001 # self-hosted Langfuse (D-23)
 
-# What our code sends to Langfuse (D-72).
+# What our code sends to Langfuse (D-73).
 tracing:
+  enabled: true # the test suite turns it off (tests/conftest.py)
   environment: development
   fastmcp_mode: propagation_only # continue the plugin's trace from _meta, open no fastmcp spans
+  # FastAPI's own request spans have no parent (the plugin sends no traceparent header), and a
+  # current span stops fastmcp from continuing the plugin's trace from _meta: keep them off.
+  fastapi_spans: false
   redacted: "[credential redacted]"
 
 # The knowledge layer (WS-1).
