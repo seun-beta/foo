@@ -1,6 +1,6 @@
 """Coworkers CLI. Scheduled reports also run every minute as a Celery beat task.
 
-python -m foo_coworkers.coworkers provision          create or update the agents from templates/
+python -m foo_coworkers.coworkers provision          create or update the agents: templates/ and the /coworker form's
 python -m foo_coworkers.coworkers scheduler --once   post due scheduled reports now
 """
 
@@ -12,7 +12,7 @@ from collections.abc import Callable, Coroutine
 from typing import Any
 
 from foo_coworkers import db
-from foo_coworkers.coworkers import templates
+from foo_coworkers.coworkers.form import all_templates
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.provision import Provisioner
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
@@ -28,8 +28,9 @@ async def provision() -> None:
     engine = db.engine(settings.db_url)
     mm = await Mattermost.login_admin(settings)
     try:
-        provisioner = await Provisioner.open(mm, DbCoworkerRegistry(db.sessions(engine)))
-        for template in templates.load_all(settings.coworkers.templates_dir):
+        sessions = db.sessions(engine)
+        provisioner = await Provisioner.open(mm, DbCoworkerRegistry(sessions))
+        for template in await all_templates(settings, sessions):
             done = await provisioner.provision(template)
             action = "created" if done.created else "updated"
             print(f"{action} {done.name}: agent {done.agent_id}, bot {done.bot_user_id}")

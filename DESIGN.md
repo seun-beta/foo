@@ -209,7 +209,7 @@ Proposed order (each step shows one part of the design):
 6. **Live sync.** Edit a BookStack page, ask again: the answer changes within seconds.
 7. **Security.** A post with an injected instruction is withheld (its link stays). A made-up link in a reply gets flagged in the thread.
 8. **Scheduled coworker.** The `@runbook-flagger` report; ask a follow-up in its thread.
-9. **Add a coworker.** Copy a template, set channels and scope, run `provision`, and use it.
+9. **Add a coworker.** As lee, type `/coworker`, start from `policy-helper`, pick the Finance book and project, submit, then DM the new coworker (D-71). The pickers only offer what lee can see. (Or copy a template file and run `provision`.)
 10. **Behind the scenes.** The audit table and a Langfuse trace for one of the questions above.
 
 Steps 1 to 7 are scripted in `uv run python -m evals.demo` (scenarios 1–6 ask the questions of steps 1, 3, 4 and 5; 7–9 are steps 6 and 7, each undoing its change, D-65). Step 6 edits the *Parental Leave Policy* page (20 → 22 weeks) and puts its text back.

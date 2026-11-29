@@ -88,6 +88,7 @@ uv run python -m evals.demo                      # from the host
 - Host CLIs (`knowledge search`, tests, `evals`) still work: foo-db and Redis stay published on 127.0.0.1, and `settings.yaml` has the localhost URLs.
 ```
 - Demo scenarios 7–9 change real data and undo it (D-65): 7 refuses to start unless BookStack page 6 says "20 weeks fully paid"; if a run is killed mid-way, put the page back by hand. A citation flag is a bot post in the reply's thread too: `evals.chat.wait_for_reply_post` only takes posts with the plugin's `llm_requester_user_id` prop.
+- **Form-made coworkers (D-71)** live in `coworkers.form_templates`; `form.all_templates` adds them after the file templates for `provision` and the scheduler. `/coworker` needs `scripts/register_command.py` once (writes `FOO_FORM__COMMAND_TOKEN` to `.env`; then `up -d` so the containers read it). Settings section `form`.
 - Re-posting this week's scheduler report: delete its row in `coworkers.scheduled_runs` first (the run key stops repeats by design).
 - Templates: `templates/<name>.yaml`, file name = agent username; the agent's instructions are in `prompts/coworkers/<name>.md` (`instructions_file:` in the template). Tool grants are keyed by the MCP server's **base URL** as registered in the plugin (`http://app:8790/knowledge/mcp`). Channel names (globs allowed) must match a real channel or `provision` fails.
 - `provision` needs foo-db created (`coworkers` schema) and the scheduler's target channel to exist (`ws3-scheduler-test`, team `foo`).

@@ -85,6 +85,8 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-68 | Our app and worker as Compose services with no published port; two base URLs per system (calls vs links) | Proposed (round 4; containers decided in the brief) |
 | D-69 | Flower for Celery, from our image, on 127.0.0.1 with basic auth | Proposed (round 4; Flower decided in the brief) |
 | D-70 | Every secret in one `.env` | Accepted (user's call, 2026-11-29) |
+| D-71 | `/coworker` slash command: a team creates a coworker from a template in a Mattermost form | Proposed (round 4; scope of the form decided in the brief) |
+| D-72 | Tracing: one Langfuse trace per turn (plugin trace context in `_meta`), spans for our tools, guard, classifier and Celery tasks, credentials masked | Proposed (in progress) |
 
 ---
 
@@ -688,3 +690,15 @@ Our MCP servers:
 **Gave up:** every container that reads the file sees every secret: Langfuse's services get our admin passwords, and ours get Langfuse's database passwords. Before, each side only got its own file.
 **Production:** a secrets manager, with each service given only its own secrets.
 **Trade-off:** T-70.
+
+## D-71 The `/coworker` slash command and form
+**Status:** Proposed (round 4). Decided in the brief (2026-11-28): create only, form-made coworkers in the database (the four starting templates stay in git), the requester owns it, no admin approval step yet, restricted resources can never be picked. The rest is this round's choice.
+**Flow:** a custom slash command `/coworker` in team `foo` (`scripts/register_command.py`, idempotent; Mattermost makes the command's token, which the script writes to `.env` as `FOO_FORM__COMMAND_TOKEN`) → `POST /coworker/command` on the app checks the token and opens an interactive dialog (`/actions/dialogs/open`) for the person who typed it → `POST /coworker/dialog` gets the submission → field errors go back to the dialog, or the app runs the same `Provisioner.provision` as the CLI, stores the picks in `coworkers.form_templates` and tells the user in an ephemeral post (`coworkers/form.py`).
+- **Fields:** base template (the file templates without a schedule), username, display name, and four multi-select pickers: where it can be used, wiki books, Redmine projects, channels to search. **The pickers are filled from our index with only the containers the requester can read** (documents whose `visibility` overlaps their principals), minus the denylist. Left empty: usable in DMs and every channel except the restricted ones (`block` with the denylist; an `allow` agent can't be DMed, see `mattermost-agents`), and the whole source for a scope picker.
+- **Checked again on submit:** the username format and that no Mattermost user has it (Mattermost answers 400, not 404, for a name it would never allow, so the lookup only runs for a valid name); every pick visible to the requester and not denylisted; a known base.
+- **The submission is ours:** dialog submissions carry no command token, so the dialog's `state` is an HMAC of the user id under the command token, checked on submit.
+- **Like a file template afterwards:** `form.all_templates` (file templates, then the form rows built on their base: its instructions, model, tools and sources, with the form's name, owner, channels and scope) feeds `provision` and the scheduler; `provision` writes the registry the guard reads.
+**Verified (2026-11-29, scripted as `lee.kowalski`: `/commands/execute`, the dialog caught on lee's websocket, `/actions/dialogs/submit` as the webapp does):** the dialog lists 8 books (not People Ops Confidential), 6 projects, 291 channels; a bad submission gets five field errors (name, display name, the restricted book, project and channel); a valid one creates `@expense-helper` (owner lee, scope Company Policies + Finance books, Finance project) and a DM gets a cited answer through the guard (`search_knowledge` audited `ok`); the same name again is refused. Not checked: how the webapp draws the multi-selects (the server keeps `multiselect` and the webapp code reads it, but no one looked at the form in a browser).
+**Limits:** create only; the citation listener only watches the new bot after an app restart (D-60); the command lives in one team (`form.team`); a form-made coworker gets its base's instructions word for word (e.g. "You are Policy Helper").
+**Production:** an approval step (the owner's manager or an admin approves before `provision`), edit and delete from the form, per-team templates, and an instructions field reviewed like code.
+**Trade-off:** T-71.

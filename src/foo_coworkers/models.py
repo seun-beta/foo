@@ -226,6 +226,24 @@ class Coworker(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
+class FormTemplate(Base):
+    """A coworker a team made with the ``/coworker`` form (D-71): a base file template plus
+    the picks. ``provision`` turns it into a template like the files in ``templates/``."""
+
+    __tablename__ = "form_templates"
+    __table_args__ = {"schema": "coworkers"}
+
+    name: Mapped[str] = mapped_column(primary_key=True)  # also the agent's bot username
+    base: Mapped[str]  # the file template it starts from (instructions, model, tools, sources)
+    display_name: Mapped[str]
+    owner: Mapped[str]  # the person who filled in the form (D-15)
+    channels: Mapped[list[str]]  # where it can be used; empty: anywhere but restricted channels
+    spaces: Mapped[list[str]]  # BookStack book slugs it may search; empty: the whole source
+    projects: Mapped[list[str]]  # Redmine project identifiers
+    scope_channels: Mapped[list[str]]  # Mattermost channels it may search
+    created_at: Mapped[datetime] = now_default()
+
+
 class ScheduledRun(Base):
     """One scheduled report. The key stops a retry or a second scheduler from posting the
     same period's report twice."""

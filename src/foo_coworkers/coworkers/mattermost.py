@@ -30,14 +30,21 @@ class Mattermost:
 
     @classmethod
     async def login(cls, settings: Settings, username: str, password: str) -> Mattermost:
-        timeout = settings.coworkers.mattermost_timeout
+        section = settings.coworkers
+        return await cls.login_at(
+            settings.mm_api_url, username, password, timeout=section.mattermost_timeout, error_chars=section.error_chars
+        )
+
+    @classmethod
+    async def login_at(
+        cls, base_url: str, username: str, password: str, *, timeout: float, error_chars: int
+    ) -> Mattermost:
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
-                f"{settings.mm_api_url}/api/v4/users/login", json={"login_id": username, "password": password}
+                f"{base_url}/api/v4/users/login", json={"login_id": username, "password": password}
             )
         response.raise_for_status()
-        token = response.headers["Token"]
-        return cls(settings.mm_api_url, token, timeout=timeout, error_chars=settings.coworkers.error_chars)
+        return cls(base_url, response.headers["Token"], timeout=timeout, error_chars=error_chars)
 
     @classmethod
     async def login_admin(cls, settings: Settings) -> Mattermost:
@@ -89,6 +96,13 @@ class Mattermost:
         with no team, and a channel member must be a team member. Idempotent."""
         await self.api("POST", f"/teams/{team_id}/members", {"team_id": team_id, "user_id": user_id})
         await self.api("POST", f"/channels/{channel_id}/members", {"user_id": user_id})
+
+    async def user_exists(self, username: str) -> bool:
+        response = await self.http.get(f"/api/v4/users/username/{username}")
+        if response.status_code == 404:
+            return False
+        response.raise_for_status()
+        return True
 
     async def user_id(self, username: str) -> str:
         return str((await self.api("GET", f"/users/username/{username}"))["id"])

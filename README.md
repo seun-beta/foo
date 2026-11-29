@@ -120,6 +120,14 @@ uv run python -m foo_coworkers.knowledge who-owns billing --as ada.ali
 
 ## Add a coworker for your team
 
+### From Mattermost: `/coworker`
+
+Type `/coworker` in any channel of the Foo Corp team. A form opens: pick a template to start from (its instructions, model and tools), a username and display name, where it can be used (empty: DMs and every channel except restricted ones) and what it may search: wiki books, Redmine projects and channels. The pickers only list what you can see yourself; restricted channels, books and projects never appear and are refused if sent anyway. You become the owner. The new coworker answers DMs at once; its picks are stored in our database (`coworkers.form_templates`), so later `provision` runs keep it. For now the form only creates (no edit or delete) and needs no admin approval (D-71). Restart the app afterwards so the citation check watches its replies.
+
+One-off setup: `uv run python scripts/register_command.py` (on the host) registers the command and writes its token to `.env` as `FOO_FORM__COMMAND_TOKEN`; then `docker compose -p takehome up -d` so the app reads it.
+
+### From a template file
+
 A coworker is one YAML file in [templates/](templates/) plus one instructions file in [prompts/coworkers/](prompts/coworkers/). Start from the closest existing one:
 
 | Template | Good starting point for |

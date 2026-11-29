@@ -73,6 +73,14 @@ Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... -
 - **Agent bots have no team.** Before adding one to a channel: `POST /teams/{team_id}/members {"team_id","user_id"}` (otherwise 404 `app.team.get_member.missing.app_error`).
 - **OpenTelemetry:** `telemetryOutput` `off|logs|otlp`; `otlp` sends OTLP/**gRPC**, insecure, no headers, to `openTelemetryEndpoint` (host:port). Langfuse needs OTLP/HTTP with Basic auth, so it goes through the collector in `docker-compose.langfuse.yml`: set `telemetryOutput: "otlp"`, `openTelemetryEndpoint: "host.docker.internal:4317"` (set 2026-11-28). Spans use `agents.*` attributes (model, tokens, tool, MCP server, user, channel, post), **no prompt or response text**, and a turn is split over several traces.
 
+## Slash command and interactive dialog (D-71, verified 2026-11-29)
+- `/coworker`: custom command in team `foo` (`scripts/register_command.py`; `GET /commands?team_id=&custom_only=true`, `POST`/`PUT /commands/{id}`). Mattermost makes the token at creation; the script keeps it in `.env` (`FOO_FORM__COMMAND_TOKEN`). The command `POST`s form-encoded (`token, user_id, team_id, channel_id, trigger_id, ...`) to `http://app:8790/coworker/command` (needs `app` in `AllowedUntrustedInternalConnections`). `EnableCommands` was already on.
+- Open a dialog with the admin token: `POST /actions/dialogs/open {trigger_id, url, dialog}` (the trigger id is short-lived). The webapp gets it as websocket event `open_dialog` (`data.dialog` is a JSON string with `url` and `dialog`).
+- Submissions arrive as JSON `{type: "dialog_submission", callback_id, state, user_id, channel_id, team_id, submission, cancelled}`, **without the command token**: sign `state` yourself. Answer `{}` to close, `{"errors": {field: message}}` for field errors; a 500 shows "Action integration error" (the API caller gets a 502).
+- `select` elements take `multiselect: true` in 12.1 (the server keeps the field; the webapp code turns it into a multi-select and sends a list). Not looked at in a browser.
+- Script the whole flow as a user: `POST /commands/execute {channel_id, command: "/coworker"}`, read `open_dialog` from that user's websocket, then `POST /actions/dialogs/submit {url, callback_id, state, user_id, channel_id, team_id, submission}` (what the webapp sends). `/tmp`-style scripts for this live outside the repo; see D-71 for what was checked.
+- `GET /users/username/<name>` is **400** (not 404) for a name Mattermost would never allow (`X`).
+
 ## Known gaps (why we still build things)
 No knowledge beyond Mattermost posts; approval isn't per coworker; **no channel context to remote MCP servers in the stock build** (our patch adds it, D-27); channel tool-calling is off by default; no scheduled or content triggers; templates lose access and model on export.
 

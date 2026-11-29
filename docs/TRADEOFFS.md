@@ -276,7 +276,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Chose / over:** YAML templates and an idempotent provisioner **over** clicking agents together in the System Console or the plugin's export/import JSON.
 - **Gained:** reviewable, versioned coworkers (scope, owner, tool grants together), reproducible after a reset, and the registry the MCP servers need for scope.
 - **Gave up:** console edits are overwritten on the next run; self-service team setup still needs a PR or an admin.
-- **Revisit when:** ~300 teams self-serve: a small "create coworker from template" form that writes the template and runs `provision` with approval (D-15).
+- **Revisit when:** ~300 teams self-serve: a small "create coworker from template" form that writes the template and runs `provision` with approval (D-15). Built without the approval step: `/coworker` (D-71, T-71).
 
 ### T-43 Short-lived bot tokens for scheduled posts 🟡 (D-43)
 - **Chose / over:** mint, post, revoke per run **over** storing a long-lived token per coworker bot.
@@ -447,6 +447,12 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gained:** one file to create, copy into a worktree, back up and `chmod 600`; no duplicated BookStack token.
 - **Gave up:** least privilege between containers: each one that reads it gets every secret.
 - **Revisit when:** anything beyond one developer machine: per-service secrets from a vault or Docker secrets.
+
+### T-71 Self-service form, no approval 🟡 (D-71)
+- **Chose / over:** a Mattermost form that provisions at once **over** a form that opens a pull request, or admin approval first.
+- **Gained:** a team makes a coworker in a minute without git; it can't reach more than its creator can see, and the guard still applies requester, channel and denylist on every call.
+- **Gave up:** no review of who creates what (only the owner on record and the audit log); coworkers from the form aren't in git; nothing to edit or delete them yet.
+- **Revisit when:** more than a few teams use it: an approval step and edit/delete, and a cap per team.
 
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).

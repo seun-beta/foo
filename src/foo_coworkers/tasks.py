@@ -19,7 +19,8 @@ from celery.utils.time import get_exponential_backoff_interval
 
 from foo_coworkers import db
 from foo_coworkers.celery_app import CATCH_UP_TASK, CRAWL_TASK, SCHEDULER_TASK, SYNC_ITEM_TASK, celery_app
-from foo_coworkers.coworkers import scheduler, templates
+from foo_coworkers.coworkers import scheduler
+from foo_coworkers.coworkers.form import all_templates
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.knowledge.connectors import Connectors
 from foo_coworkers.knowledge.crawl import crawl as crawl_index
@@ -75,7 +76,7 @@ async def post_due_reports(services: Services) -> list[str]:
         async with db.session_scope(services.sessions) as session:
             knowledge = services.knowledge.knowledge(session)
             posted = await scheduler.run_due(
-                templates.load_all(settings.coworkers.templates_dir),
+                await all_templates(settings, services.sessions),
                 index=knowledge.index,
                 access=knowledge.access,
                 registry=services.registry(),

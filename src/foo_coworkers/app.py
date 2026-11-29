@@ -9,6 +9,7 @@ Run one uvicorn worker: each worker would start its own listeners.
     /knowledge/mcp   foo-knowledge (search, conflicts, documents, ownership, routing)
     /redmine/mcp     foo-redmine (create_ticket)
     /hooks/{source}  Gitea, BookStack and Redmine webhooks
+    /coworker/...    the /coworker slash command and its form (D-71)
     /health
 """
 
@@ -22,6 +23,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from foo_coworkers.coworkers import form
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.mcp import knowledge_server, redmine_server
 from foo_coworkers.security import listener
@@ -61,7 +63,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
             asyncio.create_task(citation_listener(services, admin)),
         ]
         try:
-            yield {"services": services}
+            yield {"services": services, "admin": admin}
         finally:
             for task in listeners:
                 task.cancel()
@@ -75,6 +77,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per API call ot
 
 app = FastAPI(title="Foo coworkers", lifespan=lifespan)
 app.include_router(receiver.router)
+app.include_router(form.router)
 app.mount("/knowledge", KNOWLEDGE_MCP)
 app.mount("/redmine", REDMINE_MCP)
 

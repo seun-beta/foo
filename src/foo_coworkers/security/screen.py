@@ -32,6 +32,7 @@ import httpx
 from sqlalchemy.dialects.postgresql import insert
 
 from foo_coworkers.contracts import Evidence, SearchHit
+from foo_coworkers.credentials import CREDENTIAL_PATTERNS
 from foo_coworkers.db import Sessions
 from foo_coworkers.models import Classification
 from foo_coworkers.security.texts import CLASSIFIER_SYSTEM, CLASSIFIER_USER, MESSAGES
@@ -63,20 +64,6 @@ INJECTION_PATTERNS = (
     # hidden markup: HTML comments, zero-width and bidi characters, Unicode tag characters
     re.compile(r"<!--|display\s*:\s*none|[​-‏‪-‮⁠-⁤⁦-⁩﻿]"),
     re.compile(r"[\U000e0000-\U000e007f]"),
-)
-
-CREDENTIAL_PATTERNS = (
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),  # AWS access key id
-    re.compile(r"\b(ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}"),  # GitHub tokens
-    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"),  # OpenAI-style secret keys
-    re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),  # Slack tokens
-    # "password: hunter2x9", "api_key = 'abc123def'": a value with letters and digits
-    re.compile(
-        r"\b(password|passwd|pwd|secret|api[_ -]?key|token)\b\s*[:=]\s*[\"']?"
-        r"(?=[^\s\"']*\d)(?=[^\s\"']*[A-Za-z])[^\s\"'<>]{8,}",
-        re.IGNORECASE,
-    ),
 )
 
 REVIEW_HINTS = re.compile(

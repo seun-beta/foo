@@ -20,6 +20,12 @@ redmine_url: http://localhost:3080
 redmine_api_url: http://localhost:3080
 langfuse_url: http://localhost:3001 # self-hosted Langfuse (D-23)
 
+# What our code sends to Langfuse (D-72).
+tracing:
+  environment: development
+  fastmcp_mode: propagation_only # continue the plugin's trace from _meta, open no fastmcp spans
+  redacted: "[credential redacted]"
+
 # The knowledge layer (WS-1).
 knowledge:
   embedding_model: BAAI/bge-small-en-v1.5 # local fastembed model; 384 dimensions (migration 1xx)
@@ -79,6 +85,14 @@ coworkers:
   poll_seconds: 60 # the scheduler looks for due reports this often
   mattermost_timeout: 30 # seconds
   error_chars: 300 # how much of a failed Mattermost response goes into the error
+
+# The /coworker slash command and its form (D-71). The command's token is a secret:
+# FOO_FORM__COMMAND_TOKEN in .env, written by scripts/register_command.py.
+form:
+  trigger: coworker # /coworker
+  team: foo # the Mattermost team the command is registered in
+  name_max_chars: 22 # Mattermost's limit for a username (the bot's)
+  display_name_max_chars: 64
 
 # Evals and the demo.
 evals:

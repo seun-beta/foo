@@ -1,3 +1,86 @@
+diff --git a/mcp/client.go b/mcp/client.go
+index 75a35df..0ada3d4 100644
+--- a/mcp/client.go
++++ b/mcp/client.go
+@@ -19,7 +19,9 @@ import (
+ 	"github.com/mattermost/mattermost-plugin-agents/v2/telemetry"
+ 	"github.com/mattermost/mattermost/server/public/pluginapi"
+ 	"github.com/modelcontextprotocol/go-sdk/mcp"
++	"go.opentelemetry.io/otel"
+ 	"go.opentelemetry.io/otel/codes"
++	"go.opentelemetry.io/otel/propagation"
+ 	"go.opentelemetry.io/otel/trace"
+ )
+ 
+@@ -632,6 +634,23 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
+ 	return c.CallToolWithMetadata(ctx, toolName, args, nil)
+ }
+ 
++// withTraceContext adds the current span's W3C trace context (traceparent, tracestate)
++// to tool-call metadata, so the MCP server can make its spans children of this call.
++// Metadata is returned unchanged when there is no span to propagate (telemetry off).
++func withTraceContext(ctx context.Context, metadata map[string]any) map[string]any {
++	carrier := propagation.MapCarrier{}
++	otel.GetTextMapPropagator().Inject(ctx, carrier)
++	if len(carrier) == 0 {
++		return metadata
++	}
++	withContext := make(map[string]any, len(metadata)+len(carrier))
++	maps.Copy(withContext, metadata)
++	for key, value := range carrier {
++		withContext[key] = value
++	}
++	return withContext
++}
++
+ // CallToolWithMetadata calls a tool on this MCP server with optional metadata
+ func (c *Client) CallToolWithMetadata(ctx context.Context, toolName string, args map[string]any, metadata map[string]any) (string, error) {
+ 	ctx, span := telemetry.Tracer().Start(ctx, "mcp call tool",
+@@ -641,6 +660,7 @@ func (c *Client) CallToolWithMetadata(ctx context.Context, toolName string, args
+ 		),
+ 	)
+ 	defer span.End()
++	metadata = withTraceContext(ctx, metadata)
+ 
+ 	if c.session == nil {
+ 		err := fmt.Errorf("MCP client not connected")
+diff --git a/mcp/trace_context_test.go b/mcp/trace_context_test.go
+new file mode 100644
+index 0000000..cb7c03d
+--- /dev/null
++++ b/mcp/trace_context_test.go
+@@ -0,0 +1,31 @@
++package mcp
++
++import (
++	"context"
++	"fmt"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++	"go.opentelemetry.io/otel"
++	"go.opentelemetry.io/otel/propagation"
++	sdktrace "go.opentelemetry.io/otel/sdk/trace"
++)
++
++func TestWithTraceContext(t *testing.T) {
++	previous := otel.GetTextMapPropagator()
++	otel.SetTextMapPropagator(propagation.TraceContext{})
++	defer otel.SetTextMapPropagator(previous)
++
++	ctx, span := sdktrace.NewTracerProvider().Tracer("test").Start(context.Background(), "mcp call tool")
++	defer span.End()
++	sc := span.SpanContext()
++
++	meta := withTraceContext(ctx, map[string]any{MetaKeyBotUserID: "bot-user-id"})
++	require.Equal(t, "bot-user-id", meta[MetaKeyBotUserID])
++	require.Equal(t, fmt.Sprintf("00-%s-%s-01", sc.TraceID(), sc.SpanID()), meta["traceparent"])
++
++	// No span (telemetry off): metadata unchanged, nil stays nil.
++	plain := map[string]any{MetaKeyBotUserID: "bot-user-id"}
++	require.Equal(t, plain, withTraceContext(context.Background(), plain))
++	require.Nil(t, withTraceContext(context.Background(), nil))
++}
 diff --git a/mcp/user_clients.go b/mcp/user_clients.go
 index 5a77363..2c50ab4 100644
 --- a/mcp/user_clients.go

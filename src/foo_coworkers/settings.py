@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from pydantic_settings import (
@@ -109,6 +109,26 @@ class CoworkersSettings(Section):
     poll_seconds: int
     mattermost_timeout: float
     error_chars: int
+
+
+class FormSettings(Section):
+    """The ``/coworker`` slash command and its form (D-71). ``command_token`` is the token
+    Mattermost made for the command (``scripts/register_command.py`` writes it to ``.env``)."""
+
+    trigger: str
+    team: str
+    name_max_chars: int
+    display_name_max_chars: int
+    # secret
+    command_token: str
+
+
+class TracingSettings(Section):
+    """What our code sends to Langfuse (D-23, D-41, D-72)."""
+
+    environment: str  # Langfuse's environment filter: keeps test and demo traces apart
+    fastmcp_mode: Literal["native", "propagation_only", "off"]  # fastmcp.settings.telemetry_mode
+    redacted: str  # replaces a credential in anything traced
 
 
 class EvalsSettings(Section):
@@ -237,7 +257,9 @@ class Settings(BaseSettings):
     ownership: OwnershipSettings
     mcp: McpSettings
     coworkers: CoworkersSettings
+    form: FormSettings
     evals: EvalsSettings
+    tracing: TracingSettings
     sync: SyncSettings
     security: SecuritySettings
     denylist: Denylist  # restricted resources (D-05), see denylist.py
