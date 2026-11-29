@@ -5,10 +5,11 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.db import Sessions
 from foo_coworkers.models import CitationCheck, ReturnedLink
 from foo_coworkers.security.citations import Reply, ReturnedLinks, links_in, unreturned
-from foo_coworkers.security.listener import FLAG_PROP, REQUESTER_PROP, CitationChecker, reply_in
+from foo_coworkers.security.listener import FLAG_PROP, REQUESTER_PROP, AdminReader, CitationChecker, reply_in
 
 BOT, LEE, CHANNEL = "bot", "lee", "dm"
 WIKI = "http://localhost:6875/books/it/page/vpn"
@@ -89,7 +90,7 @@ async def test_reply_in_skips_what_is_not_an_llm_reply() -> None:
 class FakeReader:
     messages: list[str] = field(default_factory=list)
 
-    async def human_messages(self, root_id: str) -> list[str]:
+    async def given_messages(self, root_id: str) -> list[str]:
         return self.messages
 
     async def username(self, user_id: str) -> str:
@@ -138,3 +139,28 @@ async def test_checker_accepts_links_from_the_coworkers_instructions(sessions: S
     checker = CitationChecker(links(sessions), FakeReader(), poster, {BOT: [form]})
     assert await checker.handle(BOT, event(f"File a ticket: {form}")) == []
     assert poster.posted == []
+
+
+class ThreadAdmin(Mattermost):
+    """GET /posts/<root>/thread with a person's post, a scheduled report, an earlier LLM
+    reply and one of our flags."""
+
+    def __init__(self) -> None:
+        pass
+
+    async def api(self, method: str, path: str, body: Any = None) -> Any:
+        posts = [
+            {"message": "see http://people.example/a", "props": {}},
+            {"message": "report http://report.example/b", "props": {"from_bot": "true"}},
+            {"message": "reply http://made-up.example/c", "props": {REQUESTER_PROP: LEE}},
+            {"message": "flag http://made-up.example/c", "props": {FLAG_PROP: True}},
+        ]
+        return {"posts": {str(index): post for index, post in enumerate(posts)}}
+
+
+async def test_people_and_scheduled_reports_give_links_llm_replies_and_flags_dont() -> None:
+    messages = await AdminReader(ThreadAdmin()).given_messages("root")
+    assert [link for message in messages for link in links_in(message)] == [
+        "http://people.example/a",
+        "http://report.example/b",
+    ]

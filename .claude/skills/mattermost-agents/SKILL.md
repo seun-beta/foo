@@ -10,11 +10,9 @@ Plugin id `mattermost-ai`, **v2.9.0, running our patched build `2.9.0+foo.1`** (
 ## Current state (end of session 2, 2026-11-28)
 - LLM service `OpenAI` (type `openai`, id `ehzxathfgtysijwddywmqbj5uo`, default model `gpt-5.4-nano`, Responses API on). Key came from the gitignored `.env` (`OPENAI_API_KEY`; every secret lives there, D-70). Use cheap models for tests.
 - **Plugin build `2.9.0+foo.1`** (patched, D-27). Rebuild/reinstall: `plugin-patch/build.sh && plugin-patch/install.sh`.
-- MCP server entry `d19-stub` → `http://host.docker.internal:8787/mcp` is a leftover from the D-19/D-27 spike: the spike code is removed and nothing listens there. Remove the entry in the hand-in cleanup.
-- Agent `@d19-probe` (id `rnih6gcfnjbfxnpxfmjdf1bm9o`, bot user `b5ryh86cfjnwf83bj7do9tgtwy`, `gpt-5.4-nano`), granted only `whereami`.
+- The D-19/D-27 spike's leftovers (MCP entry `d19-stub`, agents `@d19-probe` and `@ws2-probe`, channel `d19-identity-test`) were removed in the round 4 hand-in cleanup (2026-11-29). `uv run python scripts/check_leftovers.py` lists anything left over (exit 1 if so).
 - `enableChannelMentionToolCalling: true` (needed for channel tool tests).
-- Test channel `d19-identity-test` (team `foo`, created by lee.kowalski; archive when done).
-- **WS-2 (2026-11-28):** MCP servers `foo-knowledge` (id `yrkrxgt5a7fn7fdtfffoi96uoo`, `http://host.docker.internal:8790/knowledge/mcp` (was `:8790/mcp` before D-64; `foo-redmine` is now `:8790/redmine/mcp`)) and `foo-redmine` (id `pt7uckboobfxmmgmjrpnd1t5he`, `:8791/mcp`), both with the `X-Foo-Mcp-Key` shared-secret header; registered by `scripts/register_mcp.py`. Test agent `@ws2-probe` (id `pugdifbtzjggdpysmx9szxgcny`, bot user `j7st64k1m7nm5n47dc6xst861w`, `gpt-5.4-nano`, all channels and users), granted the five foo-knowledge tools and `create_ticket`.
+- **WS-2 (2026-11-28):** MCP servers `foo-knowledge` (id `yrkrxgt5a7fn7fdtfffoi96uoo`, `http://host.docker.internal:8790/knowledge/mcp` (was `:8790/mcp` before D-64; `foo-redmine` is now `:8790/redmine/mcp`)) and `foo-redmine` (id `pt7uckboobfxmmgmjrpnd1t5he`, `:8791/mcp`), both with the `X-Foo-Mcp-Key` shared-secret header; registered by `scripts/register_mcp.py`. (The test agent `@ws2-probe` was removed in the round 4 cleanup.)
 - Mattermost `ServiceSettings.AllowedUntrustedInternalConnections = "app"` (was `host.docker.internal` until round 4, empty before D-19). Our MCP servers are now `http://app:8790/knowledge/mcp` and `/redmine/mcp` (D-68). `EnableOAuthServiceProvider = true` (Mattermost can be the OAuth IdP for our MCP servers). `EnableBotAccountCreation` and `EnableUserAccessTokens` are false, and the plugin needs neither.
 
 ## API (verified)

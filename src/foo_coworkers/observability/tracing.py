@@ -32,7 +32,7 @@ from typing import Any, Literal
 
 from langfuse import Langfuse, propagate_attributes
 
-from foo_coworkers.contracts import CallContext
+from foo_coworkers.contracts import CallContext, OwnerClaim, SearchHit
 from foo_coworkers.credentials import redact
 from foo_coworkers.settings import get_settings
 
@@ -99,6 +99,26 @@ def _context_metadata(ctx: CallContext) -> dict[str, str]:
         "channel_id": ctx.channel_id,
         "channel_type": ctx.channel_type,
         "bot_user_id": ctx.bot_user_id,
+    }
+
+
+def hit_view(hit: SearchHit) -> dict[str, Any]:
+    """A search result as a retriever span shows it: what ranked where, and why."""
+    return {
+        "doc_id": hit.doc_id,
+        "title": hit.title,
+        "score": round(hit.score, 4),
+        "stale": hit.stale,
+        "conflicts_with": list(hit.conflicts_with),
+    }
+
+
+def claim_view(claim: OwnerClaim) -> dict[str, Any]:
+    return {
+        "who": claim.who,
+        "confidence": round(claim.confidence, 3),
+        "stale": claim.stale,
+        "evidence": [item.url for item in claim.evidence],
     }
 
 

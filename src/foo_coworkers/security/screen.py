@@ -35,6 +35,7 @@ from foo_coworkers.contracts import Evidence, SearchHit
 from foo_coworkers.credentials import CREDENTIAL_PATTERNS
 from foo_coworkers.db import Sessions
 from foo_coworkers.models import Classification
+from foo_coworkers.observability import tracing
 from foo_coworkers.security.texts import CLASSIFIER_SYSTEM, CLASSIFIER_USER, MESSAGES
 from foo_coworkers.settings import SecuritySettings
 
@@ -159,12 +160,24 @@ class Classifier:
                 {"role": "user", "content": CLASSIFIER_USER.format(title=title, text=text)},
             ],
         }
-        response = await self._client.post(self._url, json=body)
-        response.raise_for_status()
-        result = response.json()
-        self.calls += 1
-        self.tokens.update({name: result["usage"][name] for name in TOKEN_KINDS})
-        answer = json.loads(result["choices"][0]["message"]["content"])
+        with tracing.span(
+            "classify-text",
+            as_type="generation",
+            model=self._model,
+            input=body["messages"],
+            metadata={"reasoning_effort": self._effort},
+        ) as span:
+            response = await self._client.post(self._url, json=body)
+            response.raise_for_status()
+            result = response.json()
+            self.calls += 1
+            usage = {name: result["usage"][name] for name in TOKEN_KINDS}
+            self.tokens.update(usage)
+            answer = json.loads(result["choices"][0]["message"]["content"])
+            span.update(
+                output=answer,
+                usage_details={"input": usage["prompt_tokens"], "output": usage["completion_tokens"]},
+            )
         return Verdict(answer["injection"], answer["sensitive"], answer["reason"], "classifier")
 
 
@@ -230,11 +243,17 @@ class ContentScreen:
 
     async def hits(self, hits: list[SearchHit]) -> list[SearchHit]:
         """The hits, with each flagged one's title and text replaced by a note."""
-        return await self._each(self._screen_hit, hits)
+        with tracing.span("screen-content", as_type="guardrail", input=[hit.doc_id for hit in hits]) as span:
+            screened = await self._each(self._screen_hit, hits)
+            span.update(output={"withheld": withheld([hit.doc_id for hit in hits], hits, screened)})
+        return screened
 
     async def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]:
         """Ownership evidence, with each flagged item's ``detail`` replaced by a note."""
-        return tuple(await self._each(self._screen_evidence, list(items)))
+        with tracing.span("screen-content", as_type="guardrail", input=[item.url for item in items]) as span:
+            screened = await self._each(self._screen_evidence, list(items))
+            span.update(output={"withheld": withheld([item.url for item in items], list(items), screened)})
+        return tuple(screened)
 
     async def _each[Item](self, screen: Callable[[Item], Awaitable[Item]], items: list[Item]) -> list[Item]:
         """``screen`` every item, at most ``workers`` at a time."""
@@ -259,6 +278,11 @@ class ContentScreen:
             return item
         log.warning("withheld evidence %s (%s): %s", item.url, verdict.flag, verdict.reason)
         return replace(item, detail=withheld_text(verdict))
+
+
+def withheld[Item](keys: list[str], before: list[Item], after: list[Item]) -> list[str]:
+    """The keys of the items the screen replaced (a flagged item comes back as a new object)."""
+    return [key for key, old, new in zip(keys, before, after, strict=True) if new is not old]
 
 
 def withheld_text(verdict: Verdict) -> str:

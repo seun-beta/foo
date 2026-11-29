@@ -454,6 +454,12 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** no review of who creates what (only the owner on record and the audit log); coworkers from the form aren't in git; nothing to edit or delete them yet.
 - **Revisit when:** more than a few teams use it: an approval step and edit/delete, and a cap per team.
 
+### T-72 The thread's non-LLM posts vouch for links 🟡 (D-72)
+- **Chose / over:** trusting links in people's and the scheduler's posts **over** recording the report's links as "returned" when it is posted.
+- **Gained:** follow-ups in a report thread aren't flagged for repeating the report; one rule, no new table rows.
+- **Gave up:** a post by another integration in the thread can bring links the check then accepts.
+- **Revisit when:** other bots post in coworker threads: record the scheduler's links in `security.returned_links` instead, and go back to people-only.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).

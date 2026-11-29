@@ -21,6 +21,7 @@ from foo_coworkers.knowledge import ownership, signals, store
 from foo_coworkers.knowledge.connectors import Connectors
 from foo_coworkers.knowledge.embed import Embedder
 from foo_coworkers.knowledge.model import Doc
+from foo_coworkers.observability import tracing
 from foo_coworkers.services import Services
 
 log = logging.getLogger(__name__)
@@ -129,13 +130,17 @@ def is_temporary(error: Exception) -> bool:
 
 async def sync_item(services: Services, source: str, item_type: str, item_id: str) -> None:
     connectors = Connectors(services.knowledge.clients)
-    async with services.sessions() as session, session.begin():
-        await store.lock(session, f"{source}|{item_type}|{item_id}")
-        await HANDLERS[(source, item_type)](Work(session, connectors, services.knowledge.embedder), item_id)
-    settings = services.settings
-    async with services.sessions() as session, session.begin():
-        await store.lock(session, store.DERIVED_LOCK)
-        now = datetime.now(UTC)
-        await signals.refresh(session, now, settings.knowledge)
-        await ownership.rebuild(session, now, settings.ownership)
+    item = {"source": source, "item_type": item_type, "item_id": item_id}
+    with tracing.span("sync-item", input=item):
+        with tracing.span("update-index", input=item):
+            async with services.sessions() as session, session.begin():
+                await store.lock(session, f"{source}|{item_type}|{item_id}")
+                await HANDLERS[(source, item_type)](Work(session, connectors, services.knowledge.embedder), item_id)
+        settings = services.settings
+        with tracing.span("refresh-signals-and-ownership"):
+            async with services.sessions() as session, session.begin():
+                await store.lock(session, store.DERIVED_LOCK)
+                now = datetime.now(UTC)
+                await signals.refresh(session, now, settings.knowledge)
+                await ownership.rebuild(session, now, settings.ownership)
     log.info("synced %s %s %s", source, item_type, item_id)

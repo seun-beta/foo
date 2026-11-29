@@ -36,6 +36,7 @@ from foo_coworkers.contracts import CallContext, Evidence, EvidenceKind, OwnerCl
 from foo_coworkers.knowledge.access import principals_of
 from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.models import Document, Group, OwnershipEvidence
+from foo_coworkers.observability import tracing
 from foo_coworkers.settings import OwnershipSettings
 
 OWNED_BY = re.compile(r"owned by\s+\**@?([\w./-]+?)\**[\s.]", re.IGNORECASE)
@@ -354,6 +355,12 @@ class PgOwnershipGraph:
     async def who_owns(self, entity: str, *, ctx: CallContext) -> list[OwnerClaim]:
         """Claims, best first: every team claim, then at most ``max_person_claims`` people
         who work on the entity (from ticket assignment)."""
+        with tracing.span("find-owners", as_type="retriever", input={"entity": entity}) as span:
+            claims = await self._claims(entity, ctx)
+            span.update(output=[tracing.claim_view(claim) for claim in claims])
+        return claims
+
+    async def _claims(self, entity: str, ctx: CallContext) -> list[OwnerClaim]:
         resolved = await self.resolve(entity)
         if resolved is None:
             return []

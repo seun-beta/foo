@@ -86,6 +86,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-69 | Flower for Celery, from our image, on 127.0.0.1 with basic auth | Proposed (round 4; Flower decided in the brief) |
 | D-70 | Every secret in one `.env` | Accepted (user's call, 2026-11-29) |
 | D-71 | `/coworker` slash command: a team creates a coworker from a template in a Mattermost form | Proposed (round 4; scope of the form decided in the brief) |
+| D-72 | Links in a thread's scheduled report count as given to the citation check | Proposed (round 4) |
 | D-72 | Tracing: one Langfuse trace per turn (plugin trace context in `_meta`), spans for our tools, guard, classifier and Celery tasks, credentials masked | Proposed (in progress) |
 
 ---
@@ -588,7 +589,7 @@ Our MCP servers:
 **Status:** Proposed (WS-7; D-25 "only cite fetched, permitted docs")
 **Decision:** the guard records every link it lets through (search results, documents, conflict sources, ownership evidence, the link of a filed ticket) in `security.returned_links` with coworker, requester and channel. `python -m foo_coworkers.security listen` connects to the Mattermost websocket **once per coworker bot, as that bot** (an admin's socket only gets events from channels the admin is in, and replies are mostly in DMs); the admin mints a token per bot at start and revokes it on exit (Ctrl-C or SIGTERM), like D-43. For each bot post carrying the plugin's `llm_requester_user_id` prop it compares the links with those returned in the same conversation (bot, requester, channel) within `citation_window_minutes` (60), plus links people wrote in the thread. Any other link gets a reply in the thread from the coworker (`citation_flag`) and a `security.citation_checks` row (one row per post version, so each version is flagged once).
 **Why conversation + window, not the exact call:** `_meta` carries the channel but not the post or thread, so our servers can't tie a call to a reply.
-**Coverage:** amended by D-66 (bots join their allowed channels) and D-67 (links in the instructions pass).
+**Coverage:** amended by D-66 (bots join their allowed channels), D-67 (links in the instructions pass) and D-72 (links in the thread's scheduled report pass).
 **Limit, stated plainly:** the reply is already visible when it is flagged. **True pre-send blocking needs a plugin hook** (a patch that checks before the post is finalised, or an upstream hook) - production. The listener watches the coworkers in `coworkers.coworkers` at start; restart it after `provision`.
 **Trade-off:** T-60.
 
@@ -702,3 +703,11 @@ Our MCP servers:
 **Limits:** create only; the citation listener only watches the new bot after an app restart (D-60); the command lives in one team (`form.team`); a form-made coworker gets its base's instructions word for word (e.g. "You are Policy Helper").
 **Production:** an approval step (the owner's manager or an admin approves before `provision`), edit and delete from the form, per-team templates, and an instructions field reviewed like code.
 **Trade-off:** T-71.
+
+## D-72 Links in a thread's scheduled report count as given
+**Status:** Proposed (round 4)
+**Found (rehearsing demo step 8, 2026-11-29):** a follow-up in the `@runbook-flagger` report's thread ("give me the link to the oldest runbook") was answered with a link copied from the report, and flagged: the listener only counted links in people's posts (`from_bot` unset), and the report is a bot post that no tool call recorded.
+**Decision:** the links a reply may repeat are those in every post of its thread except LLM replies (`llm_requester_user_id`) and our own flags: people's messages and the scheduler's reports. An earlier LLM reply still doesn't count, so a made-up link can't vouch for itself in the next turn. The report itself is built from the index under the coworker's scope and the channel's audience (D-40), so its links passed the same rules as a tool result.
+**Verified:** the same question after the fix: the reply's link is checked and not flagged (`security.citation_checks` row with `flagged = {}`); unit test `test_people_and_scheduled_reports_give_links_llm_replies_and_flags_dont`.
+**Gave up:** any other integration's bot post in the thread now vouches for its links too.
+**Trade-off:** T-72.

@@ -49,13 +49,13 @@ class KnowledgeTools:
             shown, held_back = await self._guard.visible(call, hits)
             call.doc_ids = [hit.doc_id for hit in shown]
             call.detail = f"shown={len(shown)} held_back={held_back}"
-            return _dumps(
+            return call.reply(_dumps(
                 {
                     "results": [_hit(hit) for hit in shown],
                     "held_back": held_back,
                     "note": audience_note(call.ctx, held_back),
                 }
-            )
+            ))
 
     async def find_conflicts(self, headers: Headers, meta: Meta, topic: str) -> str:
         async with self._guard.call("find_conflicts", headers, meta, {"topic": topic}) as call:
@@ -75,13 +75,13 @@ class KnowledgeTools:
                     )
                     call.doc_ids += [hit.doc_id for hit in shown]
             call.detail = f"conflicts={len(conflicts)} held_back={total_held_back}"
-            return _dumps(
+            return call.reply(_dumps(
                 {
                     "conflicts": conflicts,
                     "held_back": total_held_back,
                     "note": audience_note(call.ctx, total_held_back),
                 }
-            )
+            ))
 
     async def get_document(self, headers: Headers, meta: Meta, doc_id: str) -> str:
         async with self._guard.call("get_document", headers, meta, {"doc_id": doc_id}) as call:
@@ -95,14 +95,14 @@ class KnowledgeTools:
                     raise RefusedError(audience_note(call.ctx, held_back))
                 raise RefusedError(MESSAGES.no_document.format(doc_id=doc_id))
             call.doc_ids = [doc.doc_id]
-            return _dumps(_hit(shown[0], text_key="text"))
+            return call.reply(_dumps(_hit(shown[0], text_key="text")))
 
     async def who_owns(self, headers: Headers, meta: Meta, entity: str) -> str:
         async with self._guard.call("who_owns", headers, meta, {"entity": entity}) as call:
             owners = await self._graph.who_owns(entity, ctx=call.ctx)
             claims, held_back = await self._guard.visible_claims(call, owners)
             call.detail = f"claims={len(claims)} held_back={held_back}"
-            return _dumps(
+            return call.reply(_dumps(
                 {
                     "entity": entity,
                     "claims": [_claim(claim) for claim in claims],
@@ -110,7 +110,7 @@ class KnowledgeTools:
                     "held_back": held_back,
                     "note": audience_note(call.ctx, held_back),
                 }
-            )
+            ))
 
     async def route_request(self, headers: Headers, meta: Meta, entity: str) -> str:
         async with self._guard.call("route_request", headers, meta, {"entity": entity}) as call:
@@ -119,19 +119,19 @@ class KnowledgeTools:
             note = audience_note(call.ctx, held_back)
             if not claims:
                 call.detail = f"no owner held_back={held_back}"
-                return _dumps(
+                return call.reply(_dumps(
                     {
                         "entity": entity,
                         "route_to": None,
                         "note": note or MESSAGES.no_owner.format(entity=entity),
                     }
-                )
+                ))
             if claims[0].stale:  # current claims come first (D-49), so no team claim is current
                 call.detail = f"ownership unclear held_back={held_back}"
-                return _dumps(_unclear_route(entity, claims, self._ask_when_unclear, held_back, note))
+                return call.reply(_dumps(_unclear_route(entity, claims, self._ask_when_unclear, held_back, note)))
             best = claims[0]
             call.detail = f"route_to={best.who} held_back={held_back}"
-            return _dumps(
+            return call.reply(_dumps(
                 {
                     "entity": entity,
                     "route_to": best.who,
@@ -143,7 +143,7 @@ class KnowledgeTools:
                     "held_back": held_back,
                     "note": note,
                 }
-            )
+            ))
 
 
 def _unclear_route(
