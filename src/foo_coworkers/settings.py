@@ -83,15 +83,14 @@ class OwnershipSettings(Section):
 
 
 class AppSettings(Section):
-    """The FastAPI app that serves everything (D-63)."""
+    """The FastAPI app that serves everything (D-63), a Compose service (D-68)."""
 
-    bind_host: str
     port: int
     public_host: str
 
     @property
     def public_url(self) -> str:
-        """How Mattermost and the source systems (in Docker) reach the app."""
+        """How Mattermost and the source systems reach the app on the Compose network."""
         return f"http://{self.public_host}:{self.port}"
 
 
@@ -195,24 +194,32 @@ class Settings(BaseSettings):
     db_url: str
     redis_url: str
 
+    # Each system has two base URLs (D-68): ``*_url`` is what people open, used to build every
+    # link we store and cite; ``*_api_url`` is where our code calls it (the Compose service
+    # name inside the containers, the same as ``*_url`` on the host).
+
     # Mattermost
     mm_url: str
+    mm_api_url: str
     mm_admin_user: str
     mm_admin_password: str
     mm_user_password: str  # the seeded employees', for live evals and the demo
 
     # Gitea (admin basic auth + Sudo header, D-17)
     gitea_url: str
+    gitea_api_url: str
     gitea_admin_user: str
     gitea_admin_password: str
 
     # BookStack (admin API token)
     bookstack_url: str
+    bookstack_api_url: str
     bookstack_token_id: str
     bookstack_token_secret: str
 
     # Redmine (admin API key + X-Redmine-Switch-User, D-17)
     redmine_url: str
+    redmine_api_url: str
     redmine_admin_api_key: str
 
     # Shared secret the Agents plugin sends to our MCP servers (D-17)

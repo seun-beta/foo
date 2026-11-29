@@ -34,7 +34,7 @@ class Services:
         security.check_secret_files(settings.security.secret_files)
         engine = db.engine(settings.db_url)
         directory = await MattermostDirectory.open(
-            settings.mm_url,
+            settings.mm_api_url,
             settings.mm_admin_user,
             settings.mm_admin_password,
             settings.mcp.directory_timeout,

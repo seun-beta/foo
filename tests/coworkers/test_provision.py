@@ -47,7 +47,7 @@ def test_agent_body_maps_template_to_plugin_fields() -> None:
     assert body["autoEnableNewMCPTools"] is False
     assert body["useServiceAccountAuth"] is False
     assert {
-        "server_origin": "http://host.docker.internal:8790/knowledge/mcp",
+        "server_origin": "http://app:8790/knowledge/mcp",
         "tool_name": "search_knowledge",
     } in body["enabledMCPTools"]
 

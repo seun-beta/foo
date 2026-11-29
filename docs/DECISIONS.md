@@ -52,7 +52,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-35 | Write idempotency key computed by the server | Proposed (WS-2) |
 | D-36 | Reuse checks: our own thin Redmine write server; no Gitea server yet | Proposed (WS-2) |
 | D-37 | Refuse tool calls made from a denylisted channel | Proposed (WS-2) |
-| D-38 | MCP servers listen on 127.0.0.1 with Host-header checks | Proposed (WS-2); now the app on 127.0.0.1:8790 (D-63) |
+| D-38 | MCP servers listen on 127.0.0.1 with Host-header checks | Superseded by D-68 (a Compose service with no published port; Host checks stay) |
 | D-39 | Audit log: one row per tool call in foo-db | Proposed (WS-2) |
 | D-40 | Scheduled runs: our scheduler queries the knowledge layer and posts as the coworker (not `activate_ai`) | Proposed (WS-3) |
 | D-41 | Tracing: Langfuse v4 self-hosted; plugin spans through an OTel Collector; Langfuse SDK for our code | Proposed (WS-3) |
@@ -82,6 +82,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-65 | Demo steps 6–7 as scripted scenarios that change real data and undo it | Proposed (round 4) |
 | D-66 | `provision` adds a coworker's bot to the channels its template allows by name, so the citation check sees its channel replies | Decided in the round 4 brief; Proposed for the `block` limit |
 | D-67 | Links in a coworker's own instructions aren't flagged by the citation check | Proposed (round 4) |
+| D-68 | Our app and worker as Compose services with no published port; two base URLs per system (calls vs links) | Proposed (round 4; containers decided in the brief) |
 
 ---
 
@@ -655,3 +656,16 @@ Our MCP servers:
 **Decision:** at start, the listener reads each watched agent's `customInstructions` from the plugin (`GET /agents`) and treats the links in them like links people wrote in the thread. Read from the plugin, not `templates/`, so it covers what the model was actually given, including form-made coworkers (Part 5).
 **Alternative:** take the link out of the instructions and have a tool return it (`route_request` already returns channels): more honest provenance, but more changes for one fixed link.
 **Trade-off:** T-67.
+
+## D-68 Our app and worker as Compose services; two base URLs per system
+**Status:** Proposed (round 4). Containerising was decided in the round 4 brief; the URL split, the service layout and the Mattermost healthcheck are this round's choices. Supersedes D-38.
+**Decision:**
+- **One image** (`Dockerfile`: `python:3.12-slim`, uv 0.6.4, `uv sync --frozen --no-dev`, non-root user) runs everything. The code keeps its repo layout under `/app`, so `settings.py` finds `settings.yaml`, `prompts/` and `templates/` as on the host. Secrets come from Compose `env_file` (`.env`, `.local/settings.env`) as environment variables, never in the image; the embedding cache `.local/fastembed` is a bind mount; Celery beat's schedule is a named volume, so the 28-day full crawl isn't reset by each restart.
+- **Services** in `docker-compose.yml` (project `takehome`): `setup` (one-shot: `db create`, `provision`) → `app` (uvicorn, one worker, `restart: unless-stopped`, `/health` healthcheck) and `worker` (Celery + beat, `celery inspect ping` healthcheck) → `register` (one-shot: `register_mcp.py`, `register_webhooks.py`). `provision` runs before the app because the citation listener reads the coworkers when it starts; webhook registration runs after it because **Redmine resolves a hook's host when the hook is saved** ("URL is invalid" while the `app` container doesn't exist yet; found this round). Mattermost got a healthcheck (`mmctl --local system status`; the image has no shell or curl) so `setup` can wait for it.
+- **No published port** for `app` or `worker`. Mattermost, Gitea, BookStack and Redmine reach the app as `http://app:8790`: `app.public_host: app`, template tool URLs `http://app:8790/knowledge/mcp`, the fastmcp allowed hosts, the MCP entries and the webhooks (re-registered). Mattermost `ServiceSettings.AllowedUntrustedInternalConnections` changed from `host.docker.internal` to `app` (2026-11-29; approved by the user after the permission check stopped it). `foo-db` and `redis` stay published on `127.0.0.1` for the host dev loop (tests, CLIs, demo).
+- **Two URLs per system.** `mm_url`, `gitea_url`, `bookstack_url`, `redmine_url` are what people open: every stored link and citation is built from them, unchanged (`http://localhost:...`). New `mm_api_url`, `gitea_api_url`, `bookstack_api_url`, `redmine_api_url` are where our code calls: the same values on the host (`settings.yaml`), the service names in our containers (Compose `environment`). The one place that mixed them: `create_ticket` built the ticket link from the Redmine client's base URL; it now takes `redmine_url`.
+- `app.bind_host` is gone (nothing read it; uvicorn's `--host` decides, `0.0.0.0` inside the container).
+**Verified (2026-11-29):** with no host processes, `docker compose -p takehome up -d --wait` brings everything up; `/health` answers from the worker container and nothing listens on the host's 8790; `register` lists both servers' tools with no error; all nine `evals.demo` scenarios pass (a Mattermost post indexed after 1.0 s, a wiki edit after 5.1 s); `docker restart` of app and worker comes back healthy, and the app revoked its 4 bot tokens on stop.
+**Gave up:** `up --wait` can return before the `register` one-shot finishes; the secret-file check (D-25) has nothing to check inside the container (the secrets arrive as environment variables), so it only guards the files on the host.
+**Alternatives:** keep the host processes (T-38); a separate internal-URL map per source instead of four settings; mounting the secrets files read-only so the check still runs in the container.
+**Trade-off:** T-68.

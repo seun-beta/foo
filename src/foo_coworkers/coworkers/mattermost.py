@@ -33,11 +33,11 @@ class Mattermost:
         timeout = settings.coworkers.mattermost_timeout
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
-                f"{settings.mm_url}/api/v4/users/login", json={"login_id": username, "password": password}
+                f"{settings.mm_api_url}/api/v4/users/login", json={"login_id": username, "password": password}
             )
         response.raise_for_status()
         token = response.headers["Token"]
-        return cls(settings.mm_url, token, timeout=timeout, error_chars=settings.coworkers.error_chars)
+        return cls(settings.mm_api_url, token, timeout=timeout, error_chars=settings.coworkers.error_chars)
 
     @classmethod
     async def login_admin(cls, settings: Settings) -> Mattermost:

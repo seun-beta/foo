@@ -5,12 +5,19 @@
 db_url: postgresql+psycopg://foo:foopass@localhost:5433/foo # foo-db, our own database (D-29), async SQLAlchemy URL
 redis_url: redis://localhost:6379/0 # Celery's broker (D-64)
 
+# The four systems (D-68). *_url: what people open; every stored link and citation uses
+# it. *_api_url: where our code calls them; the same on the host, the Compose service
+# names in our containers (set in docker-compose.yml).
 mm_url: http://localhost:8065
+mm_api_url: http://localhost:8065
 mm_admin_user: admin
 gitea_url: http://localhost:3000
+gitea_api_url: http://localhost:3000
 gitea_admin_user: foo-admin
 bookstack_url: http://localhost:6875
+bookstack_api_url: http://localhost:6875
 redmine_url: http://localhost:3080
+redmine_api_url: http://localhost:3080
 langfuse_url: http://localhost:3001 # self-hosted Langfuse (D-23)
 
 # The knowledge layer (WS-1).
@@ -53,12 +60,11 @@ ownership:
   chat_detail_chars: 160 # chat evidence quotes this much of the thread's first line
   ask_when_unclear: eng-all # route_request points here when every team claim is stale (D-52)
 
-# Our MCP servers (WS-2).
 # The FastAPI app (D-63): both MCP servers, the webhooks and the listeners, on one port.
+# It runs as the Compose service `app` and publishes no port (D-68).
 app:
-  bind_host: 127.0.0.1 # it listens here (D-38)
   port: 8790
-  public_host: host.docker.internal # how Mattermost, Gitea, BookStack and Redmine (in Docker) reach it
+  public_host: app # how Mattermost, Gitea, BookStack and Redmine reach it on the Compose network
 
 # Our MCP servers, mounted in the app at /knowledge/mcp and /redmine/mcp.
 mcp:

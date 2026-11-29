@@ -72,35 +72,33 @@ uv sync
 
 ### 2. One-off setup (after a fresh start)
 
-These steps are done once and survive restarts:
+These are done once and survive restarts:
 
-- **Secrets.** `.env` holds `OPENAI_API_KEY`. `.local/settings.env` (gitignored) holds the admin passwords, a BookStack API token, the Redmine admin API key, `FOO_MCP_SHARED_SECRET`, the webhook secrets and the Langfuse keys. The names are in [settings.py](src/foo_coworkers/settings.py); a missing one stops start-up with its name. Both files must be `chmod 600`, or the servers refuse to start.
+- **Secrets.** `.env` holds `OPENAI_API_KEY`. `.local/settings.env` (gitignored) holds the admin passwords, a BookStack API token, the Redmine admin API key, `FOO_MCP_SHARED_SECRET`, the webhook secrets and the Langfuse keys. The names are in [settings.py](src/foo_coworkers/settings.py); a missing one stops start-up with its name. Compose passes both files to our containers as environment variables (`env_file`); keep them `chmod 600`.
 - **Patched Agents plugin:** `plugin-patch/build.sh && plugin-patch/install.sh`.
-- **Plugin config** (System Console → Plugins → Agents): an LLM service named `OpenAI`; `enableChannelMentionToolCalling` on; Mattermost's `AllowedUntrustedInternalConnections` set to `host.docker.internal` so the plugin can reach our servers.
-- **Webhooks:** `uv run python scripts/register_webhooks.py` (Gitea, BookStack, Redmine → our receiver).
+- **Plugin config** (System Console → Plugins → Agents): an LLM service named `OpenAI`; `enableChannelMentionToolCalling` on.
+- **Mattermost** `ServiceSettings.AllowedUntrustedInternalConnections` = `app`, so the plugin (and the `/coworker` command) can reach our app by its Compose service name: `python3 .claude/skills/foo-env/scripts/foo_api.py mm PUT /config/patch '{"ServiceSettings":{"AllowedUntrustedInternalConnections":"app"}}'`.
+- **The index**, the first time: `docker compose -p takehome exec worker python -m foo_coworkers.knowledge crawl --full` (~2 min). Celery beat keeps it current after that.
 
-### 3. Start our services
+### 3. Our services
 
-```sh
-docker compose -p takehome up -d --wait foo-db redis          # our database (pgvector, 5433) and Celery's broker
-uv run python -m foo_coworkers.db create                      # tables from the models (reset: `db reset`)
-uv run python -m foo_coworkers.knowledge crawl --full         # ~2 min the first time
+They are part of the same `docker compose -p takehome up -d --wait` as the company's systems. Our image is built from the [Dockerfile](Dockerfile) on first start (`docker compose -p takehome build` after a code change, then `up -d` again).
 
-uv run uvicorn foo_coworkers.app:app --host 127.0.0.1 --port 8790   # the app (one worker)
-uv run celery -A foo_coworkers.tasks worker --beat --concurrency 2  # background work and its schedule
-
-uv run python scripts/register_mcp.py                         # register /knowledge/mcp and /redmine/mcp with the plugin
-uv run python -m foo_coworkers.coworkers provision            # create the coworkers from templates/
-
-docker compose -f docker-compose.langfuse.yml up -d --wait    # optional: traces at http://localhost:3001
-```
-
-| Process | What it runs |
+| Service | What it runs |
 |---|---|
-| `uvicorn foo_coworkers.app:app` | `/knowledge/mcp` and `/redmine/mcp` (fastmcp), `/hooks/{source}` (webhooks), `/health`; the Mattermost sync listener and the citation listener |
-| `celery ... worker --beat` | one task per changed item, the Mattermost catch-up every minute, scheduled reports, incremental and full crawls |
+| `setup` (one-shot) | `db create` (tables from the models), `provision` (agents from `templates/`, bots into their channels, the registry) |
+| `app` | uvicorn, one worker: `/knowledge/mcp` and `/redmine/mcp` (fastmcp), `/hooks/{source}` (webhooks), `/health`; the Mattermost sync listener and the citation listener |
+| `worker` | Celery with beat: one task per changed item, the Mattermost catch-up every minute, scheduled reports, incremental and full crawls |
+| `register` (one-shot, after `app` is healthy) | `register_mcp.py` (both MCP servers in the plugin, then lists their tools) and `register_webhooks.py` (Gitea, BookStack, Redmine → `http://app:8790/hooks/<source>`) |
+| `foo-db`, `redis` | our database (pgvector, `127.0.0.1:5433`) and Celery's broker (`127.0.0.1:6379`) |
 
-Run one uvicorn worker: each worker would start its own listeners. Restart the app after `provision`, so the citation listener watches new coworkers. Stopping it with Ctrl-C or SIGTERM revokes the bot tokens the listener made.
+The one-shot steps are idempotent and run on every `up`. `app` and `worker` publish no port: Mattermost, Gitea, BookStack and Redmine reach the app as `app:8790` on the Compose network. `up --wait` returns while `register` may still be running; `docker compose -p takehome logs register` shows it finish (`error=None` for both servers). Logs: `docker compose -p takehome logs -f app worker`. A health check from inside the network: `docker compose -p takehome exec worker python -c "import urllib.request; print(urllib.request.urlopen('http://app:8790/health').read())"`.
+
+Two URLs per system: `mm_url`, `bookstack_url`, ... are what people open, and every stored link and citation uses them (`http://localhost:...`); `mm_api_url`, ... are where our code calls, the service names inside the containers (set in `docker-compose.yml`), the same `localhost` URLs on the host.
+
+After `provision` with new coworkers, restart the app (`docker compose -p takehome restart app`) so the citation listener watches them. Stopping it (SIGTERM, also on `restart`) revokes the bot tokens the listener made.
+
+Langfuse (optional, traces at http://localhost:3001): `docker compose -f docker-compose.langfuse.yml up -d --wait`.
 
 ### 4. Try it
 
@@ -154,7 +152,7 @@ users:
   access: all
 
 tools:                             # which of our MCP tools it may call
-  http://host.docker.internal:8790/mcp: [search_knowledge, get_document, route_request]
+  http://app:8790/knowledge/mcp: [search_knowledge, get_document, route_request]
 
 scope:                             # where it may look; an empty list means the whole source
   sources: [bookstack, redmine, mattermost]
@@ -177,10 +175,11 @@ instructions_file: finance-desk.md
 **4. Create it.**
 
 ```sh
-uv run python -m foo_coworkers.coworkers provision
+docker compose -p takehome build && docker compose -p takehome up -d --wait   # setup runs provision
+docker compose -p takehome restart app     # so the citation check watches the new bot's replies
 ```
 
-This creates or updates the bot in the Agents plugin and records its scope in our registry. Running it again is safe. Then restart the app so the citation check watches the new bot's replies.
+This creates or updates the bot in the Agents plugin, adds it to the channels it is allowed in by name, and records its scope in our registry. Running it again is safe. (On the host, `uv run python -m foo_coworkers.coworkers provision` does the same.)
 
 What a team can't change from a template: the restricted-resources list (admins own it, [settings.yaml](settings.yaml) `denylist`), the rule that a reply only uses what the person asking and the channel can see, and approval for write tools such as `create_ticket` (the person asking clicks Accept every time).
 

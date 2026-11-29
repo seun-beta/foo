@@ -26,21 +26,21 @@ class Clients:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         timeout = settings.knowledge.client_timeout
-        self.mm = httpx.AsyncClient(base_url=f"{settings.mm_url}/api/v4", timeout=timeout)
+        self.mm = httpx.AsyncClient(base_url=f"{settings.mm_api_url}/api/v4", timeout=timeout)
         self.gitea = httpx.AsyncClient(
-            base_url=f"{settings.gitea_url}/api/v1",
+            base_url=f"{settings.gitea_api_url}/api/v1",
             auth=(settings.gitea_admin_user, settings.gitea_admin_password),
             timeout=timeout,
         )
         self.bookstack = httpx.AsyncClient(
-            base_url=f"{settings.bookstack_url}/api",
+            base_url=f"{settings.bookstack_api_url}/api",
             headers={
                 "Authorization": f"Token {settings.bookstack_token_id}:{settings.bookstack_token_secret}"
             },
             timeout=timeout,
         )
         self.redmine = httpx.AsyncClient(
-            base_url=settings.redmine_url,
+            base_url=settings.redmine_api_url,
             headers={"X-Redmine-API-Key": settings.redmine_admin_api_key},
             timeout=timeout,
         )

@@ -248,7 +248,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** a Mattermost lookup per call (cached), and teams like security can't use a coworker in their own channel.
 - **Revisit when:** the policy gets an owner and allows audited, dedicated coworkers for those teams.
 
-### T-38 Servers on host loopback for now 🟡 (D-38)
+### T-38 Servers on host loopback for now 🟡 (D-38) — done: Compose services with no published port (T-68)
 - **Chose / over:** `127.0.0.1` on the host **over** `0.0.0.0` (the spike) or containers.
 - **Gained:** nothing on the LAN can reach the servers; quick dev loop.
 - **Gave up:** any local process can still call them (the shared secret is the guard).
@@ -429,6 +429,12 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gained:** no false flag on every service-desk answer that points at its ticket form.
 - **Gave up:** whoever edits the instructions can allow any link; the check reads them once at start (restart after `provision`, as before).
 - **Revisit when:** instructions are edited by teams themselves (Part 5 form edits): review links in instructions, or serve fixed links from a tool.
+
+### T-68 Containers on the Compose network, two URLs per system 🟡 (D-68)
+- **Chose / over:** one image, `app` + `worker` + two one-shot steps in the same Compose project, reached by service name **over** host processes on loopback.
+- **Gained:** one `up` starts everything; restarts on failure and after a reboot; no port of ours on the host; the links people click are unchanged.
+- **Gave up:** four more settings (`*_api_url`); a rebuild after each code change; Mattermost allows outbound calls to `app` (a name, not a range); the secret-file check only applies on the host.
+- **Revisit when:** production: an orchestrator with secrets from a vault, the image built in CI, and one internal DNS name per system instead of Compose names.
 
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).

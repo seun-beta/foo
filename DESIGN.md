@@ -25,7 +25,7 @@ Four coworkers, each made from a template: `@policy-helper` (policy Q&A that sho
 - a **security layer**: rate limits, injection and sensitive-data screening, and a citation check on replies;
 - **templates in git** with a provisioner, a scheduler, **Langfuse** tracing, **evals** and an audit log.
 
-All of our code runs as **one async FastAPI app** (both MCP servers mounted with fastmcp, the webhook routes, the two websocket listeners) and **one Celery worker** on Redis (per-item sync tasks, the Mattermost catch-up, scheduled reports, crawls), over **SQLAlchemy models** in our own Postgres.
+All of our code runs as **one async FastAPI app** (both MCP servers mounted with fastmcp, the webhook routes, the two websocket listeners) and **one Celery worker** on Redis (per-item sync tasks, the Mattermost catch-up, scheduled reports, crawls), over **SQLAlchemy models** in our own Postgres. Both are Compose services built from one image, next to the company's systems, and publish no port: Mattermost and the source systems reach the app by its service name (D-68).
 
 ## 3. Architecture
 
@@ -180,7 +180,7 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 
 **Platform**
 - An MCP gateway that applies the denylist, audit and limits centrally, so reused third-party MCP servers get the same rules as ours (T-03).
-- The app and the Celery worker as containers with no published port (T-38); Flower or a results backend to see failed tasks (T-64).
+- Flower or a results backend to see failed tasks (T-64). (The app and worker already run as containers with no published port, D-68.)
 - A Mattermost server plugin for full event coverage instead of the catch-up poll (T-16, T-57); a real job queue behind Redmine webhooks (T-20).
 - Alerts and dashboards on event lag, failed events, crawl health; tuned crawl cadences.
 - Hosted embeddings or a dedicated vector store once scale or retrieval evals need it (T-09).

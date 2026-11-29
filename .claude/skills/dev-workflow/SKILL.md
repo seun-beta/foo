@@ -56,11 +56,11 @@ docker exec -it takehome-foo-db-1 psql -U foo -d foo
 ## Event-driven sync and Celery (D-57, D-64)
 ```sh
 uv run python scripts/register_webhooks.py    # Gitea, BookStack, Redmine hooks -> app :8790/hooks/<source> (idempotent; --remove)
-uv run celery -A foo_coworkers.tasks worker --beat --concurrency 2 --loglevel info   # > .local/celery.log
+docker compose -p takehome logs -f worker      # the Celery worker with beat runs in Compose (D-68)
 ```
 - The app's `/hooks/{source}` verifies and queues one `foo.sync_item` task per item (by name, `sync/queue.py`); the Mattermost listener runs in the app's lifespan and queues the same tasks; beat runs `foo.mm_catch_up` (60s), `foo.run_scheduler` (60s), `foo.crawl` incremental (3h) and full (28 days).
 - A task takes a per-item advisory lock, then the derived rewrite (links, ownership evidence) under one global lock (`store.DERIVED_LOCK`), which the crawl also takes.
-- Each worker process keeps one event loop and one `Services` (`tasks.WorkerRuntime`); connectors are new per task. Temporary errors (network, 5xx, 429) retry with exponential backoff; others fail the task (see `.local/celery.log`). There is no queue table any more.
+- Each worker process keeps one event loop and one `Services` (`tasks.WorkerRuntime`); connectors are new per task. Temporary errors (network, 5xx, 429) retry with exponential backoff; others fail the task (see `docker compose -p takehome logs worker`). There is no queue table any more.
 - On macOS Celery uses a spawn pool; each child loads the embedding model on its first task.
 - Starlette lower-cases header names in `dict(request.headers)`: pass `request.headers` (case-insensitive) to the webhook verifiers.
 
@@ -74,19 +74,21 @@ uv run python -m evals.demo [N ...]                  # the end-to-end demo: 6 qu
 
 ## Full stack for the demo (order matters)
 ```sh
-docker compose -p takehome up -d --wait
-uv run python -m foo_coworkers.db create
-uv run python -m foo_coworkers.knowledge crawl --full          # ~2 min first time
-nohup uv run uvicorn foo_coworkers.app:app --host 127.0.0.1 --port 8790 > .local/app.log 2>&1 &
-nohup uv run celery -A foo_coworkers.tasks worker --beat --concurrency 2 --loglevel info > .local/celery.log 2>&1 &
-uv run python scripts/register_mcp.py
-uv run python -m foo_coworkers.coworkers provision             # then restart the app (citation listener)
+docker compose -p takehome up -d --wait          # everything, ours included (D-68): setup -> app, worker -> register
+docker compose -p takehome exec worker python -m foo_coworkers.knowledge crawl --full   # first time only, ~2 min
+docker compose -p takehome logs register         # wait for "error=None" on both servers
 docker compose -f docker-compose.langfuse.yml up -d --wait     # optional: traces at :3001
-uv run python -m evals.demo
+uv run python -m evals.demo                      # from the host
+```
+- **Our code runs in containers (D-68).** After a code, prompt, template or settings change: `docker compose -p takehome build && docker compose -p takehome up -d --wait` (setup re-runs `db create` + `provision`, register re-runs both registrations). Logs: `docker compose -p takehome logs -f app worker`. `app` and `worker` publish no port; `/health` from inside: `docker compose -p takehome exec worker python -c "import urllib.request; print(urllib.request.urlopen('http://app:8790/health').read())"`. Don't also start a host app or worker: two citation listeners would flag twice, two beats schedule twice.
+- **Two URLs per system:** `*_url` (links people open, stored and cited) vs `*_api_url` (where our code calls; Compose sets the service names: `http://mattermost:8065`, `http://gitea:3000`, `http://wiki`, `http://redmine:3000`). New code that calls a system uses `*_api_url`; code that builds a link uses `*_url`.
+- **Redmine resolves a webhook's host when it is saved** ("URL is invalid" on a 200 re-render of the form): register webhooks only once the `app` container exists, which is why `register_webhooks.py` runs in `register`, not `setup`.
+- One-off scripts in the image against the live network, without starting dependencies: `docker compose -p takehome run --rm --no-deps -v /tmp/x:/x:ro setup python /x/script.py`.
+- Host CLIs (`knowledge search`, tests, `evals`) still work: foo-db and Redis stay published on 127.0.0.1, and `settings.yaml` has the localhost URLs.
 ```
 - Demo scenarios 7–9 change real data and undo it (D-65): 7 refuses to start unless BookStack page 6 says "20 weeks fully paid"; if a run is killed mid-way, put the page back by hand. A citation flag is a bot post in the reply's thread too: `evals.chat.wait_for_reply_post` only takes posts with the plugin's `llm_requester_user_id` prop.
 - Re-posting this week's scheduler report: delete its row in `coworkers.scheduled_runs` first (the run key stops repeats by design).
-- Templates: `templates/<name>.yaml`, file name = agent username; the agent's instructions are in `prompts/coworkers/<name>.md` (`instructions_file:` in the template). Tool grants are keyed by the MCP server's **base URL** as registered in the plugin (`http://host.docker.internal:8790/mcp`). Channel names (globs allowed) must match a real channel or `provision` fails.
+- Templates: `templates/<name>.yaml`, file name = agent username; the agent's instructions are in `prompts/coworkers/<name>.md` (`instructions_file:` in the template). Tool grants are keyed by the MCP server's **base URL** as registered in the plugin (`http://app:8790/knowledge/mcp`). Channel names (globs allowed) must match a real channel or `provision` fails.
 - `provision` needs foo-db created (`coworkers` schema) and the scheduler's target channel to exist (`ws3-scheduler-test`, team `foo`).
 - Evals run against the real knowledge layer (`foo_coworkers.knowledge.build`), so they need a crawled index; live evals log in as seeded employees with `FOO_MM_USER_PASSWORD`.
 - Tests that touch tracing use the `spans` fixture in `tests/coworkers/conftest.py`, so they never call Langfuse.
@@ -94,8 +96,8 @@ uv run python -m evals.demo
 - After editing a coworker's instructions (`prompts/coworkers/<name>.md`), re-run `provision` before a live eval; the plugin uses what was last provisioned.
 - Scratch scripts outside the repo that `import evals` need `PYTHONPATH=.` (only `src/` is installed).
 - `evals run` prints each case's detail cut to 150 characters, so a live failure doesn't show the whole reply. Read it in Langfuse, or ask again: `from evals.chat import ask; ask(user, coworker, question)` (and `evals.judge.judge(question, reply, rubric)`).
-- **After a knowledge-layer change:** `crawl --incremental` (rebuilds derived signals and ownership evidence), then restart the app and the Celery worker (both load the code once).
-- **Long-running processes (logs in `.local/`):** the app (`app.log`) and the Celery worker with beat (`celery.log`). Neither survives a reboot. Stop the app with Ctrl-C or SIGTERM so the citation listener revokes its bot tokens.
+- **After a knowledge-layer change:** rebuild and `up` (above), then `docker compose -p takehome exec worker python -m foo_coworkers.knowledge crawl --incremental` (rebuilds derived signals and ownership evidence).
+- **Long-running services:** `app` and `worker` in Compose, `restart: unless-stopped`. `docker compose -p takehome restart app` sends SIGTERM, so the citation listener revokes its bot tokens (grace period 30 s).
 - **Merging two streams that both add a dependency:** keep one pin in `pyproject.toml`, take either `uv.lock`, then `uv lock && uv sync`. Check for semantic conflicts with `mypy` (3b: WS-6 added a required `KnowledgeTools` argument that WS-7's new tests didn't pass).
 - **Known intermittent failure:** `tests/knowledge/test_traps.py::test_search_flags_the_stale_runbook_and_its_chat_disputes` failed once in a full run (a `team-eng-billing` chat thread outranked "Runbook: identity") and passed alone; the margin on the shared index is thin (0.0282 vs 0.0270). Not root-caused; re-run the file alone before chasing it.
 
@@ -110,7 +112,7 @@ docker compose -f docker-compose.langfuse.yml up -d --wait     # own project "la
 - The web image has no wget/curl/hostname and Next.js listens on `$HOSTNAME` only, hence the node `fetch` healthcheck.
 
 ## Ports
-The app 8790 (`/knowledge/mcp`, `/redmine/mcp`, `/hooks/<source>`, `/health`; test copies 8792–8799) · Redis 6379 · Langfuse UI 3001 · OTel collector gRPC 4317 (Langfuse project) · foo-db 5433 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
+The app 8790 inside the Compose network only, as `app:8790` (`/knowledge/mcp`, `/redmine/mcp`, `/hooks/<source>`, `/health`; host test copies 8792–8799) · Redis 6379 · Langfuse UI 3001 · OTel collector gRPC 4317 (Langfuse project) · foo-db 5433 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
 
 ## MCP
 `fastmcp` 4.x on the `mcp` 2.x SDK. See the `mcp-servers` skill.

@@ -16,8 +16,8 @@ Why tools are MCP servers: `docs/DECISIONS.md` D-16. Identity: D-17. Channel aud
 - The Agents plugin (Go MCP client) talks to fastmcp servers unchanged (tools listed, calls verified 2026-11-28).
 
 ## Networking
-- Mattermost (in Docker) reaches the app at `http://host.docker.internal:8790/knowledge/mcp` and `/redmine/mcp`. **Binding the server to `127.0.0.1` works** (Docker Desktop forwards to host loopback; verified), so don't bind `0.0.0.0`. In compose, use the service name instead.
-- Mattermost blocks private and reserved IPs for outbound calls. Every MCP host must be listed in `ServiceSettings.AllowedUntrustedInternalConnections` (space-separated hostnames/CIDRs). It's set to `host.docker.internal` now. A compose service name (e.g. `foo-knowledge`) will need adding too.
+- The app is the Compose service `app` (D-68), no published port: Mattermost reaches `http://app:8790/knowledge/mcp` and `/redmine/mcp`; fastmcp's `allowed_hosts` is `[app]` (`app.public_host`). A host test copy on 8792–8799 is reachable from Mattermost only at `host.docker.internal`, which is no longer in the allowed list below: test such copies with `fastmcp.Client` from the host, not through the plugin.
+- Mattermost blocks private and reserved IPs for outbound calls. Every MCP host must be listed in `ServiceSettings.AllowedUntrustedInternalConnections` (space-separated hostnames/CIDRs). It's set to `app` (2026-11-29).
 
 ## Identity (verified, D-17)
 - Every request: `X-Mattermost-UserID: <Mattermost user id of the requester>`, one MCP session per user. Map id → username via `GET /api/v4/users/<id>` (cache it), then act as that user in the source system (Gitea `Sudo`, Redmine `X-Redmine-Switch-User`, see `foo-env`).

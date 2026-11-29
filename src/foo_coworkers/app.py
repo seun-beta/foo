@@ -45,7 +45,7 @@ async def citation_listener(services: Services, admin: Mattermost) -> None:
     """The citation check (D-60) for every coworker provisioned when the app started."""
     settings = services.settings
     links = ReturnedLinks(services.sessions, settings.security.citation_window_minutes)
-    socket_url = settings.mm_url.replace("http", "ws", 1) + "/api/v4/websocket"
+    socket_url = settings.mm_api_url.replace("http", "ws", 1) + "/api/v4/websocket"
     bots = await services.registry().bot_user_ids()
     await listener.run(admin, bots, links, socket_url, settings.security.listener_retry_seconds)
 

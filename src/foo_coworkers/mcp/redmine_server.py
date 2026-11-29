@@ -35,8 +35,8 @@ class Redmine:
     """Redmine's REST API with the admin key (the shared admin client), acting as one user per
     request."""
 
-    def __init__(self, client: httpx.AsyncClient, timeout: float, error_chars: int) -> None:
-        self.url = str(client.base_url).rstrip("/")
+    def __init__(self, client: httpx.AsyncClient, url: str, timeout: float, error_chars: int) -> None:
+        self.url = url  # what people open: the ticket link is built from it (D-68)
         self._client = client
         self._timeout = timeout
         self._error_chars = error_chars
@@ -128,7 +128,10 @@ def redmine_tools(
 ) -> RedmineTools:
     settings = services.settings
     redmine = Redmine(
-        services.knowledge.clients.redmine, settings.mcp.redmine_timeout, settings.mcp.redmine_error_chars
+        services.knowledge.clients.redmine,
+        settings.redmine_url,
+        settings.mcp.redmine_timeout,
+        settings.mcp.redmine_error_chars,
     )
     return RedmineTools(guard, settings.denylist, redmine, AuditStore(services.sessions))
 
