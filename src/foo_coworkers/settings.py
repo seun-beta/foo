@@ -122,6 +122,9 @@ class EvalsSettings(Section):
     chat_poll_seconds: int
     chat_timeout_seconds: int
     demo_team: str
+    test_channel: str
+    sync_poll_seconds: float
+    sync_timeout_seconds: int
     default_user: str
     detail_chars: int
     top_urls_shown: int

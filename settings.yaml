@@ -82,6 +82,9 @@ evals:
   chat_poll_seconds: 3 # live cases poll the DM for the coworker's reply this often ...
   chat_timeout_seconds: 120 # ... for at most this long
   demo_team: foo
+  test_channel: ws3-scheduler-test # demo step 7 posts its injected message here (and deletes it)
+  sync_poll_seconds: 1 # demo steps 6 and 7 check the index for a change this often ...
+  sync_timeout_seconds: 90 # ... for at most this long (the Mattermost catch-up runs every 60s)
   default_user: lee.kowalski # ownership cases without a user ask as this person
   detail_chars: 150 # `evals run` prints this much of each case's detail
   top_urls_shown: 3 # a search case's detail lists this many result urls

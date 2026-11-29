@@ -69,7 +69,7 @@ uv run celery -A foo_coworkers.tasks worker --beat --concurrency 2 --loglevel in
 uv run python -m foo_coworkers.coworkers provision   # create/update the agents from templates/*.yaml (idempotent)
 uv run python -m foo_coworkers.coworkers scheduler --once     # post due scheduled reports now (beat runs it every minute)
 uv run python -m evals run [--live]                  # datasets in evals/datasets, against the real index; --live chats with the agents
-uv run python -m evals.demo [N]                      # the end-to-end demo: 6 scenarios as lee/ada, DMs + #help-it
+uv run python -m evals.demo [N ...]                  # the end-to-end demo: 6 questions as lee/ada, then 7 live sync, 8 injection, 9 citation flag (D-65)
 ```
 
 ## Full stack for the demo (order matters)
@@ -84,6 +84,7 @@ uv run python -m foo_coworkers.coworkers provision             # then restart th
 docker compose -f docker-compose.langfuse.yml up -d --wait     # optional: traces at :3001
 uv run python -m evals.demo
 ```
+- Demo scenarios 7–9 change real data and undo it (D-65): 7 refuses to start unless BookStack page 6 says "20 weeks fully paid"; if a run is killed mid-way, put the page back by hand. A citation flag is a bot post in the reply's thread too: `evals.chat.wait_for_reply_post` only takes posts with the plugin's `llm_requester_user_id` prop.
 - Re-posting this week's scheduler report: delete its row in `coworkers.scheduled_runs` first (the run key stops repeats by design).
 - Templates: `templates/<name>.yaml`, file name = agent username; the agent's instructions are in `prompts/coworkers/<name>.md` (`instructions_file:` in the template). Tool grants are keyed by the MCP server's **base URL** as registered in the plugin (`http://host.docker.internal:8790/mcp`). Channel names (globs allowed) must match a real channel or `provision` fails.
 - `provision` needs foo-db created (`coworkers` schema) and the scheduler's target channel to exist (`ws3-scheduler-test`, team `foo`).

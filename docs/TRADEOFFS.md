@@ -412,6 +412,12 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** more dependencies and a Redis container; async code is harder to read and test; the queue is no longer a table we can query or replay with SQL, and enqueueing isn't in the same transaction as our writes; Celery tasks need a small wrapper to run async code.
 - **Revisit when:** debugging lost or stuck work gets hard: add Flower or a results backend, or bring back an events table as a record.
 
+### T-65 A real page edited and restored for the live-sync demo 🟡 (D-65)
+- **Chose / over:** editing a seeded page through the API and saving its text back **over** a demo-only page or database surgery.
+- **Gained:** the demo changes the answer to a question it already asks; it goes through the same webhook → Celery → index path as a real edit; every step is checked.
+- **Gave up:** the page's revision history grows by two per run, and its last-edited date and editor become the restore's.
+- **Revisit when:** the history matters (a customer audit, a hand-in that must match the seed byte for byte): use a demo page in a demo book, created and deleted by the scenario.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).

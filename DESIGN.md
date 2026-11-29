@@ -212,4 +212,4 @@ Proposed order (each step shows one part of the design):
 9. **Add a coworker.** Copy a template, set channels and scope, run `provision`, and use it.
 10. **Behind the scenes.** The audit table and a Langfuse trace for one of the questions above.
 
-Steps 1, 3, 4 and 5 are scripted in `uv run python -m evals.demo`.
+Steps 1 to 7 are scripted in `uv run python -m evals.demo` (scenarios 1–6 ask the questions of steps 1, 3, 4 and 5; 7–9 are steps 6 and 7, each undoing its change, D-65). Step 6 edits the *Parental Leave Policy* page (20 → 22 weeks) and puts its text back.

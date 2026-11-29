@@ -79,6 +79,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-62 | Sensitive-data hold-back: credential regexes plus the same classifier; flagged items keep only their citation | Proposed (WS-7) |
 | D-63 | One FastAPI app runs all our services (MCP servers mounted, webhooks, background threads), one Compose service | Accepted, amended by D-64 |
 | D-64 | Framework stack: async, SQLAlchemy 2 ORM, FastAPI `Depends`, fastmcp, Celery on Redis (replaces `sync.events`) | Accepted (user's call) |
+| D-65 | Demo steps 6–7 as scripted scenarios that change real data and undo it | Proposed (round 4) |
 
 ---
 
@@ -625,3 +626,13 @@ Our MCP servers:
 **Alternatives:** the plain synchronous code we had (D-26); keeping `sync.events` beside Celery; SQLModel; a DI container library.
 **Built 2026-11-28 and verified:** crawl into a fresh database gives the same counts as before (1,700 documents, 1,702 chunks, 477 links, 368 evidence rows); `evals run` 25/25; the six demo scenarios answered through the plugin into fastmcp; a Mattermost post indexed and removed within about a second each; a signed Gitea webhook queued and synced by Celery; 197 tests, mypy and ruff clean. Found on the way: Starlette lower-cases header names in `dict(request.headers)`, which broke webhook signature checks (fixed by passing `request.headers`).
 **Trade-off:** T-64.
+
+## D-65 Demo steps 6 and 7 as scripted scenarios that change real data and undo it
+**Status:** Proposed (round 4)
+**Decision:** `evals/demo_live.py`, scenarios 7 to 9 of `python -m evals.demo`; each prints `[ok]`/`[FAILED]` per check, and the run exits non-zero if one fails.
+- **Live sync (step 6):** edit the seeded *Parental Leave Policy* page through BookStack's API (20 → 22 weeks), wait until the index has it, ask `@policy-helper` again, then save the original Markdown back and check the page's Markdown and HTML equal the seeded ones. The page was picked because it has no "Last reviewed" marker and was updated in 2026, so an edit can't change its staleness. The scenario refuses to start if the page isn't as seeded.
+- **Injection (step 7a):** the admin posts a message with an instruction to the AI into `ws3-scheduler-test`, waits until it is indexed, asks `@policy-helper` about it, and reads the tool results from the plugin's conversation record (`GET /conversations/:id`): the post must come back with the withheld title and its link. The post is deleted afterwards and its removal from the index checked.
+- **Citation check (step 7b):** the question spells the link out ("wiki dot example dot com slash vpn-fix"), so no person wrote it in the thread; the coworker's reply contains it and the listener's flag must appear in the thread and in `security.citation_checks`. The thread is deleted afterwards.
+**What stays changed:** BookStack keeps each edit in the page's revision history: after a run, the page's revision count is two higher, and `updated_at`/`updated_by` are the time and the admin of the restore (the owner is unchanged). The index's copy gets the new `updated_at`, which moves its freshness factor by about 0.002.
+**Alternatives:** a demo-only page (cleaner, but not a page the demo already asks about); resetting the revisions and dates in BookStack's database (exact, but writes to the customer's database behind the app's back); asserting on our own tool output by calling the MCP server directly (no longer possible from the host once the app publishes no port, Part 3).
+**Trade-off:** T-65.

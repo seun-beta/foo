@@ -106,7 +106,7 @@ Run one uvicorn worker: each worker would start its own listeners. Restart the a
 
 Log in to Mattermost as `lee.kowalski` (an engineer) and DM `@policy-helper`: *"Where is customer data stored? Is it still us-east?"* Then ask the same as `ada.ali` (not an engineer) and compare the sources each gets.
 
-Or run the scripted demo, which asks six questions as different people and prints the replies:
+Or run the scripted demo, which asks six questions as different people and prints the replies, then shows live sync (a wiki edit reaching the answer), an injected post coming back withheld and a made-up link being flagged, undoing each change afterwards:
 
 ```sh
 uv run python -m evals.demo

@@ -27,7 +27,7 @@ Helper: `scripts/plugin_api.py` (`pcall(method, path, body, user)`; CLI `plugin_
 | `POST /admin/mcp/tools/cache/clear` | **Empty body** (any JSON body → 400). Clears the shared tool cache, but users' open MCP sessions keep their old tool list: also turn the server off and on again (`enabled` false → true in the config). `GET /mcp/tools` as a user shows what that user sees. |
 | `POST /agents/models/fetch` `{"serviceID"}` | Lists the provider's models; also validates the API key. |
 | `POST /agents` | `{username, displayName, serviceID, model, customInstructions, channelAccessLevel, userAccessLevel, enabledMCPTools:[{server_origin: <server baseURL>, tool_name}], autoEnableNewMCPTools, mcpDynamicToolLoading, maxToolTurns, ...}` (`api/api_agents.go` `AgentRequestFields`). Creates the bot user itself, **even with `EnableBotAccountCreation=false`**. `GET/PUT/DELETE /agents/:id`. |
-| `GET /conversations/:id` (as the requester) | The turns, including `tool_use` blocks with `id`, `status` (pending/success/rejected), `shared`. The bot post's `props.conversation_id` gives the id. |
+| `GET /conversations/:id` (as the requester) | The turns, including `tool_use` blocks with `id`, `status` (pending/success/rejected), `shared`, and `tool_result` blocks whose `content` is the tool's returned text (our JSON), so a script can check what the model was given (`evals/demo_live.py`). The bot post's `props.conversation_id` gives the id. |
 | `POST /post/:botpost/tool_call` `{"accepted_tool_ids":[...]}` | Accept (listed) / reject (omitted) pending calls. Only the requester. |
 | `POST /post/:botpost/tool_result` `{"accepted_tool_ids":[...]}` | Channel-only second step: listed results are **shared** with the channel, the rest **kept private**. |
 
