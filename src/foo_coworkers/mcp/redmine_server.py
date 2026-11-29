@@ -35,8 +35,8 @@ class Redmine:
     """Redmine's REST API with the admin key (the shared admin client), acting as one user per
     request."""
 
-    def __init__(self, client: httpx.AsyncClient, timeout: float, error_chars: int) -> None:
-        self.url = str(client.base_url).rstrip("/")
+    def __init__(self, client: httpx.AsyncClient, url: str, timeout: float, error_chars: int) -> None:
+        self.url = url  # what people open: the ticket link is built from it (D-68)
         self._client = client
         self._timeout = timeout
         self._error_chars = error_chars
@@ -99,7 +99,7 @@ class RedmineTools:
             state, previous = await self._keys.claim_write(key, call.tool, call.ctx.user_id)
             if state == "done":
                 call.detail = "repeat of an earlier write"
-                return MESSAGES.ticket_already_filed.format(previous=previous)
+                return call.reply(MESSAGES.ticket_already_filed.format(previous=previous))
             if state == "running":
                 raise RefusedError(MESSAGES.ticket_in_progress)
             try:
@@ -117,7 +117,7 @@ class RedmineTools:
             call.detail = f"created #{issue_id}"
             call.doc_ids = [f"redmine:issue:{issue_id}"]
             call.links = [f"{self._redmine.url}/issues/{issue_id}"]
-            return MESSAGES.ticket_filed.format(ticket=result)
+            return call.reply(MESSAGES.ticket_filed.format(ticket=result))
 
 
 PROMPTS = server_prompts("redmine")
@@ -128,7 +128,10 @@ def redmine_tools(
 ) -> RedmineTools:
     settings = services.settings
     redmine = Redmine(
-        services.knowledge.clients.redmine, settings.mcp.redmine_timeout, settings.mcp.redmine_error_chars
+        services.knowledge.clients.redmine,
+        settings.redmine_url,
+        settings.mcp.redmine_timeout,
+        settings.mcp.redmine_error_chars,
     )
     return RedmineTools(guard, settings.denylist, redmine, AuditStore(services.sessions))
 

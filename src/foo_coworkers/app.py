@@ -9,6 +9,7 @@ Run one uvicorn worker: each worker would start its own listeners.
     /knowledge/mcp   foo-knowledge (search, conflicts, documents, ownership, routing)
     /redmine/mcp     foo-redmine (create_ticket)
     /hooks/{source}  Gitea, BookStack and Redmine webhooks
+    /coworker/...    the /coworker slash command and its form (D-71)
     /health
 """
 
@@ -20,10 +21,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import fastmcp
 from fastapi import FastAPI
 
+from foo_coworkers.coworkers import form
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.mcp import knowledge_server, redmine_server
+from foo_coworkers.observability import tracing
 from foo_coworkers.security import listener
 from foo_coworkers.security.citations import ReturnedLinks
 from foo_coworkers.services import Services
@@ -34,6 +38,8 @@ from foo_coworkers.sync.queue import enqueue_catch_up
 log = logging.getLogger(__name__)
 
 SETTINGS = get_settings()
+# Continue the plugin's trace from each tool call's _meta, with no fastmcp spans (D-73).
+fastmcp.settings.telemetry_mode = SETTINGS.tracing.fastmcp_mode
 HOSTS = [SETTINGS.app.public_host]  # besides localhost (DNS-rebinding protection)
 KNOWLEDGE_MCP = knowledge_server.build_server().http_app(
     path="/mcp", stateless_http=True, allowed_hosts=HOSTS
@@ -45,13 +51,14 @@ async def citation_listener(services: Services, admin: Mattermost) -> None:
     """The citation check (D-60) for every coworker provisioned when the app started."""
     settings = services.settings
     links = ReturnedLinks(services.sessions, settings.security.citation_window_minutes)
-    socket_url = settings.mm_url.replace("http", "ws", 1) + "/api/v4/websocket"
+    socket_url = settings.mm_api_url.replace("http", "ws", 1) + "/api/v4/websocket"
     bots = await services.registry().bot_user_ids()
     await listener.run(admin, bots, links, socket_url, settings.security.listener_retry_seconds)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
+    tracing.client()  # the Langfuse tracer provider is in place before the first tool call
     services = await Services.open(SETTINGS)
     admin = await Mattermost.login_admin(SETTINGS)
     authorization = services.knowledge.clients.mm.headers["Authorization"]
@@ -61,20 +68,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
             asyncio.create_task(citation_listener(services, admin)),
         ]
         try:
-            yield {"services": services}
+            yield {"services": services, "admin": admin}
         finally:
             for task in listeners:
                 task.cancel()
             await asyncio.gather(*listeners, return_exceptions=True)
             await admin.aclose()
             await services.aclose()
+            tracing.shutdown()
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per API call otherwise
 
-app = FastAPI(title="Foo coworkers", lifespan=lifespan)
+app = FastAPI(title="Foo coworkers", lifespan=lifespan, telemetry={"tracing": SETTINGS.tracing.fastapi_spans})
 app.include_router(receiver.router)
+app.include_router(form.router)
 app.mount("/knowledge", KNOWLEDGE_MCP)
 app.mount("/redmine", REDMINE_MCP)
 

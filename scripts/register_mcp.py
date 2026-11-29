@@ -83,12 +83,12 @@ async def plugin_client() -> httpx.AsyncClient:
     settings = get_settings()
     async with httpx.AsyncClient() as anonymous:
         login = await anonymous.post(
-            settings.mm_url + "/api/v4/users/login",
+            settings.mm_api_url + "/api/v4/users/login",
             json={"login_id": settings.mm_admin_user, "password": settings.mm_admin_password},
         )
     login.raise_for_status()
     return httpx.AsyncClient(
-        base_url=settings.mm_url + "/plugins/mattermost-ai",
+        base_url=settings.mm_api_url + "/plugins/mattermost-ai",
         headers={"Authorization": "Bearer " + login.headers["Token"], "X-Requested-With": "XMLHttpRequest"},
         timeout=settings.mcp.register_timeout,
     )

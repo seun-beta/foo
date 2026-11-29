@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Create a BookStack API token for the admin user via the web UI (BookStack has no
-# API/CLI to mint tokens) and save it to .local/bookstack_token as "<id> <secret>".
+# API/CLI to mint tokens) and write it into the project's .env as FOO_BOOKSTACK_TOKEN_ID /
+# FOO_BOOKSTACK_TOKEN_SECRET (replacing old values; the file stays chmod 600, D-70).
 # STATE-CHANGING: adds a token row. Needed after a `docker compose down -v` reset.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
@@ -19,9 +20,10 @@ tok=$(curl -s -c "$J" -b "$J" $B/api-tokens/$uid/create | csrf)
 loc=$(curl -s -c "$J" -b "$J" -o /dev/null -w '%{redirect_url}' -X POST $B/api-tokens/$uid/create \
   --data-urlencode "_token=$tok" --data-urlencode "name=$NAME" --data-urlencode 'expires_at=')
 # The secret is only shown once, on the page we're redirected to.
-mkdir -p "$ROOT/.local"
-curl -s -c "$J" -b "$J" "$loc" | grep -oE 'value="[A-Za-z0-9]{32}"' | head -2 \
-  | sed 's/value="//;s/"//' | tr '\n' ' ' > "$ROOT/.local/bookstack_token"
-chmod 600 "$ROOT/.local/bookstack_token"
-[ "$(wc -w < "$ROOT/.local/bookstack_token")" -eq 2 ] && echo "saved $ROOT/.local/bookstack_token" \
-  || { echo "failed to capture token"; exit 1; }
+read -r id secret <<< "$(curl -s -c "$J" -b "$J" "$loc" | grep -oE 'value="[A-Za-z0-9]{32}"' | head -2 \
+  | sed 's/value="//;s/"//' | tr '\n' ' ')"
+[ -n "${id:-}" ] && [ -n "${secret:-}" ] || { echo "failed to capture token"; exit 1; }
+ENV="$ROOT/.env"; touch "$ENV"; chmod 600 "$ENV"
+grep -vE '^FOO_BOOKSTACK_TOKEN_(ID|SECRET)=' "$ENV" > "$ENV.new" || true
+printf 'FOO_BOOKSTACK_TOKEN_ID=%s\nFOO_BOOKSTACK_TOKEN_SECRET=%s\n' "$id" "$secret" >> "$ENV.new"
+chmod 600 "$ENV.new" && mv "$ENV.new" "$ENV" && echo "saved the token in $ENV"

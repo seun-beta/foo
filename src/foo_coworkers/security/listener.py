@@ -1,12 +1,12 @@
 """The citation listener (D-60): watches every coworker bot's posts over the Mattermost
-websocket and checks the links in each reply (``citations.py``).
-
-    uv run python -m foo_coworkers.security listen
+websocket and checks the links in each reply (``citations.py``). It runs in the app's
+lifespan (``app.py``).
 
 An admin's websocket only gets events from channels the admin is in, and coworker replies
 are mostly in DMs, so the listener connects once per coworker bot, as that bot: the admin
 mints a token per bot at start and revokes it on exit (like the scheduler, D-43). Coworkers
-provisioned after start are watched after the app restarts.
+provisioned after start are watched after the app restarts. A bot only gets events from
+channels it is a member of: DMs, and the channels ``provision`` adds it to (D-66).
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ FLAG_PROP = "foo_citation_check"  # marks our own flag replies, so they aren't c
 
 
 class Reader(Protocol):
-    async def human_messages(self, root_id: str) -> list[str]: ...
+    async def given_messages(self, root_id: str) -> list[str]: ...
     async def username(self, user_id: str) -> str: ...
 
 
@@ -45,9 +45,16 @@ class AdminReader:
     def __init__(self, admin: Mattermost) -> None:
         self._admin = admin
 
-    async def human_messages(self, root_id: str) -> list[str]:
+    async def given_messages(self, root_id: str) -> list[str]:
+        """The thread's posts whose links a reply may repeat: everything but LLM replies
+        and our flags, so people's messages and the scheduler's reports (D-72). An
+        earlier LLM reply doesn't count: a made-up link must not vouch for itself."""
         thread = await self._admin.api("GET", f"/posts/{root_id}/thread")
-        return [post["message"] for post in thread["posts"].values() if not post["props"].get("from_bot")]
+        return [
+            post["message"]
+            for post in thread["posts"].values()
+            if REQUESTER_PROP not in post["props"] and FLAG_PROP not in post["props"]
+        ]
 
     async def username(self, user_id: str) -> str:
         return str((await self._admin.api("GET", f"/users/{user_id}"))["username"])
@@ -73,23 +80,29 @@ class BotPoster:
 
 
 class CitationChecker:
+    """``instruction_links``: per bot, the links in the coworker's own instructions (a
+    helpdesk's ticket form, say); like links people wrote in the thread, they aren't flagged."""
+
     def __init__(
         self,
         links: ReturnedLinks,
         reader: Reader,
         poster: FlagPoster,
+        instruction_links: dict[str, list[str]],
     ) -> None:
         self._links = links
         self._reader = reader
         self._poster = poster
+        self._instruction_links = instruction_links
 
     async def handle(self, bot_user_id: str, event: dict[str, Any]) -> list[str] | None:
         """Check one websocket event; the flagged links, or None if it isn't a reply to check."""
         reply = reply_in(bot_user_id, event)
         if reply is None:
             return None
-        messages = await self._reader.human_messages(reply.root_id)
+        messages = await self._reader.given_messages(reply.root_id)
         given = [link for message in messages for link in links_in(message)]
+        given += self._instruction_links.get(bot_user_id, [])
         flagged = unreturned(reply, await self._links.returned_for(reply), given)
         is_new = await self._links.save_check(reply, len(links_in(reply.message)), flagged)
         if is_new and flagged:
@@ -139,18 +152,29 @@ async def watch(
         await asyncio.sleep(retry_seconds)
 
 
+async def instruction_links(admin: Mattermost, bot_user_ids: list[str]) -> dict[str, list[str]]:
+    """The links in each coworker's instructions, as provisioned in the Agents plugin."""
+    agents = await admin.plugin("GET", "/agents")
+    return {
+        agent["botUserID"]: links_in(agent["customInstructions"])
+        for agent in agents
+        if agent["botUserID"] in bot_user_ids
+    }
+
+
 async def run(
     admin: Mattermost, bot_user_ids: list[str], links: ReturnedLinks, socket_url: str, retry_seconds: float
 ) -> None:
     """Mint a token per bot and watch every bot until cancelled (the app shutting down), then
     revoke the tokens."""
+    instructions = await instruction_links(admin, bot_user_ids)
     tokens = {
         bot: await admin.api("POST", f"/users/{bot}/tokens", {"description": "citation check"})
         for bot in bot_user_ids
     }
     clients = {bot: admin.with_token(token["token"]) for bot, token in tokens.items()}
     try:
-        checker = CitationChecker(links, AdminReader(admin), BotPoster(clients))
+        checker = CitationChecker(links, AdminReader(admin), BotPoster(clients), instructions)
         async with asyncio.TaskGroup() as group:
             for bot, token in tokens.items():
                 group.create_task(watch(socket_url, bot, token["token"], checker, retry_seconds))

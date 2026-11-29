@@ -14,7 +14,7 @@ users:
   access: all
 
 tools:
-  http://host.docker.internal:8790/knowledge/mcp: [search_knowledge, get_document, route_request]
+  http://app:8790/knowledge/mcp: [search_knowledge, get_document, route_request]
 
 scope:
   sources: [bookstack, redmine, mattermost]

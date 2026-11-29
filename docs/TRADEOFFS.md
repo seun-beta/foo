@@ -248,7 +248,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** a Mattermost lookup per call (cached), and teams like security can't use a coworker in their own channel.
 - **Revisit when:** the policy gets an owner and allows audited, dedicated coworkers for those teams.
 
-### T-38 Servers on host loopback for now 🟡 (D-38)
+### T-38 Servers on host loopback for now 🟡 (D-38) — done: Compose services with no published port (T-68)
 - **Chose / over:** `127.0.0.1` on the host **over** `0.0.0.0` (the spike) or containers.
 - **Gained:** nothing on the LAN can reach the servers; quick dev loop.
 - **Gave up:** any local process can still call them (the shared secret is the guard).
@@ -276,7 +276,7 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Chose / over:** YAML templates and an idempotent provisioner **over** clicking agents together in the System Console or the plugin's export/import JSON.
 - **Gained:** reviewable, versioned coworkers (scope, owner, tool grants together), reproducible after a reset, and the registry the MCP servers need for scope.
 - **Gave up:** console edits are overwritten on the next run; self-service team setup still needs a PR or an admin.
-- **Revisit when:** ~300 teams self-serve: a small "create coworker from template" form that writes the template and runs `provision` with approval (D-15).
+- **Revisit when:** ~300 teams self-serve: a small "create coworker from template" form that writes the template and runs `provision` with approval (D-15). Built without the approval step: `/coworker` (D-71, T-71).
 
 ### T-43 Short-lived bot tokens for scheduled posts 🟡 (D-43)
 - **Chose / over:** mint, post, revoke per run **over** storing a long-lived token per coworker bot.
@@ -412,9 +412,64 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** more dependencies and a Redis container; async code is harder to read and test; the queue is no longer a table we can query or replay with SQL, and enqueueing isn't in the same transaction as our writes; Celery tasks need a small wrapper to run async code.
 - **Revisit when:** debugging lost or stuck work gets hard: add Flower or a results backend, or bring back an events table as a record.
 
+### T-65 A real page edited and restored for the live-sync demo 🟡 (D-65)
+- **Chose / over:** editing a seeded page through the API and saving its text back **over** a demo-only page or database surgery.
+- **Gained:** the demo changes the answer to a question it already asks; it goes through the same webhook → Celery → index path as a real edit; every step is checked.
+- **Gave up:** the page's revision history grows by two per run, and its last-edited date and editor become the restore's.
+- **Revisit when:** the history matters (a customer audit, a hand-in that must match the seed byte for byte): use a demo page in a demo book, created and deleted by the scenario.
+
+### T-66 Bots join only the channels they're allowed in by name 🟡 (D-66)
+- **Chose / over:** joining the `allow` channels at `provision` **over** joining every channel for `block` coworkers, or leaving bots out of channels.
+- **Gained:** the service-desk replies, the ones most read by many people, are checked; no extra code path in the listener.
+- **Gave up:** a "bot joined" system message in each allowed channel; `@policy-helper` and `@who-owns` replies in channels stay unchecked unless the bot is a member.
+- **Revisit when:** coworkers are used in channels a lot: the plugin pre-post hook (T-60) instead of membership.
+
+### T-67 Links from the instructions count as given 🟡 (D-67)
+- **Chose / over:** allowing the links in the agent's instructions **over** flagging them or moving them into a tool.
+- **Gained:** no false flag on every service-desk answer that points at its ticket form.
+- **Gave up:** whoever edits the instructions can allow any link; the check reads them once at start (restart after `provision`, as before).
+- **Revisit when:** instructions are edited by teams themselves (Part 5 form edits): review links in instructions, or serve fixed links from a tool.
+
+### T-68 Containers on the Compose network, two URLs per system 🟡 (D-68)
+- **Chose / over:** one image, `app` + `worker` + two one-shot steps in the same Compose project, reached by service name **over** host processes on loopback.
+- **Gained:** one `up` starts everything; restarts on failure and after a reboot; no port of ours on the host; the links people click are unchanged.
+- **Gave up:** four more settings (`*_api_url`); a rebuild after each code change; Mattermost allows outbound calls to `app` (a name, not a range); the secret-file check only applies on the host.
+- **Revisit when:** production: an orchestrator with secrets from a vault, the image built in CI, and one internal DNS name per system instead of Compose names.
+
+### T-69 Flower over a stored record of failures 🟡 (D-69)
+- **Chose / over:** Flower on Celery's events **over** a result backend or bringing back an events table.
+- **Gained:** a page that lists failed and retried tasks with their arguments and errors, with no code of ours.
+- **Gave up:** history lives in Flower's memory; one more service holding our secrets; basic auth, not SSO.
+- **Revisit when:** someone needs to replay failures after a restart, or alerts: a result backend plus alerts on the failure rate.
+
+### T-70 One secrets file ✅ (D-70)
+- **Chose / over:** one `.env` **over** a file per consumer (`.local/settings.env`, `.local/langfuse.env`, `.local/bookstack_token`).
+- **Gained:** one file to create, copy into a worktree, back up and `chmod 600`; no duplicated BookStack token.
+- **Gave up:** least privilege between containers: each one that reads it gets every secret.
+- **Revisit when:** anything beyond one developer machine: per-service secrets from a vault or Docker secrets.
+
+### T-71 Self-service form, no approval 🟡 (D-71)
+- **Chose / over:** a Mattermost form that provisions at once **over** a form that opens a pull request, or admin approval first.
+- **Gained:** a team makes a coworker in a minute without git; it can't reach more than its creator can see, and the guard still applies requester, channel and denylist on every call.
+- **Gave up:** no review of who creates what (only the owner on record and the audit log); coworkers from the form aren't in git; nothing to edit or delete them yet.
+- **Revisit when:** more than a few teams use it: an approval step and edit/delete, and a cap per team.
+
+### T-72 The thread's non-LLM posts vouch for links 🟡 (D-72)
+- **Chose / over:** trusting links in people's and the scheduler's posts **over** recording the report's links as "returned" when it is posted.
+- **Gained:** follow-ups in a report thread aren't flagged for repeating the report; one rule, no new table rows.
+- **Gave up:** a post by another integration in the thread can bring links the check then accepts.
+- **Revisit when:** other bots post in coworker threads: record the scheduler's links in `security.returned_links` instead, and go back to people-only.
+
+### T-73 One trace per turn through a second plugin patch 🟡 (D-73)
+- **Chose / over:** sending the plugin's trace context in `_meta` and continuing it in our servers **over** separate plugin and server traces grouped only by user and channel.
+- **Gained:** one Langfuse trace shows a whole question: each LLM call (title included), each tool call, what retrieval found, what the guard let through or held back and why, what the screen withheld, the classifier's cost. Debugging an answer means opening one trace, and nothing else is in the list.
+- **Gave up:** a bigger plugin fork to rebuild per release (trace context, title context); FastAPI's HTTP spans (off, or they break the link); no traces for the pipeline (sync, crawls, citation check), so their problems need logs and Flower; trace contents include company text (kept on this machine, credentials masked).
+- **Gave up (amendment):** keeping tool calls out of the trace list relies on an SDK internal (the `langfuse_trace_id` baggage key); an SDK upgrade can bring the extra rows back, which only a look at the trace list shows.
+- **Revisit when:** the plugin propagates trace context itself (upstream PR), or it sends prompt and completion text (then decide what to mask, D-05 channels first).
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
-- Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).
+- Upstream our Agents plugin patch (channel, team, bot, requester and the W3C trace context in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).
 - MCP servers in stateless HTTP mode, so a restart doesn't break every user's session (the plugin doesn't reconnect on "session not found").
 - An MCP gateway that enforces the denylist and audit centrally; allowlisted third-party servers such as Salesforce, NetSuite and Workday (T-03).
 - Identity from SSO/SCIM, not username matching (T-08).

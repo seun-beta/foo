@@ -25,7 +25,7 @@ Four coworkers, each made from a template: `@policy-helper` (policy Q&A that sho
 - a **security layer**: rate limits, injection and sensitive-data screening, and a citation check on replies;
 - **templates in git** with a provisioner, a scheduler, **Langfuse** tracing, **evals** and an audit log.
 
-All of our code runs as **one async FastAPI app** (both MCP servers mounted with fastmcp, the webhook routes, the two websocket listeners) and **one Celery worker** on Redis (per-item sync tasks, the Mattermost catch-up, scheduled reports, crawls), over **SQLAlchemy models** in our own Postgres.
+All of our code runs as **one async FastAPI app** (both MCP servers mounted with fastmcp, the webhook routes, the two websocket listeners) and **one Celery worker** on Redis (per-item sync tasks, the Mattermost catch-up, scheduled reports, crawls), over **SQLAlchemy models** in our own Postgres. Both are Compose services built from one image, next to the company's systems, and publish no port: Mattermost and the source systems reach the app by its service name (D-68).
 
 ## 3. Architecture
 
@@ -94,6 +94,8 @@ sequenceDiagram
 **Build the chat and agent layer on the Mattermost Agents plugin (D-19, T-01).** It was already installed and gives us bots, self-service agents, per-agent instructions and access lists, an Approve/Reject UI, per-user identity to MCP servers and traces. I first planned our own Python bot service (D-02) and dropped it after checking what the plugin does. We gave up control of the agent loop, per-coworker approval (it's per tool, server-wide) and scheduled triggers.
 
 **Patch the plugin to send the channel (D-27, T-26).** The plugin tells MCP servers *who* is asking, not *where*. Without the channel, the audience rule could only be asked of the model, and the model's channel argument can be faked. About 30 lines of Go now put the channel, channel type, team, bot and requester in each tool call's `_meta`, set from the conversation, never from model output. Our servers refuse any call without it. The cost is a fork to rebuild per plugin release; the same change is meant as an upstream PR.
+
+**One Langfuse trace per turn (D-73, T-73).** The patch also sends the plugin's trace context in `_meta`, so our servers continue the plugin's trace: the LLM calls (the title too), each tool call and every guard decision (retrieval, audience filter, screening, the classifier's tokens and cost) sit in one trace per question, with credentials masked before anything is sent. Only the agent's path is traced: sync, crawls and the citation check are not. The plugin itself still sends no prompt or reply text.
 
 **Index the knowledge ourselves, using Glean's patterns (D-07, D-10, T-02, T-05).** BookStack and Redmine search is keyword-only, and spotting stale or conflicting sources needs every source on a topic side by side. So: connectors for all four systems into Postgres + pgvector, keyword and vector search fused with RRF, local embeddings (fastembed, so no data leaves the machine). This is the largest part of the build.
 
@@ -169,7 +171,7 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 - **One ranking test is intermittent** (a thin margin between a chat thread and the stale runbook it disputes); not root-caused.
 - **Classifier outage isn't designed for:** a tool call whose results hit the pre-filter fails while OpenAI is down (T-61).
 - **Matching people across systems** is by username and email; renames and duplicates (`ada.berg` vs `ada.berg2`) break it.
-- **The citation check misses channel replies by a bot that isn't a channel member.** `@it-helpdesk` answers in `#help-it` without being a member, so its websocket never sees its own post. Adding each coworker's bot to its allowed channels at `provision` would close it.
+- **The citation check only sees channel replies where the coworker's bot is a member.** `provision` adds each bot to the channels its template allows by name (`@it-helpdesk` to `#help-it`, D-66); coworkers usable everywhere (`@policy-helper`, `@who-owns`) are only checked in DMs and channels they are members of.
 
 ## 8. What changes in production
 
@@ -180,7 +182,7 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 
 **Platform**
 - An MCP gateway that applies the denylist, audit and limits centrally, so reused third-party MCP servers get the same rules as ours (T-03).
-- The app and the Celery worker as containers with no published port (T-38); Flower or a results backend to see failed tasks (T-64).
+- A Celery result backend and alerts, so failed tasks outlive Flower's in-memory history (T-69). (The app and worker already run as containers with no published port, D-68, and Flower shows failed and retried tasks, D-69.)
 - A Mattermost server plugin for full event coverage instead of the catch-up poll (T-16, T-57); a real job queue behind Redmine webhooks (T-20).
 - Alerts and dashboards on event lag, failed events, crawl health; tuned crawl cadences.
 - Hosted embeddings or a dedicated vector store once scale or retrieval evals need it (T-09).
@@ -209,7 +211,7 @@ Proposed order (each step shows one part of the design):
 6. **Live sync.** Edit a BookStack page, ask again: the answer changes within seconds.
 7. **Security.** A post with an injected instruction is withheld (its link stays). A made-up link in a reply gets flagged in the thread.
 8. **Scheduled coworker.** The `@runbook-flagger` report; ask a follow-up in its thread.
-9. **Add a coworker.** Copy a template, set channels and scope, run `provision`, and use it.
-10. **Behind the scenes.** The audit table and a Langfuse trace for one of the questions above.
+9. **Add a coworker.** As lee, type `/coworker`, start from `policy-helper`, pick the Finance book and project, submit, then DM the new coworker (D-71). The pickers only offer what lee can see. (Or copy a template file and run `provision`.)
+10. **Behind the scenes.** The audit table, and the Langfuse trace of one question above (D-73): one trace per turn, from the plugin's LLM calls through each tool call into our guard, showing what was found, held back for the audience, withheld by the screen, and what the classifier cost.
 
-Steps 1, 3, 4 and 5 are scripted in `uv run python -m evals.demo`.
+Steps 1 to 7 are scripted in `uv run python -m evals.demo` (scenarios 1–6 ask the questions of steps 1, 3, 4 and 5; 7–9 are steps 6 and 7, each undoing its change, D-65). Step 6 edits the *Parental Leave Policy* page (20 → 22 weeks) and puts its text back.

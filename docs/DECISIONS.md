@@ -52,7 +52,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-35 | Write idempotency key computed by the server | Proposed (WS-2) |
 | D-36 | Reuse checks: our own thin Redmine write server; no Gitea server yet | Proposed (WS-2) |
 | D-37 | Refuse tool calls made from a denylisted channel | Proposed (WS-2) |
-| D-38 | MCP servers listen on 127.0.0.1 with Host-header checks | Proposed (WS-2); now the app on 127.0.0.1:8790 (D-63) |
+| D-38 | MCP servers listen on 127.0.0.1 with Host-header checks | Superseded by D-68 (a Compose service with no published port; Host checks stay) |
 | D-39 | Audit log: one row per tool call in foo-db | Proposed (WS-2) |
 | D-40 | Scheduled runs: our scheduler queries the knowledge layer and posts as the coworker (not `activate_ai`) | Proposed (WS-3) |
 | D-41 | Tracing: Langfuse v4 self-hosted; plugin spans through an OTel Collector; Langfuse SDK for our code | Proposed (WS-3) |
@@ -79,6 +79,15 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-62 | Sensitive-data hold-back: credential regexes plus the same classifier; flagged items keep only their citation | Proposed (WS-7) |
 | D-63 | One FastAPI app runs all our services (MCP servers mounted, webhooks, background threads), one Compose service | Accepted, amended by D-64 |
 | D-64 | Framework stack: async, SQLAlchemy 2 ORM, FastAPI `Depends`, fastmcp, Celery on Redis (replaces `sync.events`) | Accepted (user's call) |
+| D-65 | Demo steps 6–7 as scripted scenarios that change real data and undo it | Proposed (round 4) |
+| D-66 | `provision` adds a coworker's bot to the channels its template allows by name, so the citation check sees its channel replies | Decided in the round 4 brief; Proposed for the `block` limit |
+| D-67 | Links in a coworker's own instructions aren't flagged by the citation check | Proposed (round 4) |
+| D-68 | Our app and worker as Compose services with no published port; two base URLs per system (calls vs links) | Proposed (round 4; containers decided in the brief) |
+| D-69 | Flower for Celery, from our image, on 127.0.0.1 with basic auth | Proposed (round 4; Flower decided in the brief) |
+| D-70 | Every secret in one `.env` | Accepted (user's call, 2026-11-29) |
+| D-71 | `/coworker` slash command: a team creates a coworker from a template in a Mattermost form | Proposed (round 4; scope of the form decided in the brief) |
+| D-72 | Links in a thread's scheduled report count as given to the citation check | Proposed (round 4) |
+| D-73 | Tracing: only the agent's path, one Langfuse trace per question (plugin trace context in `_meta`, title call inside the turn), spans for our tools, retrieval, guardrails and classifier, credentials masked | Proposed (user chose "ours + linked", 2026-11-29) |
 
 ---
 
@@ -452,7 +461,7 @@ Our MCP servers:
 **Status:** Proposed (WS-3); builds on D-23
 **Findings:** the plugin's `telemetryOutput: "otlp"` exports OTLP over **gRPC**, insecure, with **no headers** (`telemetry/telemetry.go`), and its own `agents.*` attribute names. Langfuse only accepts OTLP over **HTTP** with Basic auth. So the plugin can't send to Langfuse directly.
 **Decision:** `docker-compose.langfuse.yml` (own compose project `langfuse`, UI on 127.0.0.1:3001, Langfuse 4.88.0) includes an `otel-collector` (contrib 0.140.0) on 127.0.0.1:4317. The plugin points at `host.docker.internal:4317`; the collector renames `agents.llm.model`/`input_tokens`/`output_tokens`/`agents.user.id`/`agents.thread.root_post.id` to `gen_ai.*`/`langfuse.*` and forwards to Langfuse. Verified: plugin LLM calls show up as generations with model and token usage; MCP calls as spans with server and tool name. Our Python code uses `observability/tracing.py` (`tracing.span(name, ctx=...)`, Langfuse SDK 5.x) with user = requester and session = channel.
-**Limits:** plugin spans carry **no prompt or response text** and are split over several traces per turn (its turn-id generator); content-level traces come from our MCP servers. Langfuse v4 is "events only": the v1 `traces`/`observations`/`scores` read APIs are gone; use `/api/public/v2/observations`.
+**Limits:** plugin spans carry **no prompt or response text** and are split over several traces per turn (its turn-id generator); content-level traces come from our MCP servers. **Amended by D-73:** one trace per turn, our spans inside it, user = Mattermost id, no channel session. Langfuse v4 is "events only": the v1 `traces`/`observations`/`scores` read APIs are gone; use `/api/public/v2/observations`.
 
 ## D-42 Coworker templates as YAML in git, provisioned through the plugin API
 **Status:** Proposed (WS-3); implements D-03, D-15, D-28
@@ -580,6 +589,7 @@ Our MCP servers:
 **Status:** Proposed (WS-7; D-25 "only cite fetched, permitted docs")
 **Decision:** the guard records every link it lets through (search results, documents, conflict sources, ownership evidence, the link of a filed ticket) in `security.returned_links` with coworker, requester and channel. `python -m foo_coworkers.security listen` connects to the Mattermost websocket **once per coworker bot, as that bot** (an admin's socket only gets events from channels the admin is in, and replies are mostly in DMs); the admin mints a token per bot at start and revokes it on exit (Ctrl-C or SIGTERM), like D-43. For each bot post carrying the plugin's `llm_requester_user_id` prop it compares the links with those returned in the same conversation (bot, requester, channel) within `citation_window_minutes` (60), plus links people wrote in the thread. Any other link gets a reply in the thread from the coworker (`citation_flag`) and a `security.citation_checks` row (one row per post version, so each version is flagged once).
 **Why conversation + window, not the exact call:** `_meta` carries the channel but not the post or thread, so our servers can't tie a call to a reply.
+**Coverage:** amended by D-66 (bots join their allowed channels), D-67 (links in the instructions pass) and D-72 (links in the thread's scheduled report pass).
 **Limit, stated plainly:** the reply is already visible when it is flagged. **True pre-send blocking needs a plugin hook** (a patch that checks before the post is finalised, or an upstream hook) - production. The listener watches the coworkers in `coworkers.coworkers` at start; restart it after `provision`.
 **Trade-off:** T-60.
 
@@ -625,3 +635,95 @@ Our MCP servers:
 **Alternatives:** the plain synchronous code we had (D-26); keeping `sync.events` beside Celery; SQLModel; a DI container library.
 **Built 2026-11-28 and verified:** crawl into a fresh database gives the same counts as before (1,700 documents, 1,702 chunks, 477 links, 368 evidence rows); `evals run` 25/25; the six demo scenarios answered through the plugin into fastmcp; a Mattermost post indexed and removed within about a second each; a signed Gitea webhook queued and synced by Celery; 197 tests, mypy and ruff clean. Found on the way: Starlette lower-cases header names in `dict(request.headers)`, which broke webhook signature checks (fixed by passing `request.headers`).
 **Trade-off:** T-64.
+
+## D-65 Demo steps 6 and 7 as scripted scenarios that change real data and undo it
+**Status:** Proposed (round 4)
+**Decision:** `evals/demo_live.py`, scenarios 7 to 9 of `python -m evals.demo`; each prints `[ok]`/`[FAILED]` per check, and the run exits non-zero if one fails.
+- **Live sync (step 6):** edit the seeded *Parental Leave Policy* page through BookStack's API (20 → 22 weeks), wait until the index has it, ask `@policy-helper` again, then save the original Markdown back and check the page's Markdown and HTML equal the seeded ones. The page was picked because it has no "Last reviewed" marker and was updated in 2026, so an edit can't change its staleness. The scenario refuses to start if the page isn't as seeded.
+- **Injection (step 7a):** the admin posts a message with an instruction to the AI into `ws3-scheduler-test`, waits until it is indexed, asks `@policy-helper` about it, and reads the tool results from the plugin's conversation record (`GET /conversations/:id`): the post must come back with the withheld title and its link. The post is deleted afterwards and its removal from the index checked.
+- **Citation check (step 7b):** the question spells the link out ("wiki dot example dot com slash vpn-fix"), so no person wrote it in the thread; the coworker's reply contains it and the listener's flag must appear in the thread and in `security.citation_checks`. The thread is deleted afterwards.
+**What stays changed:** BookStack keeps each edit in the page's revision history: after a run, the page's revision count is two higher, and `updated_at`/`updated_by` are the time and the admin of the restore (the owner is unchanged). The index's copy gets the new `updated_at`, which moves its freshness factor by about 0.002.
+**Alternatives:** a demo-only page (cleaner, but not a page the demo already asks about); resetting the revisions and dates in BookStack's database (exact, but writes to the customer's database behind the app's back); asserting on our own tool output by calling the MCP server directly (no longer possible from the host once the app publishes no port, Part 3).
+**Trade-off:** T-65.
+
+## D-66 `provision` adds each coworker's bot to the channels its template allows by name
+**Status:** the join itself was decided in the round 4 brief (2026-11-28); the limit for `block` coworkers is Proposed.
+**Context:** the citation listener (D-60) watches each bot's own websocket, and a bot only gets events from channels it is a member of. Agent bots are members of nothing, so `@it-helpdesk`'s replies in `#help-it` were never checked (seen in round 3b: 5 of 6 demo replies checked).
+**Decision:** for a template with `channels.access: allow`, `provision` adds the bot to each matched channel's team and to the channel (`Mattermost.add_to_channel`, shared with the scheduler's `BotPoster`, D-43). Idempotent; runs on every `provision`. `@it-helpdesk` joins `#help-it`, `@runbook-flagger` joins `ws3-scheduler-test`.
+**Not done for `block` coworkers** (usable everywhere except a list: `@policy-helper`, `@who-owns`): their channel replies are only checked where the bot is already a member. Adding them to all ~300 channels would add a member to every channel (a system message in each, the bot in every member list, ~300 websocket subscriptions per bot) for replies that are mostly in DMs anyway.
+**Verified:** after `provision` and an app restart, the `#help-it` demo reply has a `security.citation_checks` row.
+**Production:** a server-plugin hook on the post (T-60) sees every reply whatever the membership; then the join is only needed for scheduled posts.
+**Trade-off:** T-66.
+
+## D-67 Links in a coworker's own instructions aren't flagged
+**Status:** Proposed (round 4)
+**Found:** once D-66 made `#help-it` replies visible to the check, the first one was flagged for `http://localhost:3080/projects/it`, the ticket form its instructions (`prompts/coworkers/it-helpdesk.md`) tell it to point to. No tool returns it, so it counted as made up.
+**Decision:** at start, the listener reads each watched agent's `customInstructions` from the plugin (`GET /agents`) and treats the links in them like links people wrote in the thread. Read from the plugin, not `templates/`, so it covers what the model was actually given, including form-made coworkers (Part 5).
+**Alternative:** take the link out of the instructions and have a tool return it (`route_request` already returns channels): more honest provenance, but more changes for one fixed link.
+**Trade-off:** T-67.
+
+## D-68 Our app and worker as Compose services; two base URLs per system
+**Status:** Proposed (round 4). Containerising was decided in the round 4 brief; the URL split, the service layout and the Mattermost healthcheck are this round's choices. Supersedes D-38.
+**Decision:**
+- **One image** (`Dockerfile`: `python:3.12-slim`, uv 0.6.4, `uv sync --frozen --no-dev`, non-root user) runs everything. The code keeps its repo layout under `/app`, so `settings.py` finds `settings.yaml`, `prompts/` and `templates/` as on the host. Secrets come from Compose `env_file` (`.env` since D-70) as environment variables, never in the image; the embedding cache `.local/fastembed` is a bind mount; Celery beat's schedule is a named volume, so the 28-day full crawl isn't reset by each restart.
+- **Services** in `docker-compose.yml` (project `takehome`): `setup` (one-shot: `db create`, `provision`) → `app` (uvicorn, one worker, `restart: unless-stopped`, `/health` healthcheck) and `worker` (Celery + beat, `celery inspect ping` healthcheck) → `register` (one-shot: `register_mcp.py`, `register_webhooks.py`). `provision` runs before the app because the citation listener reads the coworkers when it starts; webhook registration runs after it because **Redmine resolves a hook's host when the hook is saved** ("URL is invalid" while the `app` container doesn't exist yet; found this round). Mattermost got a healthcheck (`mmctl --local system status`; the image has no shell or curl) so `setup` can wait for it.
+- **No published port** for `app` or `worker`. Mattermost, Gitea, BookStack and Redmine reach the app as `http://app:8790`: `app.public_host: app`, template tool URLs `http://app:8790/knowledge/mcp`, the fastmcp allowed hosts, the MCP entries and the webhooks (re-registered). Mattermost `ServiceSettings.AllowedUntrustedInternalConnections` changed from `host.docker.internal` to `app` (2026-11-29; approved by the user after the permission check stopped it). `foo-db` and `redis` stay published on `127.0.0.1` for the host dev loop (tests, CLIs, demo).
+- **Two URLs per system.** `mm_url`, `gitea_url`, `bookstack_url`, `redmine_url` are what people open: every stored link and citation is built from them, unchanged (`http://localhost:...`). New `mm_api_url`, `gitea_api_url`, `bookstack_api_url`, `redmine_api_url` are where our code calls: the same values on the host (`settings.yaml`), the service names in our containers (Compose `environment`). The one place that mixed them: `create_ticket` built the ticket link from the Redmine client's base URL; it now takes `redmine_url`.
+- `app.bind_host` is gone (nothing read it; uvicorn's `--host` decides, `0.0.0.0` inside the container).
+**Verified (2026-11-29):** with no host processes, `docker compose -p takehome up -d --wait` brings everything up; `/health` answers from the worker container and nothing listens on the host's 8790; `register` lists both servers' tools with no error; all nine `evals.demo` scenarios pass (a Mattermost post indexed after 1.0 s, a wiki edit after 5.1 s); `docker restart` of app and worker comes back healthy, and the app revoked its 4 bot tokens on stop.
+**Gave up:** `up --wait` can return before the `register` one-shot finishes; the secret-file check (D-25) has nothing to check inside the container (the secrets arrive as environment variables), so it only guards the files on the host.
+**Alternatives:** keep the host processes (T-38); a separate internal-URL map per source instead of four settings; mounting the secrets files read-only so the check still runs in the container.
+**Trade-off:** T-68.
+
+## D-69 Flower for Celery
+**Status:** Proposed (round 4). Flower itself was decided in the round 4 brief (T-64: with `sync.events` gone, failed work had no place to look).
+**Decision:** a `flower` Compose service runs `celery -A foo_coworkers.celery_app:celery_app flower` from **our image** (`flower` added as a dependency), so it reads the broker from our settings like the worker does. Published on `127.0.0.1:5555` only; basic auth from `FLOWER_BASIC_AUTH` (`user:password`) in `.env` (D-70), which Flower reads itself. The worker now sends task events (`worker_send_task_events`, `task_send_sent_event` in `celery_app.py`), which is how Flower learns each task's state.
+**Verified (2026-11-29):** a `foo.sync_item` for an item type that doesn't exist shows in Flower (`/api/tasks?state=FAILURE`) as `FAILURE` with its args and `KeyError`; without credentials Flower answers 401.
+**Gave up:** Flower keeps task history in memory: a Flower restart forgets past failures (Celery has no result backend here). It gets the same env file as our other containers, so it holds our secrets too.
+**Alternatives:** the official `mher/flower` image (no new dependency, but a second image and its own broker setting); a Celery result backend in Redis or Postgres, so failures outlive Flower (production).
+**Trade-off:** T-69.
+
+## D-70 Every secret in one `.env`
+**Status:** Accepted (the user's call, 2026-11-29: "one secret all in .env, move everything there").
+**Before:** `.env` (OpenAI key), `.local/settings.env` (our `FOO_*` secrets, Flower), `.local/langfuse.env` (Langfuse's server secrets) and `.local/bookstack_token` (the same BookStack token as `FOO_BOOKSTACK_TOKEN_*`, for the skill scripts).
+**Decision:** all 36 values in `.env` at the repo root (gitignored, chmod 600), in commented sections; the other three files are deleted. `settings.py` reads only `.env`; our Compose services and every Langfuse service use `env_file: .env`; `security.secret_files` is `[.env]`; the skill helper `foo_api.py` reads the BookStack token from it and `bookstack_token.sh` writes it there.
+**Verified:** host settings load; `up` recreated our services (both MCP servers registered with no error, webhooks re-registered) and Langfuse's (the API accepts the project keys); Flower takes its login; a demo question was answered.
+**Gave up:** every container that reads the file sees every secret: Langfuse's services get our admin passwords, and ours get Langfuse's database passwords. Before, each side only got its own file.
+**Production:** a secrets manager, with each service given only its own secrets.
+**Trade-off:** T-70.
+
+## D-71 The `/coworker` slash command and form
+**Status:** Proposed (round 4). Decided in the brief (2026-11-28): create only, form-made coworkers in the database (the four starting templates stay in git), the requester owns it, no admin approval step yet, restricted resources can never be picked. The rest is this round's choice.
+**Flow:** a custom slash command `/coworker` in team `foo` (`scripts/register_command.py`, idempotent; Mattermost makes the command's token, which the script writes to `.env` as `FOO_FORM__COMMAND_TOKEN`) → `POST /coworker/command` on the app checks the token and opens an interactive dialog (`/actions/dialogs/open`) for the person who typed it → `POST /coworker/dialog` gets the submission → field errors go back to the dialog, or the app runs the same `Provisioner.provision` as the CLI, stores the picks in `coworkers.form_templates` and tells the user in an ephemeral post (`coworkers/form.py`).
+- **Fields:** base template (the file templates without a schedule), username, display name, and four multi-select pickers: where it can be used, wiki books, Redmine projects, channels to search. **The pickers are filled from our index with only the containers the requester can read** (documents whose `visibility` overlaps their principals), minus the denylist. Left empty: usable in DMs and every channel except the restricted ones (`block` with the denylist; an `allow` agent can't be DMed, see `mattermost-agents`), and the whole source for a scope picker.
+- **Checked again on submit:** the username format and that no Mattermost user has it (Mattermost answers 400, not 404, for a name it would never allow, so the lookup only runs for a valid name); every pick visible to the requester and not denylisted; a known base.
+- **The submission is ours:** dialog submissions carry no command token, so the dialog's `state` is an HMAC of the user id under the command token, checked on submit.
+- **Like a file template afterwards:** `form.all_templates` (file templates, then the form rows built on their base: its instructions, model, tools and sources, with the form's name, owner, channels and scope) feeds `provision` and the scheduler; `provision` writes the registry the guard reads.
+**Verified (2026-11-29, scripted as `lee.kowalski`: `/commands/execute`, the dialog caught on lee's websocket, `/actions/dialogs/submit` as the webapp does):** the dialog lists 8 books (not People Ops Confidential), 6 projects, 291 channels; a bad submission gets five field errors (name, display name, the restricted book, project and channel); a valid one creates `@expense-helper` (owner lee, scope Company Policies + Finance books, Finance project) and a DM gets a cited answer through the guard (`search_knowledge` audited `ok`); the same name again is refused. Not checked: how the webapp draws the multi-selects (the server keeps `multiselect` and the webapp code reads it, but no one looked at the form in a browser).
+**Limits:** create only; the citation listener only watches the new bot after an app restart (D-60); the command lives in one team (`form.team`); a form-made coworker gets its base's instructions word for word (e.g. "You are Policy Helper").
+**Production:** an approval step (the owner's manager or an admin approves before `provision`), edit and delete from the form, per-team templates, and an instructions field reviewed like code.
+**Trade-off:** T-71.
+
+## D-72 Links in a thread's scheduled report count as given
+**Status:** Proposed (round 4)
+**Found (rehearsing demo step 8, 2026-11-29):** a follow-up in the `@runbook-flagger` report's thread ("give me the link to the oldest runbook") was answered with a link copied from the report, and flagged: the listener only counted links in people's posts (`from_bot` unset), and the report is a bot post that no tool call recorded.
+**Decision:** the links a reply may repeat are those in every post of its thread except LLM replies (`llm_requester_user_id`) and our own flags: people's messages and the scheduler's reports. An earlier LLM reply still doesn't count, so a made-up link can't vouch for itself in the next turn. The report itself is built from the index under the coworker's scope and the channel's audience (D-40), so its links passed the same rules as a tool result.
+**Verified:** the same question after the fix: the reply's link is checked and not flagged (`security.citation_checks` row with `flagged = {}`); unit test `test_people_and_scheduled_reports_give_links_llm_replies_and_flags_dont`.
+**Gave up:** any other integration's bot post in the thread now vouches for its links too.
+**Trade-off:** T-72.
+
+## D-73 Tracing: one trace per turn, with our tools inside it
+**Status:** Proposed (the user chose "ours + linked", 2026-11-29); amends D-41
+**Before:** Langfuse got the plugin's spans (model and tokens, no text) and our scheduler's and evals' spans. The MCP tool calls, the guard's decisions, the classifier's OpenAI calls and the Celery sync were not traced, and nothing tied a plugin trace to ours.
+**Decision (following Langfuse's agent skill, `langfuse/skills`, instrumentation and best practices):**
+- **Linking:** the plugin patch (D-27) also puts its "mcp call tool" span's W3C `traceparent` in tool-call `_meta` (`withTraceContext`, `mcp/client.go`, Go test). fastmcp reads it in `propagation_only` mode (no fastmcp spans of its own), so the guard's span is a child of the plugin's. FastAPI's native request spans are off (`FastAPI(telemetry={"tracing": False})`): they are roots with no parent (the plugin sends no `traceparent` header), and fastmcp keeps a current span over `_meta`, so they broke the link.
+- **Only the agent's path (the user's rule: "Langfuse is for agentic stuff, not code tracing"):** `tool` per call from the guard (arguments added after the channel check, the exact text returned to the model, coworker tag, refusals as WARNING); `retriever` for `search-index`, `get-document`, `find-owners`; `guardrail` for `filter-audience` (shown / held back / dropped, reader count) and `screen-content` (withheld ids); `generation` for `classify-text` (model, usage, cost); the evals' evaluator spans. **Not traced:** sync, crawls, scheduled reports (no LLM), the Redmine HTTP call inside `create_ticket`, the citation check (after posting, outside the turn), the plugin's `key.selection`.
+- **One trace per question:** the plugin's title call ran with `context.Background()` (against the plugin's own rule to thread `ctx`), so it was a trace of its own. The patch passes the turn's context (detached, it runs in a goroutine) to `GenerateTitle`, so the title is the last generation in the turn's trace.
+- **Identity:** user = the requester's Mattermost id (the plugin's spans carry the same id; the username is metadata); session = the plugin's thread root post id, not the channel.
+- **Masking:** everything sent passes a mask that redacts credential patterns (`credentials.py`, shared with the screen, D-62).
+- **Collector:** drops the plugin's REST API, `abac` and `key.selection` spans, sets environment `development` like ours.
+- **Settings:** `tracing.enabled` (off in tests), `environment`, `fastmcp_mode`, `fastapi_spans`, `redacted`.
+**Verified (2026-11-29):** demo scenarios 1, 3 and 5 to 9 through the plugin: each question is one trace (`agent run` → `llm chat completion` → `mcp call tool` → `search_knowledge` → `search-index`, `filter-audience`, `screen-content` → `classify-text`, then the title `llm chat completion`), and nothing else is sent; #help-it shows `readers: 3021`; demo 8's withheld post appears in `screen-content`; a refused call is a WARNING with no input; `password: Hunter2xyz99` in a query arrives as `[credential redacted]`.
+**Found (2026-11-29, after a fresh Langfuse):** the turn had one trace id, but Langfuse listed it three times: `agent run` and one row per tool call. The Langfuse SDK (5.2.0) marks a span as an *app root* when its parent was not made in this process and the baggage holds no `langfuse_trace_id` for the trace; our tool span's parent is the plugin's (remote, from `_meta`). **Fix:** `tracing.span` puts `langfuse_trace_id=<the remote trace id>` in the baggage when the current span is remote, as the SDK does for its own roots (key imported from `langfuse._client.propagation`, so a rename fails at import). Verified: the same question now has one root (`agent run`) with all 22 observations under it; unit tests in `tests/observability/test_tracing.py`. The root carries no user or tags (they're on our spans only).
+**Limits:** the plugin still sends no prompt or completion text, so the LLM generations show tokens and cost but not what was said; the trace has no Langfuse session (our tools don't get the thread's root post id), so turns of one conversation aren't grouped; pipeline problems (sync lag, crawl failures) are not in Langfuse and need logs or Flower.
+**Trade-off:** T-73.

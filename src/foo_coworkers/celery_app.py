@@ -21,6 +21,8 @@ celery_app.conf.update(
     task_acks_late=True,  # a task a worker dies on is delivered again
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
+    worker_send_task_events=True,  # Flower (D-69) sees each task's state from these events
+    task_send_sent_event=True,
     beat_schedule={
         "mattermost-catch-up": {"task": CATCH_UP_TASK, "schedule": settings.sync.mm_catchup_seconds},
         "scheduled-reports": {"task": SCHEDULER_TASK, "schedule": settings.coworkers.poll_seconds},

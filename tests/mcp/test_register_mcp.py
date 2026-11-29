@@ -27,7 +27,7 @@ def test_adds_our_servers_and_keeps_others() -> None:
     knowledge = out["mcp"]["servers"][1]
     assert knowledge["id"] == ""  # the plugin mints new ids
     assert knowledge["headers"] == {"X-Foo-Mcp-Key": "sec"}
-    assert knowledge["baseURL"] == "http://host.docker.internal:8790/knowledge/mcp"
+    assert knowledge["baseURL"] == "http://app:8790/knowledge/mcp"
     policies = {
         tool["name"]: tool["policy"]
         for server in out["mcp"]["servers"][1:]

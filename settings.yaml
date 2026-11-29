@@ -1,17 +1,34 @@
 # Every non-secret setting (D-54). Types and sections: src/foo_coworkers/settings.py.
-# Secrets live in .env and .local/settings.env (gitignored). Environment variables
+# Secrets live in .env (gitignored, all of them, D-70). Environment variables
 # override this file: FOO_<NAME>, or FOO_<SECTION>__<NAME> inside a section.
 
 db_url: postgresql+psycopg://foo:foopass@localhost:5433/foo # foo-db, our own database (D-29), async SQLAlchemy URL
 redis_url: redis://localhost:6379/0 # Celery's broker (D-64)
 
+# The four systems (D-68). *_url: what people open; every stored link and citation uses
+# it. *_api_url: where our code calls them; the same on the host, the Compose service
+# names in our containers (set in docker-compose.yml).
 mm_url: http://localhost:8065
+mm_api_url: http://localhost:8065
 mm_admin_user: admin
 gitea_url: http://localhost:3000
+gitea_api_url: http://localhost:3000
 gitea_admin_user: foo-admin
 bookstack_url: http://localhost:6875
+bookstack_api_url: http://localhost:6875
 redmine_url: http://localhost:3080
+redmine_api_url: http://localhost:3080
 langfuse_url: http://localhost:3001 # self-hosted Langfuse (D-23)
+
+# What our code sends to Langfuse (D-73).
+tracing:
+  enabled: true # the test suite turns it off (tests/conftest.py)
+  environment: development
+  fastmcp_mode: propagation_only # continue the plugin's trace from _meta, open no fastmcp spans
+  # FastAPI's own request spans have no parent (the plugin sends no traceparent header), and a
+  # current span stops fastmcp from continuing the plugin's trace from _meta: keep them off.
+  fastapi_spans: false
+  redacted: "[credential redacted]"
 
 # The knowledge layer (WS-1).
 knowledge:
@@ -53,12 +70,11 @@ ownership:
   chat_detail_chars: 160 # chat evidence quotes this much of the thread's first line
   ask_when_unclear: eng-all # route_request points here when every team claim is stale (D-52)
 
-# Our MCP servers (WS-2).
 # The FastAPI app (D-63): both MCP servers, the webhooks and the listeners, on one port.
+# It runs as the Compose service `app` and publishes no port (D-68).
 app:
-  bind_host: 127.0.0.1 # it listens here (D-38)
   port: 8790
-  public_host: host.docker.internal # how Mattermost, Gitea, BookStack and Redmine (in Docker) reach it
+  public_host: app # how Mattermost, Gitea, BookStack and Redmine reach it on the Compose network
 
 # Our MCP servers, mounted in the app at /knowledge/mcp and /redmine/mcp.
 mcp:
@@ -74,6 +90,14 @@ coworkers:
   mattermost_timeout: 30 # seconds
   error_chars: 300 # how much of a failed Mattermost response goes into the error
 
+# The /coworker slash command and its form (D-71). The command's token is a secret:
+# FOO_FORM__COMMAND_TOKEN in .env, written by scripts/register_command.py.
+form:
+  trigger: coworker # /coworker
+  team: foo # the Mattermost team the command is registered in
+  name_max_chars: 22 # Mattermost's limit for a username (the bot's)
+  display_name_max_chars: 64
+
 # Evals and the demo.
 evals:
   judge_url: https://api.openai.com/v1/chat/completions
@@ -82,6 +106,9 @@ evals:
   chat_poll_seconds: 3 # live cases poll the DM for the coworker's reply this often ...
   chat_timeout_seconds: 120 # ... for at most this long
   demo_team: foo
+  test_channel: ws3-scheduler-test # demo step 7 posts its injected message here (and deletes it)
+  sync_poll_seconds: 1 # demo steps 6 and 7 check the index for a change this often ...
+  sync_timeout_seconds: 90 # ... for at most this long (the Mattermost catch-up runs every 60s)
   default_user: lee.kowalski # ownership cases without a user ask as this person
   detail_chars: 150 # `evals run` prints this much of each case's detail
   top_urls_shown: 3 # a search case's detail lists this many result urls
@@ -90,7 +117,7 @@ evals:
 
 # Event-driven sync (WS-6, D-08, D-09). Secrets (FOO_SYNC__GITEA_SECRET, _REDMINE_SECRET,
 # _BOOKSTACK_SECRET, _BOOKSTACK_ADMIN_PASSWORD, _REDMINE_ADMIN_PASSWORD) live in
-# .local/settings.env.
+# .env.
 sync:
   hook_name: foo-coworkers-sync # our webhooks' name in BookStack (found by it on re-registration)
   max_body_bytes: 5000000 # a larger webhook body is refused
@@ -127,7 +154,7 @@ security:
   scan_report_chars: 120 # `security scan` prints this much of each flagged match or reason
   # Files holding secrets, relative to the repo root: the MCP servers refuse to start while
   # one that exists is readable by group or others (chmod 600)
-  secret_files: [.env, .local/settings.env, .local/langfuse.env, .local/bookstack_token]
+  secret_files: [.env]
 
 # Restricted resources: never indexed, returned or acted on (D-05). Names may use
 # shell-style wildcards. Provenance: the draft wiki policy "Acceptable Use of AI Tools

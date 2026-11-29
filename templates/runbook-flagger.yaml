@@ -15,7 +15,7 @@ users:
   access: all
 
 tools:
-  http://host.docker.internal:8790/knowledge/mcp: [search_knowledge, find_conflicts, get_document, who_owns]
+  http://app:8790/knowledge/mcp: [search_knowledge, find_conflicts, get_document, who_owns]
 
 scope:
   sources: [bookstack, gitea, mattermost]

@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from typing import Any
 
 import pytest
 
@@ -118,7 +117,7 @@ async def run(registry: DbCoworkerRegistry, index: FakeIndex, poster: FakePoster
 
 
 async def test_scheduled_run_posts_as_the_bot_with_a_scheduled_context(
-    registry: DbCoworkerRegistry, spans: list[tuple[str, dict[str, Any], Any]]
+    registry: DbCoworkerRegistry,
 ) -> None:
     index, poster = FakeIndex(), FakePoster()
     assert await run(registry, index, poster) == "p1"
@@ -126,11 +125,10 @@ async def test_scheduled_run_posts_as_the_bot_with_a_scheduled_context(
     assert ctx.is_scheduled and ctx.bot_user_id == "bot-f" and ctx.channel_id == "c1"
     assert scope == FLAGGER.scope
     assert poster.posts[0]["bot"] == "bot-f" and poster.posts[0]["team"] == "t1"
-    assert spans[0][0] == "scheduled:runbook-flagger"
 
 
 async def test_audience_rule_drops_what_the_channel_cannot_see(
-    registry: DbCoworkerRegistry, spans: list[tuple[str, dict[str, Any], Any]]
+    registry: DbCoworkerRegistry,
 ) -> None:
     poster = FakePoster()
     await run(registry, FakeIndex(), poster)
@@ -139,7 +137,7 @@ async def test_audience_rule_drops_what_the_channel_cannot_see(
 
 
 async def test_the_same_period_is_posted_once(
-    registry: DbCoworkerRegistry, spans: list[tuple[str, dict[str, Any], Any]]
+    registry: DbCoworkerRegistry,
 ) -> None:
     poster = FakePoster()
     assert await run(registry, FakeIndex(), poster) == "p1"

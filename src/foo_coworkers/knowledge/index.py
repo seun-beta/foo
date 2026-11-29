@@ -41,6 +41,7 @@ from foo_coworkers.knowledge.signals import dispute_line
 from foo_coworkers.knowledge.store import delete_documents
 from foo_coworkers.knowledge.texts import TEXTS
 from foo_coworkers.models import Chunk, Document, Link
+from foo_coworkers.observability import tracing
 from foo_coworkers.settings import KnowledgeSettings
 
 WORD = re.compile(r"[\w./-]+")
@@ -137,6 +138,16 @@ class PgKnowledgeIndex:
     # --- KnowledgeIndex -----------------------------------------------------------
 
     async def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
+        with tracing.span(
+            "search-index", as_type="retriever", input={"query": query, "limit": limit}
+        ) as span:
+            hits = await self._ranked(query, ctx, scope, limit)
+            span.update(output=[tracing.hit_view(hit) for hit in hits])
+        return hits
+
+    async def _ranked(self, query: str, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
+        """Keyword and vector candidates fused, ranked by authority, freshness, activity and
+        trust, then checked live with the source as the requester until ``limit`` pass."""
         settings = self.settings
         condition = await self._filter(ctx, scope)
         candidates = await self._candidates(query, condition)
@@ -199,12 +210,16 @@ class PgKnowledgeIndex:
         ]
 
     async def get_document(self, doc_id: str, *, ctx: CallContext, scope: Scope) -> SearchHit:
-        condition = await self._filter(ctx, scope)
-        docs = await self._docs([doc_id], condition)
-        if not docs or not await self._live_ok(docs[0], ctx):
-            raise KeyError(doc_id)
-        doc = docs[0]
-        return _hit(doc, doc.body, 1.0, (await self._disputes([doc_id], condition)).get(doc_id, ()))
+        with tracing.span("get-document", as_type="retriever", input={"doc_id": doc_id}) as span:
+            condition = await self._filter(ctx, scope)
+            docs = await self._docs([doc_id], condition)
+            if not docs or not await self._live_ok(docs[0], ctx):
+                span.update(status_message="not found, or not readable by the requester")
+                raise KeyError(doc_id)
+            doc = docs[0]
+            hit = _hit(doc, doc.body, 1.0, (await self._disputes([doc_id], condition)).get(doc_id, ()))
+            span.update(output=tracing.hit_view(hit))
+        return hit
 
     # --- internals ----------------------------------------------------------------
 

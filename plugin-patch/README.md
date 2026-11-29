@@ -12,7 +12,11 @@
 | `com.mattermost/bot_user_id` | the agent's bot user, i.e. which coworker is calling |
 | `com.mattermost/requesting_user_id` | requester (must equal `X-Mattermost-UserID`) |
 
-The plugin sets these from the conversation it is running, never from model output. The embedded Mattermost server's existing `bot_user_id` is unchanged. Patch: 67 lines added, 11 removed, including tests. It's meant to go upstream as a PR.
+The plugin sets these from the conversation it is running, never from model output. The embedded Mattermost server's existing `bot_user_id` is unchanged.
+
+**Trace context (D-73):** `CallToolWithMetadata` (`mcp/client.go`) also puts the W3C `traceparent` (and `tracestate`) of its "mcp call tool" span in `_meta`, the place the MCP spec and fastmcp read it from. Our servers' spans then join the plugin's trace, so Langfuse shows one trace per turn: the LLM call, the tool call and everything our guard did. Nothing is added when the plugin's telemetry is off. `GenerateTitle` (`conversation/service.go`) also takes the turn's context instead of `context.Background()`, so the title call is a span in the same trace.
+
+Patch: about 130 lines added, 15 removed, including tests. It's meant to go upstream as PRs (the context keys; the trace context and the title context).
 
 **Build and install** (from the project root):
 

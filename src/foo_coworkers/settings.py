@@ -2,8 +2,8 @@
 
 This module only declares the settings and their types. The values live in
 ``settings.yaml`` at the repo root (committed, no secrets); the secrets come from
-``.env`` and ``.local/settings.env`` (both gitignored). Environment variables override
-both: ``FOO_<NAME>`` for a top-level setting, ``FOO_<SECTION>__<NAME>`` inside a
+``.env`` (gitignored, every secret of the project in one file, D-70). Environment
+variables override both: ``FOO_<NAME>`` for a top-level setting, ``FOO_<SECTION>__<NAME>`` inside a
 section (``FOO_KNOWLEDGE__RRF_K=70``), and ``OPENAI_API_KEY``. A setting missing from
 every source stops the program at start-up.
 
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from pydantic_settings import (
@@ -30,7 +30,6 @@ from foo_coworkers.contracts import EvidenceKind, Source
 from foo_coworkers.denylist import Denylist
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCAL = ROOT / ".local"
 
 RepoPath = Annotated[Path, AfterValidator(lambda path: ROOT / path)]
 """A path in settings.yaml, relative to the repo root."""
@@ -83,15 +82,14 @@ class OwnershipSettings(Section):
 
 
 class AppSettings(Section):
-    """The FastAPI app that serves everything (D-63)."""
+    """The FastAPI app that serves everything (D-63), a Compose service (D-68)."""
 
-    bind_host: str
     port: int
     public_host: str
 
     @property
     def public_url(self) -> str:
-        """How Mattermost and the source systems (in Docker) reach the app."""
+        """How Mattermost and the source systems reach the app on the Compose network."""
         return f"http://{self.public_host}:{self.port}"
 
 
@@ -113,6 +111,28 @@ class CoworkersSettings(Section):
     error_chars: int
 
 
+class FormSettings(Section):
+    """The ``/coworker`` slash command and its form (D-71). ``command_token`` is the token
+    Mattermost made for the command (``scripts/register_command.py`` writes it to ``.env``)."""
+
+    trigger: str
+    team: str
+    name_max_chars: int
+    display_name_max_chars: int
+    # secret
+    command_token: str
+
+
+class TracingSettings(Section):
+    """What our code sends to Langfuse (D-23, D-41, D-73)."""
+
+    enabled: bool  # off: spans are no-ops and nothing is sent
+    environment: str  # Langfuse's environment filter: keeps test and demo traces apart
+    fastmcp_mode: Literal["native", "propagation_only", "off"]  # fastmcp.settings.telemetry_mode
+    fastapi_spans: bool  # FastAPI's native OpenTelemetry request spans
+    redacted: str  # replaces a credential in anything traced
+
+
 class EvalsSettings(Section):
     """The eval runner, the LLM judge (D-53) and the demo."""
 
@@ -122,6 +142,9 @@ class EvalsSettings(Section):
     chat_poll_seconds: int
     chat_timeout_seconds: int
     demo_team: str
+    test_channel: str
+    sync_poll_seconds: float
+    sync_timeout_seconds: int
     default_user: str
     detail_chars: int
     top_urls_shown: int
@@ -131,7 +154,7 @@ class EvalsSettings(Section):
 
 class SyncSettings(Section):
     """Event-driven sync (D-08, D-09, D-57, D-64): webhook routes, Celery tasks and beat, the
-    Mattermost listener. The secrets come from ``.local/settings.env`` (``FOO_SYNC__<NAME>``)."""
+    Mattermost listener. The secrets come from ``.env`` (``FOO_SYNC__<NAME>``)."""
 
     hook_name: str
     max_body_bytes: int
@@ -183,7 +206,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="FOO_",
         env_nested_delimiter="__",
-        env_file=(ROOT / ".env", LOCAL / "settings.env"),
+        env_file=ROOT / ".env",
         yaml_file=ROOT / "settings.yaml",
         extra="ignore",
     )
@@ -192,24 +215,32 @@ class Settings(BaseSettings):
     db_url: str
     redis_url: str
 
+    # Each system has two base URLs (D-68): ``*_url`` is what people open, used to build every
+    # link we store and cite; ``*_api_url`` is where our code calls it (the Compose service
+    # name inside the containers, the same as ``*_url`` on the host).
+
     # Mattermost
     mm_url: str
+    mm_api_url: str
     mm_admin_user: str
     mm_admin_password: str
     mm_user_password: str  # the seeded employees', for live evals and the demo
 
     # Gitea (admin basic auth + Sudo header, D-17)
     gitea_url: str
+    gitea_api_url: str
     gitea_admin_user: str
     gitea_admin_password: str
 
     # BookStack (admin API token)
     bookstack_url: str
+    bookstack_api_url: str
     bookstack_token_id: str
     bookstack_token_secret: str
 
     # Redmine (admin API key + X-Redmine-Switch-User, D-17)
     redmine_url: str
+    redmine_api_url: str
     redmine_admin_api_key: str
 
     # Shared secret the Agents plugin sends to our MCP servers (D-17)
@@ -228,7 +259,9 @@ class Settings(BaseSettings):
     ownership: OwnershipSettings
     mcp: McpSettings
     coworkers: CoworkersSettings
+    form: FormSettings
     evals: EvalsSettings
+    tracing: TracingSettings
     sync: SyncSettings
     security: SecuritySettings
     denylist: Denylist  # restricted resources (D-05), see denylist.py

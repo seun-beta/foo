@@ -5,6 +5,31 @@
 #   BookStack   http://localhost:6875   wiki
 #   Redmine     http://localhost:3080   tickets
 #   foo-db      localhost:5433          our pgvector database (D-29)
+# Our code (D-68) runs as `app` and `worker` (one image, built from ./Dockerfile) and
+# publishes no port; `setup` and `register` are idempotent one-shot steps.
+
+# The project name, so a plain `docker compose ...` from this directory (named "working")
+# acts on the running stack instead of starting a second one beside it.
+name: takehome
+
+# What every container of ours shares: the image, the secrets, and the internal URLs.
+# Links people click keep the public localhost URLs from settings.yaml (D-68).
+x-foo-coworkers: &foo-coworkers
+  build: .
+  image: foo-coworkers
+  env_file: .env # every secret (D-70)
+  environment:
+    FOO_DB_URL: postgresql+psycopg://foo:foopass@foo-db:5432/foo
+    FOO_REDIS_URL: redis://redis:6379/0
+    FOO_MM_API_URL: http://mattermost:8065
+    FOO_GITEA_API_URL: http://gitea:3000
+    FOO_BOOKSTACK_API_URL: http://wiki
+    FOO_REDMINE_API_URL: http://redmine:3000
+    FOO_LANGFUSE_URL: http://host.docker.internal:3001 # its own compose project, published on the host
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  volumes:
+    - ./.local/fastembed:/app/.local/fastembed # the embedding model, downloaded once
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -52,7 +77,12 @@ services:
       - mmlogs:/mattermost/logs
       - mmplugins:/mattermost/plugins
       - mmclientplugins:/mattermost/client/plugins
-    # no healthcheck: this image has no shell or curl; poll /api/v4/system/ping instead
+    healthcheck: # the image has no shell or curl, but mmctl's local mode works
+      test: ["CMD", "mmctl", "--local", "system", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
 
   gitea:
     image: gitea/gitea:1.27.3
@@ -193,6 +223,74 @@ services:
       timeout: 5s
       retries: 20
 
+  # Our code (D-63, D-64, D-68). One-shot, before the app: our tables and the coworkers
+  # (agents, bots' channels, registry), which the citation listener reads at start.
+  # Idempotent; runs on every `up`.
+  setup:
+    <<: *foo-coworkers
+    command: sh -c "python -m foo_coworkers.db create && python -m foo_coworkers.coworkers provision"
+    depends_on:
+      foo-db: {condition: service_healthy}
+      mattermost: {condition: service_healthy}
+
+  # Both MCP servers, the webhooks and the two websocket listeners. One uvicorn worker:
+  # each would start its own listeners. Reached by service name only (no published port).
+  app:
+    <<: *foo-coworkers
+    restart: unless-stopped
+    command: uvicorn foo_coworkers.app:app --host 0.0.0.0 --port 8790
+    stop_grace_period: 30s # SIGTERM lets the citation listener revoke its bot tokens
+    depends_on:
+      setup: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8790/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # Celery with beat: per-item sync, the Mattermost catch-up, scheduled reports, crawls.
+  worker:
+    <<: *foo-coworkers
+    restart: unless-stopped
+    command: celery -A foo_coworkers.tasks worker --beat --concurrency 2 --loglevel info --schedule /app/.local/beat/schedule
+    volumes:
+      - ./.local/fastembed:/app/.local/fastembed
+      - celery-beat:/app/.local/beat # when each periodic task last ran, kept across restarts
+    depends_on:
+      setup: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A foo_coworkers.celery_app:celery_app inspect ping --timeout 10 -d celery@$$HOSTNAME"]
+      interval: 30s
+      timeout: 20s
+      retries: 10
+      start_period: 30s
+
+  # Flower (D-69): Celery's tasks, including failed and retried ones (there is no queue
+  # table, D-64). Loopback only, basic auth from FLOWER_BASIC_AUTH in .env.
+  flower:
+    <<: *foo-coworkers
+    restart: unless-stopped
+    command: celery -A foo_coworkers.celery_app:celery_app flower --port=5555
+    ports:
+      - "127.0.0.1:5555:5555"
+    depends_on:
+      redis: {condition: service_healthy}
+
+  # One-shot, once the app answers: register both MCP servers with the Agents plugin (and
+  # check it can list their tools), and the sync webhooks. Redmine resolves a hook's host
+  # when it is saved, so the `app` container must exist first.
+  register:
+    <<: *foo-coworkers
+    command: sh -c "python scripts/register_mcp.py && python scripts/register_webhooks.py"
+    depends_on:
+      app: {condition: service_healthy}
+      gitea: {condition: service_healthy}
+      wiki: {condition: service_healthy}
+      redmine: {condition: service_healthy}
+
   # One-shot: unpack repositories and wiki uploads into their volumes on first start.
   restore-files:
     image: postgres:16-alpine
@@ -225,3 +323,4 @@ volumes:
   wikidata:
   redminefiles:
   foodb:
+  celery-beat:

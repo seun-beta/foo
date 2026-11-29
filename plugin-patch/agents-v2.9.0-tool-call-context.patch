@@ -1,3 +1,151 @@
+diff --git a/conversation/service.go b/conversation/service.go
+index 542f622..933cf75 100644
+--- a/conversation/service.go
++++ b/conversation/service.go
+@@ -645,8 +645,11 @@ func (s *Service) writeToolRound(conversationID string, tt toolrunner.ToolTurn,
+ // GenerateTitle generates a short title for the conversation and saves it.
+ // This should be called asynchronously (in a goroutine) after conversation creation.
+ // The lm parameter provides the language model for title generation.
+-// The context parameter provides bot/user context for the LLM call.
++// The context parameter provides bot/user context for the LLM call. ctx carries the
++// turn's span, so the title call is traced inside the turn; pass a detached context
++// (telemetry.DetachContext) because this runs after the turn's handler returns.
+ func (s *Service) GenerateTitle(
++	ctx stdcontext.Context,
+ 	conversationID string,
+ 	lm llm.LanguageModel,
+ 	userMessage string,
+@@ -663,7 +666,7 @@ func (s *Service) GenerateTitle(
+ 		OperationSubType: llm.SubTypeNoStream,
+ 	}
+ 
+-	title, err := lm.ChatCompletionNoStream(stdcontext.Background(), req,
++	title, err := lm.ChatCompletionNoStream(ctx, req,
+ 		llm.WithMaxGeneratedTokens(25),
+ 		llm.WithReasoningDisabled(),
+ 		llm.WithToolsDisabled(),
+diff --git a/conversation/service_test.go b/conversation/service_test.go
+index 4c7abe3..ee91817 100644
+--- a/conversation/service_test.go
++++ b/conversation/service_test.go
+@@ -1363,7 +1363,7 @@ func TestGenerateTitle(t *testing.T) {
+ 
+ 	mockLLM := &testLLM{noStreamResponse: `"Go Programming Language"`}
+ 
+-	err = svc.GenerateTitle(result.ConversationID, mockLLM, "Tell me about Go", &llm.Context{})
++	err = svc.GenerateTitle(context.Background(), result.ConversationID, mockLLM, "Tell me about Go", &llm.Context{})
+ 	require.NoError(t, err)
+ 
+ 	conv, err := s.GetConversation(result.ConversationID)
+diff --git a/conversations/handle_messages.go b/conversations/handle_messages.go
+index 882a163..e1389df 100644
+--- a/conversations/handle_messages.go
++++ b/conversations/handle_messages.go
+@@ -415,8 +415,10 @@ func (c *Conversations) handleMentionViaConversation(
+ 	}
+ 
+ 	if convResult.IsNew {
++		titleCtx := telemetry.DetachContext(ctx) // the title call stays in this turn's trace
+ 		go func() {
+ 			if genErr := c.convService.GenerateTitle(
++				titleCtx,
+ 				convResult.Conversation.ID,
+ 				bot.LLM(),
+ 				post.Message,
+@@ -503,8 +505,9 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
+ 	}
+ 
+ 	if convResult.IsNew {
++		titleCtx := telemetry.DetachContext(ctx) // the title call stays in this turn's trace
+ 		go func() {
+-			if titleErr := c.convService.GenerateTitle(convResult.ConversationID, bot.LLM(), post.Message, llmContext); titleErr != nil {
++			if titleErr := c.convService.GenerateTitle(titleCtx, convResult.ConversationID, bot.LLM(), post.Message, llmContext); titleErr != nil {
+ 				c.mmClient.LogError("Failed to generate title", "error", titleErr.Error())
+ 			}
+ 		}()
+diff --git a/mcp/client.go b/mcp/client.go
+index 75a35df..0ada3d4 100644
+--- a/mcp/client.go
++++ b/mcp/client.go
+@@ -19,7 +19,9 @@ import (
+ 	"github.com/mattermost/mattermost-plugin-agents/v2/telemetry"
+ 	"github.com/mattermost/mattermost/server/public/pluginapi"
+ 	"github.com/modelcontextprotocol/go-sdk/mcp"
++	"go.opentelemetry.io/otel"
+ 	"go.opentelemetry.io/otel/codes"
++	"go.opentelemetry.io/otel/propagation"
+ 	"go.opentelemetry.io/otel/trace"
+ )
+ 
+@@ -632,6 +634,23 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
+ 	return c.CallToolWithMetadata(ctx, toolName, args, nil)
+ }
+ 
++// withTraceContext adds the current span's W3C trace context (traceparent, tracestate)
++// to tool-call metadata, so the MCP server can make its spans children of this call.
++// Metadata is returned unchanged when there is no span to propagate (telemetry off).
++func withTraceContext(ctx context.Context, metadata map[string]any) map[string]any {
++	carrier := propagation.MapCarrier{}
++	otel.GetTextMapPropagator().Inject(ctx, carrier)
++	if len(carrier) == 0 {
++		return metadata
++	}
++	withContext := make(map[string]any, len(metadata)+len(carrier))
++	maps.Copy(withContext, metadata)
++	for key, value := range carrier {
++		withContext[key] = value
++	}
++	return withContext
++}
++
+ // CallToolWithMetadata calls a tool on this MCP server with optional metadata
+ func (c *Client) CallToolWithMetadata(ctx context.Context, toolName string, args map[string]any, metadata map[string]any) (string, error) {
+ 	ctx, span := telemetry.Tracer().Start(ctx, "mcp call tool",
+@@ -641,6 +660,7 @@ func (c *Client) CallToolWithMetadata(ctx context.Context, toolName string, args
+ 		),
+ 	)
+ 	defer span.End()
++	metadata = withTraceContext(ctx, metadata)
+ 
+ 	if c.session == nil {
+ 		err := fmt.Errorf("MCP client not connected")
+diff --git a/mcp/trace_context_test.go b/mcp/trace_context_test.go
+new file mode 100644
+index 0000000..cb7c03d
+--- /dev/null
++++ b/mcp/trace_context_test.go
+@@ -0,0 +1,31 @@
++package mcp
++
++import (
++	"context"
++	"fmt"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++	"go.opentelemetry.io/otel"
++	"go.opentelemetry.io/otel/propagation"
++	sdktrace "go.opentelemetry.io/otel/sdk/trace"
++)
++
++func TestWithTraceContext(t *testing.T) {
++	previous := otel.GetTextMapPropagator()
++	otel.SetTextMapPropagator(propagation.TraceContext{})
++	defer otel.SetTextMapPropagator(previous)
++
++	ctx, span := sdktrace.NewTracerProvider().Tracer("test").Start(context.Background(), "mcp call tool")
++	defer span.End()
++	sc := span.SpanContext()
++
++	meta := withTraceContext(ctx, map[string]any{MetaKeyBotUserID: "bot-user-id"})
++	require.Equal(t, "bot-user-id", meta[MetaKeyBotUserID])
++	require.Equal(t, fmt.Sprintf("00-%s-%s-01", sc.TraceID(), sc.SpanID()), meta["traceparent"])
++
++	// No span (telemetry off): metadata unchanged, nil stays nil.
++	plain := map[string]any{MetaKeyBotUserID: "bot-user-id"}
++	require.Equal(t, plain, withTraceContext(context.Background(), plain))
++	require.Nil(t, withTraceContext(context.Background(), nil))
++}
 diff --git a/mcp/user_clients.go b/mcp/user_clients.go
 index 5a77363..2c50ab4 100644
 --- a/mcp/user_clients.go

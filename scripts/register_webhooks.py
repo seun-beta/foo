@@ -10,7 +10,7 @@
   non-denylisted project (web UI: no webhook API), signed with ``sync.redmine_secret``.
   ``--remove`` deletes it and turns ``webhooks_enabled`` off again (the seed's value).
 
-The secrets come from ``.local/settings.env`` (``FOO_SYNC__*``). Mattermost needs no
+The secrets come from ``.env`` (``FOO_SYNC__*``). Mattermost needs no
 hook: the sync listener reads its websocket.
 """
 
@@ -55,7 +55,7 @@ async def gitea(settings: Settings, remove: bool) -> None:
     sync = settings.sync
     url = hook_url(settings, "gitea")
     async with httpx.AsyncClient(
-        base_url=f"{settings.gitea_url}/api/v1",
+        base_url=f"{settings.gitea_api_url}/api/v1",
         auth=(settings.gitea_admin_user, settings.gitea_admin_password),
         timeout=sync.register_timeout,
     ) as http:
@@ -105,7 +105,7 @@ async def post_form(
 
 async def bookstack(settings: Settings, remove: bool) -> None:
     sync = settings.sync
-    async with httpx.AsyncClient(base_url=settings.bookstack_url, timeout=sync.register_timeout) as http:
+    async with httpx.AsyncClient(base_url=settings.bookstack_api_url, timeout=sync.register_timeout) as http:
         await bookstack_login(http, sync)
         listing = (await http.get("/settings/webhooks")).text
         ours = [hook_id for hook_id, name in BOOKSTACK_HOOK_LINK.findall(listing) if name == sync.hook_name]
@@ -140,7 +140,7 @@ async def redmine_login(http: httpx.AsyncClient, sync: SyncSettings) -> None:
 
 async def redmine_project_ids(settings: Settings, denylist: Denylist) -> list[int]:
     async with httpx.AsyncClient(
-        base_url=settings.redmine_url,
+        base_url=settings.redmine_api_url,
         headers={"X-Redmine-API-Key": settings.redmine_admin_api_key},
         timeout=settings.sync.register_timeout,
     ) as http:
@@ -156,7 +156,7 @@ async def redmine_set_enabled(http: httpx.AsyncClient, enabled: bool) -> None:
 
 async def redmine(settings: Settings, remove: bool) -> None:
     sync = settings.sync
-    async with httpx.AsyncClient(base_url=settings.redmine_url, timeout=sync.register_timeout) as http:
+    async with httpx.AsyncClient(base_url=settings.redmine_api_url, timeout=sync.register_timeout) as http:
         await redmine_login(http, sync)
         await redmine_set_enabled(http, True)  # the hooks page answers 403 while webhooks are off
         listing = (await http.get("/webhooks")).text

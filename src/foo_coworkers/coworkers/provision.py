@@ -1,6 +1,10 @@
 """Create or update one Agents-plugin agent per template (D-03) and record its bot in
 the registry. Idempotent: an agent is matched by its username (the template name), so a
-second run updates it in place (``PUT /agents/:id`` is a full replace)."""
+second run updates it in place (``PUT /agents/:id`` is a full replace).
+
+A coworker allowed only in named channels (``channels.access: allow``) also joins those
+channels (and their teams), so the citation listener, which watches as the bot, sees its
+channel replies (D-60, D-66). Coworkers usable everywhere don't join every channel."""
 
 from __future__ import annotations
 
@@ -35,6 +39,14 @@ def match_channels(names: tuple[str, ...], channels: list[dict[str, Any]]) -> li
             raise ValueError(f"no channel matches {pattern!r}")
         ids.extend(channel_id for channel_id in matched if channel_id not in ids)
     return ids
+
+
+def channels_to_join(template: Template, channels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The channels a coworker's bot is added to: those its template allows by name."""
+    if template.channels.access != "allow":
+        return []
+    ids = match_channels(template.channels.names, channels)
+    return [channel for channel in channels if channel["id"] in ids]
 
 
 def agent_body(
@@ -107,6 +119,8 @@ class Provisioner:
             name=template.name, bot_user_id=agent["botUserID"], owner=template.owner, scope=template.scope
         )
         await self.registry.upsert(config, agent_id=agent["id"])
+        for channel in channels_to_join(template, self.channels):
+            await self.mm.add_to_channel(agent["botUserID"], channel["team_id"], channel["id"])
         return Provisioned(template.name, agent["id"], agent["botUserID"], created=not existing)
 
     def _channel_ids(self, rule: AccessRule) -> list[str]:

@@ -20,7 +20,6 @@ from foo_coworkers.contracts import AccessChecker, CallContext, KnowledgeIndex, 
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.coworkers.templates import Schedule, Template
-from foo_coworkers.observability import tracing
 from foo_coworkers.prompts import MESSAGES
 
 
@@ -57,11 +56,7 @@ class BotPoster:
         self.admin = admin
 
     async def post(self, *, bot_user_id: str, team_id: str, channel_id: str, message: str) -> str:
-        # Agent bots start with no team; a channel member must be a team member first.
-        await self.admin.api(
-            "POST", f"/teams/{team_id}/members", {"team_id": team_id, "user_id": bot_user_id}
-        )
-        await self.admin.api("POST", f"/channels/{channel_id}/members", {"user_id": bot_user_id})
+        await self.admin.add_to_channel(bot_user_id, team_id, channel_id)
         token = await self.admin.api(
             "POST", f"/users/{bot_user_id}/tokens", {"description": "scheduled post"}
         )
@@ -106,27 +101,17 @@ async def run_scheduled(
         channel_type=channel["type"],
         team_id=channel["team_id"],
     )
-    with tracing.span(
-        f"scheduled:{config.name}",
-        ctx=ctx,
-        input={"title_contains": schedule.title_contains, "channel": schedule.channel, "run_key": key},
-        metadata={"coworker": config.name, "owner": config.owner, "trigger": "schedule"},
-    ) as span:
-        wanted = schedule.title_contains.lower()
-        hits = [hit for hit in await index.stale(ctx=ctx, scope=config.scope) if wanted in hit.title.lower()]
-        readers = await access.readers(ctx)
-        visible = [hit for hit in hits if await access.all_can_read(readers, hit.visibility)]
-        message = stale_report(visible, display_name=template.display_name)
-        post_id = await post(
-            bot_user_id=config.bot_user_id,
-            team_id=channel["team_id"],
-            channel_id=channel["id"],
-            message=message,
-        )
-        span.update(
-            output={"post_id": post_id, "message": message},
-            metadata={"hits": len(hits), "visible": len(visible), "stale": sum(hit.stale for hit in visible)},
-        )
+    wanted = schedule.title_contains.lower()
+    hits = [hit for hit in await index.stale(ctx=ctx, scope=config.scope) if wanted in hit.title.lower()]
+    readers = await access.readers(ctx)
+    visible = [hit for hit in hits if await access.all_can_read(readers, hit.visibility)]
+    message = stale_report(visible, display_name=template.display_name)
+    post_id = await post(
+        bot_user_id=config.bot_user_id,
+        team_id=channel["team_id"],
+        channel_id=channel["id"],
+        message=message,
+    )
     await registry.finish_run(config.name, key, post_id)
     return post_id
 
