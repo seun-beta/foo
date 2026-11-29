@@ -180,7 +180,7 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 
 **Platform**
 - An MCP gateway that applies the denylist, audit and limits centrally, so reused third-party MCP servers get the same rules as ours (T-03).
-- Flower or a results backend to see failed tasks (T-64). (The app and worker already run as containers with no published port, D-68.)
+- A Celery result backend and alerts, so failed tasks outlive Flower's in-memory history (T-69). (The app and worker already run as containers with no published port, D-68, and Flower shows failed and retried tasks, D-69.)
 - A Mattermost server plugin for full event coverage instead of the catch-up poll (T-16, T-57); a real job queue behind Redmine webhooks (T-20).
 - Alerts and dashboards on event lag, failed events, crawl health; tuned crawl cadences.
 - Hosted embeddings or a dedicated vector store once scale or retrieval evals need it (T-09).

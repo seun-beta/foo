@@ -436,6 +436,12 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** four more settings (`*_api_url`); a rebuild after each code change; Mattermost allows outbound calls to `app` (a name, not a range); the secret-file check only applies on the host.
 - **Revisit when:** production: an orchestrator with secrets from a vault, the image built in CI, and one internal DNS name per system instead of Compose names.
 
+### T-69 Flower over a stored record of failures 🟡 (D-69)
+- **Chose / over:** Flower on Celery's events **over** a result backend or bringing back an events table.
+- **Gained:** a page that lists failed and retried tasks with their arguments and errors, with no code of ours.
+- **Gave up:** history lives in Flower's memory; one more service holding our secrets; basic auth, not SSO.
+- **Revisit when:** someone needs to replay failures after a restart, or alerts: a result backend plus alerts on the failure rate.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).

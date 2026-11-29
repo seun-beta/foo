@@ -90,6 +90,7 @@ They are part of the same `docker compose -p takehome up -d --wait` as the compa
 | `app` | uvicorn, one worker: `/knowledge/mcp` and `/redmine/mcp` (fastmcp), `/hooks/{source}` (webhooks), `/health`; the Mattermost sync listener and the citation listener |
 | `worker` | Celery with beat: one task per changed item, the Mattermost catch-up every minute, scheduled reports, incremental and full crawls |
 | `register` (one-shot, after `app` is healthy) | `register_mcp.py` (both MCP servers in the plugin, then lists their tools) and `register_webhooks.py` (Gitea, BookStack, Redmine → `http://app:8790/hooks/<source>`) |
+| `flower` | Celery's dashboard on http://127.0.0.1:5555 (login from `FLOWER_BASIC_AUTH` in `.local/settings.env`): failed and retried tasks, with their arguments and errors |
 | `foo-db`, `redis` | our database (pgvector, `127.0.0.1:5433`) and Celery's broker (`127.0.0.1:6379`) |
 
 The one-shot steps are idempotent and run on every `up`. `app` and `worker` publish no port: Mattermost, Gitea, BookStack and Redmine reach the app as `app:8790` on the Compose network. `up --wait` returns while `register` may still be running; `docker compose -p takehome logs register` shows it finish (`error=None` for both servers). Logs: `docker compose -p takehome logs -f app worker`. A health check from inside the network: `docker compose -p takehome exec worker python -c "import urllib.request; print(urllib.request.urlopen('http://app:8790/health').read())"`.

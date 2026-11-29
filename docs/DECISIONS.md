@@ -83,6 +83,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-66 | `provision` adds a coworker's bot to the channels its template allows by name, so the citation check sees its channel replies | Decided in the round 4 brief; Proposed for the `block` limit |
 | D-67 | Links in a coworker's own instructions aren't flagged by the citation check | Proposed (round 4) |
 | D-68 | Our app and worker as Compose services with no published port; two base URLs per system (calls vs links) | Proposed (round 4; containers decided in the brief) |
+| D-69 | Flower for Celery, from our image, on 127.0.0.1 with basic auth | Proposed (round 4; Flower decided in the brief) |
 
 ---
 
@@ -669,3 +670,11 @@ Our MCP servers:
 **Gave up:** `up --wait` can return before the `register` one-shot finishes; the secret-file check (D-25) has nothing to check inside the container (the secrets arrive as environment variables), so it only guards the files on the host.
 **Alternatives:** keep the host processes (T-38); a separate internal-URL map per source instead of four settings; mounting the secrets files read-only so the check still runs in the container.
 **Trade-off:** T-68.
+
+## D-69 Flower for Celery
+**Status:** Proposed (round 4). Flower itself was decided in the round 4 brief (T-64: with `sync.events` gone, failed work had no place to look).
+**Decision:** a `flower` Compose service runs `celery -A foo_coworkers.celery_app:celery_app flower` from **our image** (`flower` added as a dependency), so it reads the broker from our settings like the worker does. Published on `127.0.0.1:5555` only; basic auth from `FLOWER_BASIC_AUTH` (`user:password`) in `.local/settings.env`, which Flower reads itself. The worker now sends task events (`worker_send_task_events`, `task_send_sent_event` in `celery_app.py`), which is how Flower learns each task's state.
+**Verified (2026-11-29):** a `foo.sync_item` for an item type that doesn't exist shows in Flower (`/api/tasks?state=FAILURE`) as `FAILURE` with its args and `KeyError`; without credentials Flower answers 401.
+**Gave up:** Flower keeps task history in memory: a Flower restart forgets past failures (Celery has no result backend here). It gets the same env file as our other containers, so it holds our secrets too.
+**Alternatives:** the official `mher/flower` image (no new dependency, but a second image and its own broker setting); a Celery result backend in Redis or Postgres, so failures outlive Flower (production).
+**Trade-off:** T-69.

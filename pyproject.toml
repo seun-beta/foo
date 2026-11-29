@@ -18,6 +18,7 @@ dependencies = [
     "fastmcp>=4.2.6",
     "sqlalchemy[asyncio]>=2.0",
     "celery[redis]>=5.4",
+    "flower>=2",
 ]
 
 [dependency-groups]

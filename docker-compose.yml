@@ -264,6 +264,17 @@ services:
       retries: 10
       start_period: 30s
 
+  # Flower (D-69): Celery's tasks, including failed and retried ones (there is no queue
+  # table, D-64). Loopback only, basic auth from FLOWER_BASIC_AUTH in .local/settings.env.
+  flower:
+    <<: *foo-coworkers
+    restart: unless-stopped
+    command: celery -A foo_coworkers.celery_app:celery_app flower --port=5555
+    ports:
+      - "127.0.0.1:5555:5555"
+    depends_on:
+      redis: {condition: service_healthy}
+
   # One-shot, once the app answers: register both MCP servers with the Agents plugin (and
   # check it can list their tools), and the sync webhooks. Redmine resolves a hook's host
   # when it is saved, so the `app` container must exist first.

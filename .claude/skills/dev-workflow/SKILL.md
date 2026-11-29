@@ -60,6 +60,7 @@ docker compose -p takehome logs -f worker      # the Celery worker with beat run
 ```
 - The app's `/hooks/{source}` verifies and queues one `foo.sync_item` task per item (by name, `sync/queue.py`); the Mattermost listener runs in the app's lifespan and queues the same tasks; beat runs `foo.mm_catch_up` (60s), `foo.run_scheduler` (60s), `foo.crawl` incremental (3h) and full (28 days).
 - A task takes a per-item advisory lock, then the derived rewrite (links, ownership evidence) under one global lock (`store.DERIVED_LOCK`), which the crawl also takes.
+- **Failed or retried tasks: Flower** (D-69), http://127.0.0.1:5555, basic auth `FLOWER_BASIC_AUTH` in `.local/settings.env`. API: `curl -u "$(grep ^FLOWER_BASIC_AUTH= .local/settings.env | cut -d= -f2-)" 'http://127.0.0.1:5555/api/tasks?state=FAILURE'`. History is in Flower's memory only (a restart forgets it); the full traceback is also in `docker compose -p takehome logs worker`.
 - Each worker process keeps one event loop and one `Services` (`tasks.WorkerRuntime`); connectors are new per task. Temporary errors (network, 5xx, 429) retry with exponential backoff; others fail the task (see `docker compose -p takehome logs worker`). There is no queue table any more.
 - On macOS Celery uses a spawn pool; each child loads the embedding model on its first task.
 - Starlette lower-cases header names in `dict(request.headers)`: pass `request.headers` (case-insensitive) to the webhook verifiers.
@@ -112,7 +113,7 @@ docker compose -f docker-compose.langfuse.yml up -d --wait     # own project "la
 - The web image has no wget/curl/hostname and Next.js listens on `$HOSTNAME` only, hence the node `fetch` healthcheck.
 
 ## Ports
-The app 8790 inside the Compose network only, as `app:8790` (`/knowledge/mcp`, `/redmine/mcp`, `/hooks/<source>`, `/health`; host test copies 8792–8799) · Redis 6379 · Langfuse UI 3001 · OTel collector gRPC 4317 (Langfuse project) · foo-db 5433 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
+Flower 127.0.0.1:5555 · The app 8790 inside the Compose network only, as `app:8790` (`/knowledge/mcp`, `/redmine/mcp`, `/hooks/<source>`, `/health`; host test copies 8792–8799) · Redis 6379 · Langfuse UI 3001 · OTel collector gRPC 4317 (Langfuse project) · foo-db 5433 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
 
 ## MCP
 `fastmcp` 4.x on the `mcp` 2.x SDK. See the `mcp-servers` skill.
