@@ -8,7 +8,7 @@ description: How to inspect, configure and build on the Mattermost Agents plugin
 Plugin id `mattermost-ai`, **v2.9.0, running our patched build `2.9.0+foo.1`** (sends the channel to MCP servers in `_meta`, D-27, `plugin-patch/`) on Mattermost **12.1.0** with an auto-applied **Entry** licence ("behaves as Enterprise": unlimited agents, remote MCP servers, tool approval policies, semantic search). Why we're building on it: `docs/DECISIONS.md` D-19 and D-21. Plugin source (Go) is public: `git clone --depth 1 --branch v2.9.0 https://github.com/mattermost/mattermost-plugin-agents` (clone into the scratchpad); reading it answered most questions faster than the docs.
 
 ## Current state (end of session 2, 2026-11-28)
-- LLM service `OpenAI` (type `openai`, id `ehzxathfgtysijwddywmqbj5uo`, default model `gpt-5.4-nano`, Responses API on). Key came from the gitignored `.env` (`OPENAI_API_KEY`). Use cheap models for tests.
+- LLM service `OpenAI` (type `openai`, id `ehzxathfgtysijwddywmqbj5uo`, default model `gpt-5.4-nano`, Responses API on). Key came from the gitignored `.env` (`OPENAI_API_KEY`; every secret lives there, D-70). Use cheap models for tests.
 - **Plugin build `2.9.0+foo.1`** (patched, D-27). Rebuild/reinstall: `plugin-patch/build.sh && plugin-patch/install.sh`.
 - MCP server entry `d19-stub` → `http://host.docker.internal:8787/mcp` is a leftover from the D-19/D-27 spike: the spike code is removed and nothing listens there. Remove the entry in the hand-in cleanup.
 - Agent `@d19-probe` (id `rnih6gcfnjbfxnpxfmjdf1bm9o`, bot user `b5ryh86cfjnwf83bj7do9tgtwy`, `gpt-5.4-nano`), granted only `whereami`.

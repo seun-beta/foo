@@ -10,7 +10,7 @@
   non-denylisted project (web UI: no webhook API), signed with ``sync.redmine_secret``.
   ``--remove`` deletes it and turns ``webhooks_enabled`` off again (the seed's value).
 
-The secrets come from ``.local/settings.env`` (``FOO_SYNC__*``). Mattermost needs no
+The secrets come from ``.env`` (``FOO_SYNC__*``). Mattermost needs no
 hook: the sync listener reads its websocket.
 """
 

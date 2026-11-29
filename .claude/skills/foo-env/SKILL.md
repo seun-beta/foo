@@ -11,7 +11,7 @@ All services bind to localhost. Compose project name is **`takehome`** (containe
 |---|---|---|---|
 | Mattermost 12.1 | http://localhost:8065 · `/api/v4` | `admin` / `Foo-Admin-2026!` | `POST /users/login` → `Token` header → `Bearer` |
 | Gitea 1.27.3 | http://localhost:3000 · `/api/v1` | `foo-admin` / `Foo-Admin-2026!` | HTTP Basic |
-| BookStack v26.09 | http://localhost:6875 · `/api` | `admin@foo.example` / `Foo-Admin-2026!` | `Token <id>:<secret>` from `.local/bookstack_token` |
+| BookStack v26.09 | http://localhost:6875 · `/api` | `admin@foo.example` / `Foo-Admin-2026!` | `Token <id>:<secret>` from `FOO_BOOKSTACK_TOKEN_ID`/`_SECRET` in `.env` |
 | Redmine 7.0.3 | http://localhost:3080 (append `.json`) | `admin` / `Foo-Admin-2026!` | HTTP Basic (REST API is enabled) |
 
 Every employee: `<first>.<last>` / `Foo-User-2026!` (BookStack login is the email `<user>@foo.example`).
@@ -29,9 +29,9 @@ Scripts in `scripts/` (stdlib Python, run from project root):
 
 - `foo_api.py <mm|gitea|bookstack|redmine> <METHOD> <path> [json] [--as user]`: authenticated call; `--as lee.kowalski` acts as a normal employee (not BookStack). Importable: `from foo_api import call`.
 - `snapshot.py`: read-only dump of all content to `.local/snapshot/{posts,pages,issues,repos}.jsonl` (~20s). Grep these before hitting the APIs repeatedly.
-- `bookstack_token.sh [name]`: mints an admin BookStack API token through the web UI and saves it to `.local/bookstack_token`. **State-changing**; only needed after a reset or if the token is missing.
+- `bookstack_token.sh [name]`: mints an admin BookStack API token through the web UI and writes it into `.env` (`FOO_BOOKSTACK_TOKEN_ID`/`_SECRET`, replacing the old ones). **State-changing**; only needed after a reset or if the token is missing.
 
-`.local/` is gitignored and holds local secrets and snapshots. Never commit it.
+`.env` (every secret, D-70) and `.local/` (snapshots, the embedding cache) are gitignored. Never commit them.
 
 ## Gotchas
 

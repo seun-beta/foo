@@ -442,6 +442,12 @@ Status tags: ✅ agreed · 🟡 proposed · ⏳ depends on a pending check.
 - **Gave up:** history lives in Flower's memory; one more service holding our secrets; basic auth, not SSO.
 - **Revisit when:** someone needs to replay failures after a restart, or alerts: a result backend plus alerts on the failure rate.
 
+### T-70 One secrets file ✅ (D-70)
+- **Chose / over:** one `.env` **over** a file per consumer (`.local/settings.env`, `.local/langfuse.env`, `.local/bookstack_token`).
+- **Gained:** one file to create, copy into a worktree, back up and `chmod 600`; no duplicated BookStack token.
+- **Gave up:** least privilege between containers: each one that reads it gets every secret.
+- **Revisit when:** anything beyond one developer machine: per-service secrets from a vault or Docker secrets.
+
 ## Improvements for production (running list)
 - Per-user OAuth everywhere, no admin impersonation (T-12); MCP identity as signed OAuth tokens, not the plugin's unsigned header (T-25).
 - Upstream our Agents plugin patch (channel, team, bot, requester in tool-call `_meta`) and drop the fork; until then rebuild it in CI per plugin release (T-26).

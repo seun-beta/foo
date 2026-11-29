@@ -62,13 +62,16 @@ def _mm_token(user: str | None) -> str:
 
 
 def _bookstack_auth() -> str:
-    tid = os.environ.get("BOOKSTACK_TOKEN_ID")
-    sec = os.environ.get("BOOKSTACK_TOKEN_SECRET")
+    """The admin API token from the project's .env (FOO_BOOKSTACK_TOKEN_ID / _SECRET)."""
+    env = {}
+    if (ROOT / ".env").exists():
+        for line in (ROOT / ".env").read_text().splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, value = line.split("=", 1)
+                env[key.strip()] = value.strip()
+    tid, sec = env.get("FOO_BOOKSTACK_TOKEN_ID"), env.get("FOO_BOOKSTACK_TOKEN_SECRET")
     if not (tid and sec):
-        f = LOCAL / "bookstack_token"
-        if not f.exists():
-            sys.exit("No BookStack token. Run .claude/skills/foo-env/scripts/bookstack_token.sh")
-        tid, sec = f.read_text().split()
+        sys.exit("No BookStack token in .env. Run .claude/skills/foo-env/scripts/bookstack_token.sh")
     return f"Token {tid}:{sec}"
 
 

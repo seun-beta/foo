@@ -5,11 +5,11 @@
 # `docker compose -p takehome down -v` never touches it.
 #
 #   docker compose -f docker-compose.langfuse.yml up -d --wait
-#   open http://localhost:3001   (login: LANGFUSE_INIT_USER_* in .local/langfuse.env)
+#   open http://localhost:3001   (login: LANGFUSE_INIT_USER_* in .env)
 #
-# Secrets: every service reads .local/langfuse.env (gitignored; no compose
-# interpolation). The project keys in it must match FOO_LANGFUSE_PUBLIC_KEY /
-# FOO_LANGFUSE_SECRET_KEY in .local/settings.env. See the dev-workflow skill, "Langfuse".
+# Secrets: every service reads .env (gitignored; the project's one secrets file, D-70).
+# The project keys in it must match FOO_LANGFUSE_PUBLIC_KEY / FOO_LANGFUSE_SECRET_KEY
+# there too. See the dev-workflow skill, "Langfuse".
 name: langfuse
 
 x-langfuse-env: &langfuse-env
@@ -43,7 +43,7 @@ services:
       minio: { condition: service_healthy }
       redis: { condition: service_healthy }
       clickhouse: { condition: service_healthy }
-    env_file: .local/langfuse.env
+    env_file: .env
     environment: *langfuse-env
 
   langfuse-web:
@@ -52,7 +52,7 @@ services:
     depends_on: *depends
     ports:
       - 127.0.0.1:3001:3000
-    env_file: .local/langfuse.env
+    env_file: .env
     environment: *langfuse-env
     healthcheck:
       # The image has no wget/curl/hostname, and Next.js listens on $HOSTNAME only.
@@ -71,7 +71,7 @@ services:
     depends_on:
       langfuse-web: { condition: service_healthy }
     command: ["--config=/etc/otelcol/config.yaml"]
-    env_file: .local/langfuse.env # LANGFUSE_OTLP_AUTH
+    env_file: .env # LANGFUSE_OTLP_AUTH
     volumes:
       - ./src/foo_coworkers/observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
     ports:
@@ -81,7 +81,7 @@ services:
     image: docker.io/clickhouse/clickhouse-server:26.3.62.3
     restart: unless-stopped
     user: "101:101"
-    env_file: .local/langfuse.env # CLICKHOUSE_PASSWORD
+    env_file: .env # CLICKHOUSE_PASSWORD
     environment:
       CLICKHOUSE_DB: default
       CLICKHOUSE_USER: clickhouse
@@ -98,7 +98,7 @@ services:
   minio:
     image: cgr.dev/chainguard/minio
     restart: unless-stopped
-    env_file: .local/langfuse.env # MINIO_ROOT_PASSWORD
+    env_file: .env # MINIO_ROOT_PASSWORD
     environment:
       MINIO_ROOT_USER: minio
     entrypoint: sh
@@ -115,7 +115,7 @@ services:
   redis:
     image: docker.io/redis:7
     restart: unless-stopped
-    env_file: .local/langfuse.env # REDIS_AUTH
+    env_file: .env # REDIS_AUTH
     command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_AUTH\" --maxmemory-policy noeviction"]
     volumes:
       - redis_data:/data
@@ -128,7 +128,7 @@ services:
   postgres:
     image: docker.io/postgres:17
     restart: unless-stopped
-    env_file: .local/langfuse.env # POSTGRES_PASSWORD
+    env_file: .env # POSTGRES_PASSWORD
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: postgres

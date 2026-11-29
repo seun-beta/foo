@@ -74,7 +74,7 @@ uv sync
 
 These are done once and survive restarts:
 
-- **Secrets.** `.env` holds `OPENAI_API_KEY`. `.local/settings.env` (gitignored) holds the admin passwords, a BookStack API token, the Redmine admin API key, `FOO_MCP_SHARED_SECRET`, the webhook secrets and the Langfuse keys. The names are in [settings.py](src/foo_coworkers/settings.py); a missing one stops start-up with its name. Compose passes both files to our containers as environment variables (`env_file`); keep them `chmod 600`.
+- **Secrets: all in `.env`** (gitignored, `chmod 600`): `OPENAI_API_KEY`; ours as `FOO_*` (admin passwords, a BookStack API token, the Redmine admin API key, `FOO_MCP_SHARED_SECRET`, the webhook secrets, the Langfuse project keys); `FLOWER_BASIC_AUTH`; Langfuse's server secrets. The names of ours are in [settings.py](src/foo_coworkers/settings.py); a missing one stops start-up with its name. Our containers and Langfuse's get the file as environment variables (`env_file`).
 - **Patched Agents plugin:** `plugin-patch/build.sh && plugin-patch/install.sh`.
 - **Plugin config** (System Console → Plugins → Agents): an LLM service named `OpenAI`; `enableChannelMentionToolCalling` on.
 - **Mattermost** `ServiceSettings.AllowedUntrustedInternalConnections` = `app`, so the plugin (and the `/coworker` command) can reach our app by its Compose service name: `python3 .claude/skills/foo-env/scripts/foo_api.py mm PUT /config/patch '{"ServiceSettings":{"AllowedUntrustedInternalConnections":"app"}}'`.
@@ -90,7 +90,7 @@ They are part of the same `docker compose -p takehome up -d --wait` as the compa
 | `app` | uvicorn, one worker: `/knowledge/mcp` and `/redmine/mcp` (fastmcp), `/hooks/{source}` (webhooks), `/health`; the Mattermost sync listener and the citation listener |
 | `worker` | Celery with beat: one task per changed item, the Mattermost catch-up every minute, scheduled reports, incremental and full crawls |
 | `register` (one-shot, after `app` is healthy) | `register_mcp.py` (both MCP servers in the plugin, then lists their tools) and `register_webhooks.py` (Gitea, BookStack, Redmine → `http://app:8790/hooks/<source>`) |
-| `flower` | Celery's dashboard on http://127.0.0.1:5555 (login from `FLOWER_BASIC_AUTH` in `.local/settings.env`): failed and retried tasks, with their arguments and errors |
+| `flower` | Celery's dashboard on http://127.0.0.1:5555 (login from `FLOWER_BASIC_AUTH` in `.env`): failed and retried tasks, with their arguments and errors |
 | `foo-db`, `redis` | our database (pgvector, `127.0.0.1:5433`) and Celery's broker (`127.0.0.1:6379`) |
 
 The one-shot steps are idempotent and run on every `up`. `app` and `worker` publish no port: Mattermost, Gitea, BookStack and Redmine reach the app as `app:8790` on the Compose network. `up --wait` returns while `register` may still be running; `docker compose -p takehome logs register` shows it finish (`error=None` for both servers). Logs: `docker compose -p takehome logs -f app worker`. A health check from inside the network: `docker compose -p takehome exec worker python -c "import urllib.request; print(urllib.request.urlopen('http://app:8790/health').read())"`.

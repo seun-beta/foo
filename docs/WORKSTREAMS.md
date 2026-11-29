@@ -23,7 +23,7 @@ Report: what you built, how to run it, the end-of-work check results, open quest
 - **DB schemas:** `knowledge`, `audit`, `coworkers`, `sync`, `security`, all defined in `models.py`; a new table is a new model.
 - **Docs:** new design choices go into `docs/DECISIONS.md` as **Proposed**, with a row in `docs/TRADEOFFS.md`. Reusable gotchas go into the relevant skill. Don't edit `docs/PROGRESS.md` (lead), `notes.md` or `need_to_remember.md`.
 - **Commits:** on your worktree branch, plain messages, **never any Claude attribution** (no `Co-Authored-By`, no "Generated with"). Don't push.
-- **Worktree setup:** `git merge --ff-only main` first (a worktree can start from an older base). Copy `.local/` and `.env` from the main checkout, `unset VIRTUAL_ENV; uv sync`, and read the `dev-workflow` skill.
+- **Worktree setup:** `git merge --ff-only main` first (a worktree can start from an older base). Copy `.env` (every secret) and `.local/` (embedding cache) from the main checkout, `unset VIRTUAL_ENV; uv sync`, and read the `dev-workflow` skill.
 
 ## The user's code style rules (apply to all code)
 1. **Clear variable names.** No single letters or cryptic names (`r`, `d`, `a`, `filt`); no positional row access (`row[4]`): use named fields.

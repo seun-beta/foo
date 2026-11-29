@@ -2,8 +2,8 @@
 
 This module only declares the settings and their types. The values live in
 ``settings.yaml`` at the repo root (committed, no secrets); the secrets come from
-``.env`` and ``.local/settings.env`` (both gitignored). Environment variables override
-both: ``FOO_<NAME>`` for a top-level setting, ``FOO_<SECTION>__<NAME>`` inside a
+``.env`` (gitignored, every secret of the project in one file, D-70). Environment
+variables override both: ``FOO_<NAME>`` for a top-level setting, ``FOO_<SECTION>__<NAME>`` inside a
 section (``FOO_KNOWLEDGE__RRF_K=70``), and ``OPENAI_API_KEY``. A setting missing from
 every source stops the program at start-up.
 
@@ -30,7 +30,6 @@ from foo_coworkers.contracts import EvidenceKind, Source
 from foo_coworkers.denylist import Denylist
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCAL = ROOT / ".local"
 
 RepoPath = Annotated[Path, AfterValidator(lambda path: ROOT / path)]
 """A path in settings.yaml, relative to the repo root."""
@@ -133,7 +132,7 @@ class EvalsSettings(Section):
 
 class SyncSettings(Section):
     """Event-driven sync (D-08, D-09, D-57, D-64): webhook routes, Celery tasks and beat, the
-    Mattermost listener. The secrets come from ``.local/settings.env`` (``FOO_SYNC__<NAME>``)."""
+    Mattermost listener. The secrets come from ``.env`` (``FOO_SYNC__<NAME>``)."""
 
     hook_name: str
     max_body_bytes: int
@@ -185,7 +184,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="FOO_",
         env_nested_delimiter="__",
-        env_file=(ROOT / ".env", LOCAL / "settings.env"),
+        env_file=ROOT / ".env",
         yaml_file=ROOT / "settings.yaml",
         extra="ignore",
     )

@@ -84,6 +84,7 @@ IDs are stable (skills and notes refer to them). Each entry feeds `docs/TRADEOFF
 | D-67 | Links in a coworker's own instructions aren't flagged by the citation check | Proposed (round 4) |
 | D-68 | Our app and worker as Compose services with no published port; two base URLs per system (calls vs links) | Proposed (round 4; containers decided in the brief) |
 | D-69 | Flower for Celery, from our image, on 127.0.0.1 with basic auth | Proposed (round 4; Flower decided in the brief) |
+| D-70 | Every secret in one `.env` | Accepted (user's call, 2026-11-29) |
 
 ---
 
@@ -661,7 +662,7 @@ Our MCP servers:
 ## D-68 Our app and worker as Compose services; two base URLs per system
 **Status:** Proposed (round 4). Containerising was decided in the round 4 brief; the URL split, the service layout and the Mattermost healthcheck are this round's choices. Supersedes D-38.
 **Decision:**
-- **One image** (`Dockerfile`: `python:3.12-slim`, uv 0.6.4, `uv sync --frozen --no-dev`, non-root user) runs everything. The code keeps its repo layout under `/app`, so `settings.py` finds `settings.yaml`, `prompts/` and `templates/` as on the host. Secrets come from Compose `env_file` (`.env`, `.local/settings.env`) as environment variables, never in the image; the embedding cache `.local/fastembed` is a bind mount; Celery beat's schedule is a named volume, so the 28-day full crawl isn't reset by each restart.
+- **One image** (`Dockerfile`: `python:3.12-slim`, uv 0.6.4, `uv sync --frozen --no-dev`, non-root user) runs everything. The code keeps its repo layout under `/app`, so `settings.py` finds `settings.yaml`, `prompts/` and `templates/` as on the host. Secrets come from Compose `env_file` (`.env` since D-70) as environment variables, never in the image; the embedding cache `.local/fastembed` is a bind mount; Celery beat's schedule is a named volume, so the 28-day full crawl isn't reset by each restart.
 - **Services** in `docker-compose.yml` (project `takehome`): `setup` (one-shot: `db create`, `provision`) → `app` (uvicorn, one worker, `restart: unless-stopped`, `/health` healthcheck) and `worker` (Celery + beat, `celery inspect ping` healthcheck) → `register` (one-shot: `register_mcp.py`, `register_webhooks.py`). `provision` runs before the app because the citation listener reads the coworkers when it starts; webhook registration runs after it because **Redmine resolves a hook's host when the hook is saved** ("URL is invalid" while the `app` container doesn't exist yet; found this round). Mattermost got a healthcheck (`mmctl --local system status`; the image has no shell or curl) so `setup` can wait for it.
 - **No published port** for `app` or `worker`. Mattermost, Gitea, BookStack and Redmine reach the app as `http://app:8790`: `app.public_host: app`, template tool URLs `http://app:8790/knowledge/mcp`, the fastmcp allowed hosts, the MCP entries and the webhooks (re-registered). Mattermost `ServiceSettings.AllowedUntrustedInternalConnections` changed from `host.docker.internal` to `app` (2026-11-29; approved by the user after the permission check stopped it). `foo-db` and `redis` stay published on `127.0.0.1` for the host dev loop (tests, CLIs, demo).
 - **Two URLs per system.** `mm_url`, `gitea_url`, `bookstack_url`, `redmine_url` are what people open: every stored link and citation is built from them, unchanged (`http://localhost:...`). New `mm_api_url`, `gitea_api_url`, `bookstack_api_url`, `redmine_api_url` are where our code calls: the same values on the host (`settings.yaml`), the service names in our containers (Compose `environment`). The one place that mixed them: `create_ticket` built the ticket link from the Redmine client's base URL; it now takes `redmine_url`.
@@ -673,8 +674,17 @@ Our MCP servers:
 
 ## D-69 Flower for Celery
 **Status:** Proposed (round 4). Flower itself was decided in the round 4 brief (T-64: with `sync.events` gone, failed work had no place to look).
-**Decision:** a `flower` Compose service runs `celery -A foo_coworkers.celery_app:celery_app flower` from **our image** (`flower` added as a dependency), so it reads the broker from our settings like the worker does. Published on `127.0.0.1:5555` only; basic auth from `FLOWER_BASIC_AUTH` (`user:password`) in `.local/settings.env`, which Flower reads itself. The worker now sends task events (`worker_send_task_events`, `task_send_sent_event` in `celery_app.py`), which is how Flower learns each task's state.
+**Decision:** a `flower` Compose service runs `celery -A foo_coworkers.celery_app:celery_app flower` from **our image** (`flower` added as a dependency), so it reads the broker from our settings like the worker does. Published on `127.0.0.1:5555` only; basic auth from `FLOWER_BASIC_AUTH` (`user:password`) in `.env` (D-70), which Flower reads itself. The worker now sends task events (`worker_send_task_events`, `task_send_sent_event` in `celery_app.py`), which is how Flower learns each task's state.
 **Verified (2026-11-29):** a `foo.sync_item` for an item type that doesn't exist shows in Flower (`/api/tasks?state=FAILURE`) as `FAILURE` with its args and `KeyError`; without credentials Flower answers 401.
 **Gave up:** Flower keeps task history in memory: a Flower restart forgets past failures (Celery has no result backend here). It gets the same env file as our other containers, so it holds our secrets too.
 **Alternatives:** the official `mher/flower` image (no new dependency, but a second image and its own broker setting); a Celery result backend in Redis or Postgres, so failures outlive Flower (production).
 **Trade-off:** T-69.
+
+## D-70 Every secret in one `.env`
+**Status:** Accepted (the user's call, 2026-11-29: "one secret all in .env, move everything there").
+**Before:** `.env` (OpenAI key), `.local/settings.env` (our `FOO_*` secrets, Flower), `.local/langfuse.env` (Langfuse's server secrets) and `.local/bookstack_token` (the same BookStack token as `FOO_BOOKSTACK_TOKEN_*`, for the skill scripts).
+**Decision:** all 36 values in `.env` at the repo root (gitignored, chmod 600), in commented sections; the other three files are deleted. `settings.py` reads only `.env`; our Compose services and every Langfuse service use `env_file: .env`; `security.secret_files` is `[.env]`; the skill helper `foo_api.py` reads the BookStack token from it and `bookstack_token.sh` writes it there.
+**Verified:** host settings load; `up` recreated our services (both MCP servers registered with no error, webhooks re-registered) and Langfuse's (the API accepts the project keys); Flower takes its login; a demo question was answered.
+**Gave up:** every container that reads the file sees every secret: Langfuse's services get our admin passwords, and ours get Langfuse's database passwords. Before, each side only got its own file.
+**Production:** a secrets manager, with each service given only its own secrets.
+**Trade-off:** T-70.

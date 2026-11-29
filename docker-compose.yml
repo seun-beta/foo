@@ -13,7 +13,7 @@
 x-foo-coworkers: &foo-coworkers
   build: .
   image: foo-coworkers
-  env_file: [.env, .local/settings.env]
+  env_file: .env # every secret (D-70)
   environment:
     FOO_DB_URL: postgresql+psycopg://foo:foopass@foo-db:5432/foo
     FOO_REDIS_URL: redis://redis:6379/0
@@ -265,7 +265,7 @@ services:
       start_period: 30s
 
   # Flower (D-69): Celery's tasks, including failed and retried ones (there is no queue
-  # table, D-64). Loopback only, basic auth from FLOWER_BASIC_AUTH in .local/settings.env.
+  # table, D-64). Loopback only, basic auth from FLOWER_BASIC_AUTH in .env.
   flower:
     <<: *foo-coworkers
     restart: unless-stopped

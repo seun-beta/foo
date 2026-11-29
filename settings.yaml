@@ -1,5 +1,5 @@
 # Every non-secret setting (D-54). Types and sections: src/foo_coworkers/settings.py.
-# Secrets live in .env and .local/settings.env (gitignored). Environment variables
+# Secrets live in .env (gitignored, all of them, D-70). Environment variables
 # override this file: FOO_<NAME>, or FOO_<SECTION>__<NAME> inside a section.
 
 db_url: postgresql+psycopg://foo:foopass@localhost:5433/foo # foo-db, our own database (D-29), async SQLAlchemy URL
@@ -99,7 +99,7 @@ evals:
 
 # Event-driven sync (WS-6, D-08, D-09). Secrets (FOO_SYNC__GITEA_SECRET, _REDMINE_SECRET,
 # _BOOKSTACK_SECRET, _BOOKSTACK_ADMIN_PASSWORD, _REDMINE_ADMIN_PASSWORD) live in
-# .local/settings.env.
+# .env.
 sync:
   hook_name: foo-coworkers-sync # our webhooks' name in BookStack (found by it on re-registration)
   max_body_bytes: 5000000 # a larger webhook body is refused
@@ -136,7 +136,7 @@ security:
   scan_report_chars: 120 # `security scan` prints this much of each flagged match or reason
   # Files holding secrets, relative to the repo root: the MCP servers refuse to start while
   # one that exists is readable by group or others (chmod 600)
-  secret_files: [.env, .local/settings.env, .local/langfuse.env, .local/bookstack_token]
+  secret_files: [.env]
 
 # Restricted resources: never indexed, returned or acted on (D-05). Names may use
 # shell-style wildcards. Provenance: the draft wiki policy "Acceptable Use of AI Tools
