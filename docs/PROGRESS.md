@@ -2,7 +2,7 @@
 _Last updated: 2026-12-01 · session 14_
 
 ## Current state
-Coworkers that do work, set up by teams (D-77 to D-86): front-door `@assistant` + `@devops`, `@pr-helper`, `@incident-coordinator`, `@support-escalation`, `@it-helpdesk`; base-only `service-desk`, `team-assistant`, `blank`; four MCP servers with one write contract. Session 14 made three UI fixes from the user's own testing: a paused coworker says it's paused (D-93), a thread reply right after a coworker's answer to you continues without an @mention (D-94, plugin `2.9.0+foo.4`), and `/coworker` can start from Blank with your own instructions (D-95). ruff/mypy clean, 215 tests pass; evals **offline 32/33, live 46/48** (was 45/48; `handoff-it-ticket` now passes; `who-owns-billing-ada` failed on an OpenAI stream stall). Session 14 is not committed.
+Coworkers that do work, set up by teams (D-77 to D-86): front-door `@assistant` + `@devops`, `@pr-helper`, `@incident-coordinator`, `@support-escalation`, `@it-helpdesk`; base-only `service-desk`, `team-assistant`, `blank`; four MCP servers with one write contract. Session 14 made three UI fixes from the user's own testing: a paused coworker says it's paused (D-93), a thread reply right after a coworker's answer to you continues without an @mention (D-94, plugin `2.9.0+foo.4`), and `/coworker` can start from Blank with your own instructions (D-95). ruff/mypy clean, 215 tests pass; evals **offline 32/33, live 46/48** (was 45/48; `handoff-it-ticket` now passes; `who-owns-billing-ada` failed on an OpenAI stream stall). Session 14 is committed and pushed (`5d31e94`).
 
 ## Done
 - Session 14 (user feedback from the UI, plan agreed first):
@@ -24,7 +24,7 @@ Coworkers that do work, set up by teams (D-77 to D-86): front-door `@assistant` 
 - Session 11: coworkers that do work (D-77 to D-85).
 
 ## Next (in order)
-1. Confirm D-93..D-95 wording, then commit session 14.
+1. Confirm the D-93..D-95 wording (marked Accepted from your choices).
 2. `agent.handoff-it-ticket` failed 3/3 in session 13 but passed in session 14's run; watch it. The cause: `@assistant` files the IT ticket itself (`create_ticket`, project `it`) instead of handing off to `@it-helpdesk`. Its prompt says it may file tickets *and* hand off service-desk requests; decide which wins (prompt or tool scope).
 3. Remove seed-specific examples from the classifier prompt (`llm_prompts/security.py`: "orthodontics is covered at 50%" is an eval answer; "off-cycle payroll run … 40 employees" is seed data); grow the D-88 place cases (only 9) and a live A/B of the query guidance (Langfuse prompt v1 vs v2).
 4. Decide: **export the Langfuse datasets to git** (T-74) now that a wipe cost us them once.
