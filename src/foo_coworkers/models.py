@@ -71,6 +71,7 @@ class Document(Base):
     container: Mapped[str]
     url: Mapped[str]
     title: Mapped[str]
+    context: Mapped[str]  # where it lives ("Wiki page · Book › Chapter"); heads every chunk
     body: Mapped[str]
     updated_at: Mapped[datetime]
     owner: Mapped[str | None]

@@ -35,3 +35,12 @@ OWNERSHIP_UNCLEAR = (
     "({candidates}), so don't name any of them as the owner. Ask in ~{ask_in}."
 )
 OWNERSHIP_UNCLEAR_JOINER = ", "
+
+# A document's context line: where it lives, in the words people search with. It heads
+# every chunk, so it is embedded and keyword-indexed with the text.
+CONTEXT_WIKI = "Wiki page · {book}"
+CONTEXT_WIKI_CHAPTER = "Wiki page · {book} › {chapter}"
+CONTEXT_TICKET = "Redmine {tracker} ticket · project {project}"
+CONTEXT_REPO_FILE = "Repo file · {repo}"
+CONTEXT_PULL = "Pull request · {repo}"
+CONTEXT_THREAD = "Chat thread · ~{channel} ({display_name})"

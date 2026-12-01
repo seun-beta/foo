@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any
 
 from foo_coworkers.contracts import Source
+from foo_coworkers.knowledge import texts
 from foo_coworkers.knowledge.clients import Clients, get, gitea_pages
 from foo_coworkers.knowledge.connectors.base import GONE, Check
 from foo_coworkers.knowledge.model import Doc, Identity
@@ -93,6 +94,7 @@ class Gitea:
                     container=name,
                     url=f"{self.settings.gitea_url}/{name}/src/branch/{repo['default_branch']}/{path}",
                     title=f"{name}: {path}",
+                    context=texts.CONTEXT_REPO_FILE.format(repo=name),
                     body=raw.text,
                     updated_at=datetime.fromisoformat(commit["created"]),
                     owner=None,
@@ -120,6 +122,7 @@ class Gitea:
             container=name,
             url=f"{self.settings.gitea_url}/{name}/pulls/{pull['number']}",
             title=f"{name} PR #{pull['number']}: {pull['title']} ({pull['state']})",
+            context=texts.CONTEXT_PULL.format(repo=name),
             body="\n".join(lines),
             updated_at=datetime.fromisoformat(pull["updated_at"]),
             owner=pull["user"]["login"],

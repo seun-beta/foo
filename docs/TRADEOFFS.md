@@ -38,6 +38,7 @@ What each choice gained, what it gave up, and when to revisit it (usually: what 
 | T-56 | No route over a stale route | can't route to a dissolved team whatever the model does | one fallback channel (`#eng-all`) for everything | ownership covers non-engineering areas | D-56 |
 | T-57 | Webhooks + websocket + catch-up poll | seconds, not hours; single-attempt webhooks never wait | web-UI logins to register hooks; BookStack's secret in a URL; non-joined channels sync once a minute | many channels: a Mattermost server plugin; hooks by a scoped service account | D-57 |
 | T-58 | Events for content, crawls for the rest | a small worker | a Gitea team change or rename waits for the crawl | permission changes must apply in seconds | D-58 |
+| T-88 | Context line in chunk text + query guidance in the tool description (over a separate rewrite LLM call, or metadata only as columns) | "IT ticket" or "expense policy page" matches stored words; no extra call per search | a few tokens per snippet; re-embed when an item moves; the model may still write a poor query | evals show missed results the agent's own query can't fix: add filters, then a rewrite step | D-88 |
 
 ## 3. Permissions and safety
 
@@ -46,7 +47,8 @@ What each choice gained, what it gave up, and when to revisit it (usually: what 
 | T-12 | Admin impersonation to act as the user (over per-user OAuth) | real per-user permissions today, no OAuth setup in four systems | the admin keys are the most valuable secret in the system | production: per-user OAuth, short-lived tokens | D-17 |
 | T-25 | The plugin's unsigned user header + a shared secret (over OAuth with Mattermost as IdP) | works now, zero setup | anyone with the secret and network access can claim any user | production: MCP servers as OAuth resource servers | D-17 |
 | T-26 | Carry a small plugin patch (over DB lookups or the model's channel) | audience rule and scope enforced in code, race-free, ~30 lines | a fork to rebuild per release; a newer prepackaged Agents replaces it and our servers refuse calls | upstream merges it | D-27 |
-| T-13 | Audience rule in channels (over the asker's access) | no leaks through channel replies | channel answers can be less complete | users mostly get "ask in a DM": wrong channel or docs need wider sharing | D-18 |
+| T-13 | *Superseded by T-91.* Audience rule in channels (over the asker's access) | no leaks through channel replies | channel answers can be less complete | users mostly get "ask in a DM": wrong channel or docs need wider sharing | D-18 |
+| T-91 | The requester's rights, and their Share / Keep private in channels (over the audience rule) | repo work and hand-offs work in team channels; one rule people understand | an automatic guarantee: a careless Share can show content to people who can't read it | a team needs hard guarantees in a channel: a per-channel switch back to the audience rule | D-91 |
 | T-14 | Admin-owned denylist on top of source permissions | the most sensitive data stays out; one switch for the future policy owner | e.g. security can't use a coworker in its own channel | the policy gets an owner: allow audited dedicated coworkers | D-05 |
 | T-37 | Hard refusal in denylisted channels (over agent block lists) | no coworker owner can override it | a lookup per call (cached) | as T-14 | D-37 |
 | T-15 | Writes need approval | injection can't trigger a write by itself | friction; the plugin can't say "autonomous for this coworker" | a tool has a clean record and is undoable | D-06 |
@@ -80,6 +82,7 @@ What each choice gained, what it gave up, and when to revisit it (usually: what 
 | T-83 | No scheduled coworkers | no unattended writes; less code (scheduler, bot tokens) | proactive work: reports, triage, nudges | production: independent agents with their own scoped identity and an allowlist of background writes | D-83 |
 | T-86 | Default model in settings, template override (over a model in every template, or settings only) | one place to switch; a stronger model only where it pays | the model a coworker uses is in two places to read | per-team budgets: choose the model by budget | D-86 |
 | T-84 | Owner pause in the guard | a misbehaving coworker stops at once | the bot still answers without tools until resumed | — | D-84 |
+| T-90 | The front door hands off in the same thread (plugin patch) (over naming the coworker) | one conversation; the request arrives with its details; every check unchanged | a bigger patch to carry; one more model turn; no hand-off in DMs or where the target isn't allowed | the plugin supports agent-to-agent upstream | D-90 |
 
 ## 5. Platform and operations
 
@@ -108,6 +111,7 @@ What each choice gained, what it gave up, and when to revisit it (usually: what 
 | T-52 | A fixed answer order in instructions | slightly better on nano | still model behaviour, not reliable | — (moved into the tool: T-55) | D-52 |
 | T-53 | An LLM judge next to substring checks | catches stale-first answers and missing citations | tokens per run; only as good as the rubric; uncalibrated | a labelled set: measure agreement, judge production traces | D-53 |
 | T-74 | Evals as Langfuse experiments (over YAML in git) | runs compared side by side; cases editable; judge reusable on production traces | cases aren't in git; the CLI doesn't wait for the judge | evals gate CI: export datasets, wait for the judge; already bitten once (2026-12-01: a volume wipe lost the datasets and judge, rebuilt from git history) | D-74 |
+| T-89 | Jev decision model as judge (over an OpenAI LLM judge) | no self-preference bias; cheaper, faster; a confidence per verdict | no written reason on a fail; another vendor sees eval questions and replies; Langfuse's public API can't add its connection | rubrics become open-ended, or confidence is low: escalate those to an LLM judge of another family | D-89 |
 | T-75 | LLM prompts in Langfuse (over files in git) | edit and roll back without a deploy; version linked to each generation | Langfuse is a hard dependency; prompt changes skip code review | several environments: promote by label, export to git in CI | D-75 |
 | T-50 | The flagger reads all non-restricted chat | disputes count wherever posted | a wider scope for a scheduled coworker | chat noise creates false conflicts | D-50 |
 

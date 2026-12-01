@@ -24,6 +24,7 @@ async def test_scan_classifies_flags_hints_and_a_sample(sessions: Sessions) -> N
             "container": "it",
             "url": f"http://x/{doc_id}",
             "title": doc_id,
+            "context": "Wiki page · IT",
             "body": body,
             "updated_at": datetime.now(UTC),
             "visibility": ["public"],

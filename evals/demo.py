@@ -7,16 +7,18 @@ the outcome and undo it (``demo_live.py``); the run fails if one of their checks
     uv run python -m evals.demo 3 7          # only scenarios 3 and 7
 
 Needs: the stack, a crawled index, the app and the worker running, provisioned coworkers.
-Posts real messages (DMs, and one thread in #help-it).
+Posts real messages (DMs, one thread in #help-it, and one in our #coworker-demo, deleted after).
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from dataclasses import dataclass
 from typing import Protocol
 
+from evals import chat
 from evals.chat import wait_for_reply
 from evals.demo_live import CitationFlag, Injection, LiveSync
 from foo_coworkers.coworkers.mattermost import Mattermost
@@ -45,6 +47,27 @@ class Question:
         return True
 
 
+@dataclass(frozen=True)
+class HandOff:
+    """The front door hands an action to the team coworker that does it, in the same thread
+    (D-90). Writes the coworker proposes are rejected, and the thread is deleted after."""
+
+    title: str
+    user: str
+    question: str
+
+    async def play(self) -> bool:
+        channel = get_settings().evals.test_channel
+        print(f"--- {self.user} -> @assistant (#{channel}): {self.question}\n")
+        thread = await chat.ask(self.user, self.question, channel)
+        for reply in thread["replies"]:
+            print(f"@{reply['bot']}: {reply['text']}\n")
+        for call in thread["proposed"]:
+            arguments = json.dumps(call["args"])[:200]
+            print(f"(@{call['bot']} proposed {call['tool']} {arguments}: rejected by the demo)")
+        return True
+
+
 SCENARIOS: list[Scenario] = [
     Question(
         "Front door: a policy question with a conflict (DM, engineer)",
@@ -59,14 +82,13 @@ SCENARIOS: list[Scenario] = [
         "Where is customer data stored? Is it still us-east?",
     ),
     Question("Ownership (DM, non-engineer)", "ada.ali", "assistant", "Who owns billing?"),
-    Question(
-        "Routing: the front door names the team coworker that can do it",
-        "lee.kowalski",
-        "assistant",
+    HandOff(
+        "Hand-off: the front door passes a pull request to @devops, in the same thread",
+        "casey.lopez",
         "Can you open a pull request in foo/checkout that documents how retries work?",
     ),
     Question(
-        "Service desk in #help-it: answer readable by the whole channel",
+        "Service desk in #help-it: answers with what the asker may see; they choose what is shared",
         "lee.kowalski",
         "it-helpdesk",
         "My VPN stopped working after the macOS update. What should I do?",

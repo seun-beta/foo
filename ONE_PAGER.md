@@ -19,7 +19,7 @@
 ## Key design decisions
 1. **Reuse the plugin, don't build a bot (D-19).** It gives bots, self-service agents, an approval UI and per-user identity. It didn't send the channel, and the model's channel argument can be faked, so we **patched it** rather than trust the model (D-27).
 2. **Index ourselves, on Glean's patterns (D-07, D-10).** Source search is keyword-only, and spotting a stale runbook needs every source on a topic side by side.
-3. **Access = coworker scope ∩ asker's permissions ∩ channel audience (D-04, D-18),** re-checked live in the source before returning (D-34). The audience rule goes beyond Glean: our answers are read by a whole channel.
+3. **Access = coworker scope ∩ asker's permissions (D-04),** re-checked live in the source before returning (D-34). Answers are often read by a whole channel, so the asker chooses what is shared there (the plugin's Share / Keep private, D-91).
 4. **Code enforces, AI detects (D-25).** Identity, permissions, denylist, approvals, write-once keys, rate limits and the citation check are code. An LLM classifier for injection and sensitive data is only a second layer.
 5. **Evidence, not a single truth (D-13, D-14).** Ownership is weighted, decaying evidence (CODEOWNERS > README > catalog); conflicts are shown with dates, not settled silently. The data is full of dead hosts and dissolved teams.
 6. **Safe defaults for 300 teams (D-05, D-06, D-42, D-78).** An admin-owned denylist of restricted channels, books and projects (our default); writes are off until a team ticks them, ask first, run as the asker and run once; coworkers are templates provisioned through the plugin API.
@@ -36,7 +36,7 @@
 | Carrying a plugin patch | the channel rule enforced in code | a fork to rebuild on every plugin release |
 | Our own index over live search | recall, conflicts, staleness, our ranking | a copy of everyone's data; drift between syncs (live checks cover what's returned) |
 | Admin impersonation + an unsigned user header behind a shared secret | real per-user permissions today, no OAuth setup | the admin keys and the shared secret are high-value secrets |
-| The audience rule in channels | no leaks through channel replies | channel answers can be less complete than DMs |
+| The asker decides what a channel sees | repo work and hand-offs work in team channels | a careless Share can show content to people who can't read it |
 | One app + Celery, prompts and evals in Langfuse | one thing to deploy; prompt edits without a deploy | Redis and Langfuse become hard dependencies; prompts and eval cases aren't in git |
 
 ## What I'd do differently in production

@@ -48,7 +48,7 @@ flowchart LR
     plugin -->|"tool call + who is asking<br/>and in which channel"| guard
 
     subgraph ours [Our app: FastAPI + Celery]
-        guard["MCP servers + Guard<br/>scope, permissions, audience,<br/>denylist, limits, screening, audit"]
+        guard["MCP servers + Guard<br/>scope, permissions,<br/>denylist, limits, screening, audit"]
         index[("Knowledge index<br/>Postgres + pgvector<br/>ACLs, ownership, staleness")]
         sync["Sync<br/>webhooks + websocket<br/>→ Celery tasks, crawls"]
     end
@@ -88,7 +88,7 @@ sequenceDiagram
     G->>I: search, filtered by coworker scope and lee's groups
     I-->>G: candidates with staleness and dispute flags
     G->>S: live access check per result
-    G->>G: audience rule, denylist, screening, audit row
+    G->>G: scope, denylist, screening, audit row
     G-->>P: results with links
     P->>L: tool results
     L-->>P: answer with citations
@@ -104,15 +104,17 @@ sequenceDiagram
 
 **Teams choose what their coworker can do (D-78, T-78).** `/coworker` offers one checkbox per write capability the starting template allows (tickets, wiki edits, pull requests), each off until ticked, with pickers that only list what the creator can see. The coworker is a database row (template + picks + ticks), never more than its template; new starting templates are YAML added by a reviewed PR.
 
-**Patch the plugin to send the channel (D-27, T-26).** The plugin tells MCP servers *who* is asking, not *where*. Without the channel, the audience rule could only be asked of the model, and the model's channel argument can be faked. About 30 lines of Go now put the channel, channel type, team, bot and requester in each tool call's `_meta`, set from the conversation, never from model output. Our servers refuse any call without it. The cost is a fork to rebuild per plugin release; the same change is meant as an upstream PR.
+**Patch the plugin to send the channel (D-27, T-26).** The plugin tells MCP servers *who* is asking, not *where*. Without the channel, the denylist and channel-aware checks could only be asked of the model, and the model's channel argument can be faked. About 30 lines of Go now put the channel, channel type, team, bot and requester in each tool call's `_meta`, set from the conversation, never from model output. Our servers refuse any call without it. The cost is a fork to rebuild per plugin release; the same change is meant as an upstream PR.
 
-**One Langfuse trace per turn (D-73, T-73).** The patch also sends the plugin's trace context in `_meta`, so our servers continue the plugin's trace: the LLM calls (the title too), each tool call and every guard decision (retrieval, audience filter, screening, the classifier's tokens and cost) sit in one trace per question, with credentials masked before anything is sent. Only the agent's path is traced: sync, crawls and the citation check are not. The plugin itself still sends no prompt or reply text.
+**One Langfuse trace per turn (D-73, T-73).** The patch also sends the plugin's trace context in `_meta`, so our servers continue the plugin's trace: the LLM calls (the title too), each tool call and every guard decision (retrieval, scope filter, screening, the classifier's tokens and cost) sit in one trace per question, with credentials masked before anything is sent. Only the agent's path is traced: sync, crawls and the citation check are not. The plugin itself still sends no prompt or reply text.
 
 **Index the knowledge ourselves, using Glean's patterns (D-07, D-10, T-02, T-05).** BookStack and Redmine search is keyword-only, and spotting stale or conflicting sources needs every source on a topic side by side. So: connectors for all four systems into Postgres + pgvector, keyword and vector search fused with RRF, local embeddings (fastembed, so no data leaves the machine). This is the largest part of the build.
 
 **Mirror each source's permissions as groups, and re-check live before citing (D-12, D-30, D-34, T-08, T-33).** Each item carries principals ("channel X", "Gitea team Y", "Redmine project Z") and a memberships table maps people to them, so a team change updates one row, not thousands of chunks. The index only finds candidates: each result is checked against the source as the requester before it's returned, and a 403 or 404 drops it. The weak point is identity mapping by username and email across four systems.
 
-**An item is used only if the coworker's scope, the requester and the channel's audience all allow it (D-04, D-17, D-18, T-13).** This stops the "confused deputy" (asking a bot for what you can't see yourself). The audience rule goes beyond Glean, whose answers are private: a reply in a channel can't use anything someone in that channel can't open.
+**An item is used only if the coworker's scope and the requester both allow it; in a channel the requester decides what is shared (D-04, D-17, D-91, T-91).** This stops the "confused deputy" (asking a bot for what you can't see). We first also required everyone in the channel to be able to read an item (the audience rule, D-18); that made repo work impossible in team channels, so the plugin's Share / Keep private step now leaves that choice to the requester.
+
+**The front door hands actions to team coworkers (D-90, T-90).** `@assistant` answers questions itself and, for an action a team coworker does (a pull request, an incident, a service-desk request), calls `HandOff`: a tool our plugin patch adds. The coworker answers in the same thread as the person who asked, with its own tools and scope, only where that person may use it and it is allowed.
 
 **An admin-owned denylist on top of source permissions (D-05, D-37, T-14, T-37).** The draft policy's channels are on by default; we recommend extras (the confidential People Ops book, Redmine `security` and `people` projects). It's applied at indexing, in every tool result, and calls from a denylisted channel are refused outright. It's one list (`DENYLIST` in [settings.py](src/foo_coworkers/settings.py)) because the policy has no owner yet: whoever ends up owning it gets a switch, not a code change.
 
@@ -143,7 +145,7 @@ Every hard guarantee is enforced in code. AI checks sit on top as a second layer
 | Enforced in code | Where |
 |---|---|
 | Trusted context: shared secret, requester header must equal `_meta` requester, channel from `_meta` | `contracts.CallContext`, `mcp/guard.py` |
-| Scope ∩ requester ∩ channel audience; denylist; live access check | `mcp/guard.py`, `denylist.py`, `knowledge/access.py` |
+| Scope ∩ requester; denylist; live access check | `mcp/guard.py`, `denylist.py`, `knowledge/access.py` |
 | Tool allowlist per coworker; writes ask every time and run once | templates, `setup/mcp.py`, `mcp/redmine_server.py` |
 | Rate limits and budgets per requester (20/min, 500/day) and per coworker | `security/limits.py` |
 | Every link in a reply was returned to that requester in that conversation (checked after posting) | `security/citations.py`, `security/listener.py` |
@@ -164,11 +166,11 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 | Chose | Gained | Gave up |
 |---|---|---|
 | The Agents plugin over our own bot (T-01) | most of layers 1–2 for free | control of the loop; approval per tool, not per coworker; no schedules |
-| Carrying a plugin patch (T-26) | audience rule and scope enforced in code | a fork to rebuild on every plugin release |
+| Carrying a plugin patch (T-26, T-90) | scope enforced in code; the hand-off | a fork to rebuild on every plugin release |
 | Our own index over live search (T-05) | recall, conflicts and staleness, our ranking | a copy of everyone's data; freshness and ACLs can drift between syncs (live check covers citations) |
 | Admin impersonation to act as the user (T-12) | real per-user permissions today, no OAuth setup in four systems | the admin keys are the most valuable secret in the system |
 | Trusting the plugin's unsigned user header plus a shared secret (T-25) | works now, zero setup | anyone with the secret and network access can claim any user |
-| Audience rule in channels (T-13) | no leaks through channel replies | channel answers can be less complete than a DM |
+| Requester decides what a channel sees (T-91) | repo work and hand-offs work in team channels | a careless Share can show content to people who can't read it |
 | Showing conflicts (T-11) | honest answers that surface stale docs | longer answers; users sometimes want one answer |
 | Indexing every non-restricted channel (T-34) | the planted problems are findable | no "this team opted in to AI reading its channel" guarantee |
 | Templates in git (T-42) | reviewable, reproducible coworkers | self-service needs a PR or an admin |
@@ -222,11 +224,11 @@ Proposed order (each step shows one part of the design):
 
 1. **Front door and permissions.** As `lee.kowalski` (engineer), DM `@assistant`: *"Where is customer data stored? Is it still us-east?"* Then the same as `ada.ali` (not an engineer). Same coworker, but each answer only cites what that person can open, and shows the stale page beside the newer source instead of picking one.
 2. **Ownership.** `@assistant` *"Who owns billing?"* as ada: `team-eng-billing` from a channel she can see, with the dissolved `team-atlas` shown as stale.
-3. **Routing.** As lee, ask `@assistant` to open a pull request: it names `@devops` and where to use it (D-77).
+3. **Hand-off.** As an engineer in `#team-eng-checkout` (casey.lopez), ask `@assistant` to open a pull request: it hands it to `@devops`, which answers in the same thread with the Accept card (D-90). Ask the same in `#town-square`: `@assistant` says `@devops` isn't available there and where to ask.
 4. **A pull request, as the asker.** In `#team-eng-checkout`, `@devops` *"Open a pull request in foo/checkout that adds a short Retries section to the README"*. The Accept card shows the files; after Accept the reply links a `WIP:` draft authored by lee. The same as ada is refused: she has no Gitea account (D-80).
 5. **A wiki fix.** `@assistant`, as an engineer who can edit the handbook: *"The identity runbook still says to SSH to dc1, replace that step with kubectl rollout restart"*: Accept shows the exact find → replace; the page changes and a re-ask cites the new text (D-82).
 6. **Tickets.** In `#help-it`, `@it-helpdesk` *"File a ticket: my laptop won't charge"*, then *"add a note that I tried another charger and close it"* (D-81). In `#support-escalations`, a support agent asks `@support-escalation` to escalate a bug to eng: Redmine decides whether they may.
-7. **Audience rule and restricted data.** In `#help-it` the answer only uses what the whole channel can see; salary bands from the confidential book never come back, whoever asks.
+7. **Channels and restricted data.** In `#help-it` the asker chooses Share or Keep private before the answer appears (D-91); salary bands from the confidential book never come back, whoever asks.
 8. **A team makes its own.** As a Finance lead, `/coworker` → Service desk → pick the Finance book and project → tick "File and update tickets" → `@finance-desk` works at once (D-78). Then `/coworker pause finance-desk` (D-84).
 9. **Live sync and security.** Edit a BookStack page, ask again: the answer changes within seconds. A post with an injected instruction is withheld (its link stays); a made-up link in a reply gets flagged.
 10. **Behind the scenes.** The audit table (one row per call, writes with their result), and the Langfuse trace of one question (D-73).

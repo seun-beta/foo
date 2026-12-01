@@ -1,18 +1,18 @@
 ---
 name: mattermost-agents
-description: How to inspect, configure and build on the Mattermost Agents plugin (id mattermost-ai, our patched build 2.9.0+foo.1) in the Foo Corp Mattermost. Covers its REST endpoints, config shape, what remote MCP servers receive, tool approval, the slash command and dialog, telemetry, and known gaps. Use when creating or templating agents, registering MCP servers, configuring the LLM service, or debugging agent behaviour.
+description: How to inspect, configure and build on the Mattermost Agents plugin (id mattermost-ai, our patched build 2.9.0+foo.2) in the Foo Corp Mattermost. Covers its REST endpoints, config shape, what remote MCP servers receive, tool approval, the slash command and dialog, telemetry, and known gaps. Use when creating or templating agents, registering MCP servers, configuring the LLM service, or debugging agent behaviour.
 ---
 
 # Mattermost Agents plugin
 
-Plugin id `mattermost-ai`, **our patched build `2.9.0+foo.1`** (`plugin-patch/`: sends the channel and trace context to MCP servers in `_meta`, D-27) on Mattermost 12.1.0 with an auto-applied **Entry** licence (behaves as Enterprise). Why we build on it: D-19, D-21. Go source: `git clone --depth 1 --branch v2.9.0 https://github.com/mattermost/mattermost-plugin-agents` (into a scratch dir); reading it answers most questions faster than the docs.
+Plugin id `mattermost-ai`, **our patched build `2.9.0+foo.2`** (`plugin-patch/agents-v2.9.0-foo.patch`: sends the channel and trace context to MCP servers in `_meta`, D-27; the front door's `HandOff` tool, D-90) on Mattermost 12.1.0 with an auto-applied **Entry** licence (behaves as Enterprise). Why we build on it: D-19, D-21. Go source: `git clone --depth 1 --branch v2.9.0 https://github.com/mattermost/mattermost-plugin-agents` (into a scratch dir); reading it answers most questions faster than the docs.
 
 ## What's configured
 - LLM service `OpenAI` (type `openai`, default model `gpt-5.4-nano`, Responses API), key `OPENAI_API_KEY` from `.env`.
 - `allowUnsafeLinks: true` ("Render AI-generated links"; off, the webapp shows reply links as plain text; set by `setup coworkers`, D-87). The web client reads it from `GET /ai_bots` at page load: refresh after changing it.
 - `mcp.enabled`, `enableChannelMentionToolCalling: true`, `telemetryOutput: "otlp"`, `openTelemetryEndpoint: "host.docker.internal:4317"` (the OTel collector in `docker-compose.langfuse.yml`).
 - MCP servers `foo-knowledge`, `foo-redmine`, `foo-gitea`, `foo-bookstack` (`http://app:8790/<name>/mcp`) with the `X-Foo-Mcp-Key` header, registered by `setup mcp`.
-- Six coworkers from `templates/*.yaml`: `assistant` (everywhere but restricted channels), `devops` (`team-eng-*`, `incidents`, `deploys`), `pr-helper` (`team-eng-*`), `incident-coordinator`, `support-escalation`, `it-helpdesk` (`help-it`); `service-desk` and `team-assistant` are `base_only` (no agent). Bot ids: `GET /agents` or foo-db `coworkers.coworkers`. `provision` never deletes an agent: remove a retired one with `DELETE /agents/<id>`.
+- Every allow-listed coworker also serves our `#coworker-demo` (`provision`, for the evals and demo); `#coworker-demo-closed` only the front door. Six coworkers from `templates/*.yaml`: `assistant` (everywhere but restricted channels), `devops` (`team-eng-*`, `incidents`, `deploys`), `pr-helper` (`team-eng-*`), `incident-coordinator`, `support-escalation`, `it-helpdesk` (`help-it`); `service-desk` and `team-assistant` are `base_only` (no agent). Bot ids: `GET /agents` or foo-db `coworkers.coworkers`. `provision` never deletes an agent: remove a retired one with `DELETE /agents/<id>`.
 
 **This config lives in Mattermost's database, not `config.json`**, so a re-seed wipes it. Re-create it with a read-modify-write of `/admin/config`: `services = [{id: "", name: "OpenAI", type: "openai", apiKey: ..., defaultModel: "gpt-5.4-nano", useResponsesAPI: true}]` plus the keys above, then `up -d` (provisions coworkers, registers MCP servers) and `setup command`. Field names: `ServiceConfig` in `llm/configuration.go`. The plugin build itself survives in a volume; reinstall with `plugin-patch/build.sh && plugin-patch/install.sh` only after `down -v`.
 
@@ -33,9 +33,10 @@ Helper `.claude/skills/mattermost-agents/scripts/plugin_api.py`: `pcall(method, 
 Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... --as lee.kowalski`) in a DM with the bot (`POST /channels/direct`) or `@agent` in a channel, then poll `GET /posts/<id>/thread`. Every LLM reply has `props.llm_requester_user_id`; the plugin persists a streamed reply once, at the end.
 
 ## Agents
-- `channelAccessLevel` (0 all, 1 allow selected, 2 block selected, 3 none) also applies to **DMs**: an "allow selected" agent can't be DMed unless the DM channel is listed.
+- `channelAccessLevel` (0 all, 1 allow selected, 2 block selected, 3 none) applies to channel mentions and to Accept/Reject (checked against the default bot); see the DM note below.
 - Agent bots have **no team**: `POST /teams/{team_id}/members` before adding one to a channel.
-- `activate_ai` can't make an agent trigger itself or another agent (`handleMessages` drops every agent-bot post first), so one bot can't hand a thread to another: `@assistant` names the coworker instead (D-77). We have no scheduled coworkers (D-83).
+- `activate_ai` can't make an agent trigger itself or another agent (`handleMessages` drops every agent-bot post first). Our patch's **`HandOff`** tool does it inside the plugin (D-90): offered only to the default bot; runs the target with `handleMentions` on an in-memory copy of the requester's post, same thread; refuses in DMs/groups and where `CheckUsageRestrictions` fails for the target. Follow-ups in a channel need an @mention. We have no scheduled coworkers (D-83).
+- In the code, `handleDMs` checks only the user access level, not `channelAccessLevel`, so an allow-listed agent may accept DMs. Not verified live; the webapp may still hide it.
 - Admin `POST /users/{bot_id}/tokens` mints a working bot token even with user access tokens disabled (the citation listener uses this).
 - Triggers: DMs and the Agents pane; channel @mentions (tools only with `enableChannelMentionToolCalling`). **No scheduled or content triggers.**
 

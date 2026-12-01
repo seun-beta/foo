@@ -1,6 +1,7 @@
-"""Create or update every coworker's agent (the file templates and the ones made with /coworker),
-then make the front door the plugin's default bot (``settings.coworkers.default_bot``) and let
-the plugin render the links in replies (D-87)."""
+"""Create our eval channels, create or update every coworker's agent (the file templates and
+the ones made with /coworker), then make the front door the plugin's default bot
+(``settings.coworkers.default_bot``: the one with HandOff, D-90) and let the plugin render the
+links in replies (D-87)."""
 
 from __future__ import annotations
 
@@ -19,7 +20,11 @@ async def provision() -> None:
     mm = await Mattermost.login_admin(settings)
     try:
         sessions = db.sessions(engine)
-        provisioner = await Provisioner.open(mm, DbCoworkerRegistry(sessions))
+        evals = settings.evals
+        team_id = await mm.team_id(evals.demo_team)
+        await mm.ensure_channel(team_id, evals.test_channel, "Coworker demo")
+        await mm.ensure_channel(team_id, evals.closed_channel, "Coworker demo (closed)")
+        provisioner = await Provisioner.open(mm, DbCoworkerRegistry(sessions), evals.test_channel)
         for template in await all_templates(settings, sessions):
             done = await provisioner.provision(template)
             action = "created" if done.created else "updated"

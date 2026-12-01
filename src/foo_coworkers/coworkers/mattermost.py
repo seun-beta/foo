@@ -83,6 +83,15 @@ class Mattermost:
         result: dict[str, Any] = await self.api("GET", f"/teams/{team_id}/channels/name/{name}")
         return result
 
+    async def ensure_channel(self, team_id: str, name: str, display_name: str) -> dict[str, Any]:
+        """Our own public channel, created if missing (never a customer channel)."""
+        channels = {channel["name"]: channel for channel in await self.all_channels(team_id)}
+        if name in channels:
+            return channels[name]
+        body = {"team_id": team_id, "name": name, "display_name": display_name, "type": "O"}
+        created: dict[str, Any] = await self.api("POST", "/channels", body)
+        return created
+
     async def add_to_channel(self, user_id: str, team_id: str, channel_id: str) -> None:
         """Add a user (an agent bot) to a channel, and first to its team: agent bots start
         with no team, and a channel member must be a team member. Idempotent."""

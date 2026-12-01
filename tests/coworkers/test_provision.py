@@ -4,7 +4,14 @@ import pytest
 
 from foo_coworkers.coworkers import templates
 from foo_coworkers.coworkers.mattermost import Mattermost
-from foo_coworkers.coworkers.provision import Provisioner, agent_body, channels_to_join, match_channels, where
+from foo_coworkers.coworkers.provision import (
+    Provisioner,
+    agent_body,
+    channels_to_join,
+    match_channels,
+    served,
+    where,
+)
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
 from foo_coworkers.db import Sessions
 from foo_coworkers.settings import get_settings
@@ -16,6 +23,7 @@ CHANNELS = [
     {"id": "c2", "name": "team-exec-staff", "team_id": "t1"},
     {"id": "c3", "name": "team-exec-strategy", "team_id": "t1"},
     {"id": "c4", "name": "help-it", "team_id": "t1"},
+    {"id": "c5", "name": "coworker-demo", "team_id": "t1"},
 ]
 
 
@@ -28,12 +36,15 @@ def test_match_channels_refuses_a_name_that_matches_nothing() -> None:
         match_channels(("payroll", "hr"), CHANNELS)
 
 
-def test_only_a_coworker_allowed_in_named_channels_joins_them() -> None:
+def test_only_a_coworker_allowed_in_named_channels_joins_them_and_the_eval_channel() -> None:
     joins = {
-        path.stem: [channel["id"] for channel in channels_to_join(templates.load(path), CHANNELS)]
+        path.stem: [
+            channel["id"]
+            for channel in channels_to_join(served(templates.load(path).channels, "coworker-demo"), CHANNELS)
+        ]
         for path in (TEMPLATES / "it-helpdesk.yaml", TEMPLATES / "assistant.yaml")
     }
-    assert joins == {"it-helpdesk": ["c4"], "assistant": []}  # allow [help-it]; block [payroll, ...]
+    assert joins == {"it-helpdesk": ["c4", "c5"], "assistant": []}  # allow [help-it]; block [payroll, ...]
 
 
 def test_where_says_where_a_coworker_can_be_used() -> None:
@@ -95,11 +106,12 @@ async def test_provision_creates_then_updates_and_records_the_bot(sessions: Sess
     mm = FakeMattermost()
     registry = DbCoworkerRegistry(sessions)
     template = templates.load(TEMPLATES / "it-helpdesk.yaml")
-    first = await (await Provisioner.open(mm, registry)).provision(template)
-    second = await (await Provisioner.open(mm, registry)).provision(template)
+    first = await (await Provisioner.open(mm, registry, "coworker-demo")).provision(template)
+    second = await (await Provisioner.open(mm, registry, "coworker-demo")).provision(template)
     assert (first.created, second.created) == (True, False)
     assert ("PUT", "/agents/a1") in mm.calls
     assert mm.calls.count(("POST", "/channels/c4/members")) == 2  # joins help-it on every run
+    assert mm.calls.count(("POST", "/channels/c5/members")) == 2  # and the eval channel
     assert ("POST", "/teams/t1/members") in mm.calls
     config = await registry.by_bot_user_id("b1")
     assert (config.name, config.owner, config.scope) == ("it-helpdesk", "luca.petrov", template.scope)

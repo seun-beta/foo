@@ -4,7 +4,11 @@ second run updates it in place (``PUT /agents/:id`` is a full replace).
 
 A coworker allowed only in named channels (``channels.access: allow``) also joins those
 channels (and their teams), so the citation listener, which watches as the bot, sees its
-channel replies (D-60, D-66). Coworkers usable everywhere don't join every channel."""
+channel replies (D-60, D-66). Coworkers usable everywhere don't join every channel.
+
+Every coworker allowed only in named channels also serves our eval channel
+(``settings.evals.test_channel``), so the agent evals reach each of them, and the front
+door's hand-off to them, in one channel of ours (D-90)."""
 
 from __future__ import annotations
 
@@ -41,10 +45,18 @@ def match_channels(names: tuple[str, ...], channels: list[dict[str, Any]]) -> li
     return ids
 
 
-def channels_to_join(template: Template, channels: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if template.channels.access != "allow":
+def served(rule: AccessRule, eval_channel: str) -> AccessRule:
+    """The channels a coworker serves: its template's, plus our eval channel if it is
+    allowed only in named channels."""
+    if rule.access != "allow":
+        return rule
+    return AccessRule(rule.access, (*rule.names, eval_channel))
+
+
+def channels_to_join(rule: AccessRule, channels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if rule.access != "allow":
         return []
-    ids = match_channels(template.channels.names, channels)
+    ids = match_channels(rule.names, channels)
     return [channel for channel in channels if channel["id"] in ids]
 
 
@@ -92,24 +104,27 @@ class Provisioner:
         registry: DbCoworkerRegistry,
         channels: list[dict[str, Any]],
         services: dict[str, str],
+        eval_channel: str,
     ) -> None:
         self.mm = mm
         self.registry = registry
         self.channels = channels
         self.services = services
+        self.eval_channel = eval_channel
 
     @classmethod
-    async def open(cls, mm: Mattermost, registry: DbCoworkerRegistry) -> Provisioner:
+    async def open(cls, mm: Mattermost, registry: DbCoworkerRegistry, eval_channel: str) -> Provisioner:
         teams = await mm.api("GET", "/teams")
         channels = [channel for team in teams for channel in await mm.all_channels(team["id"])]
         services = {service["name"]: service["id"] for service in await mm.plugin("GET", "/services")}
-        return cls(mm, registry, channels, services)
+        return cls(mm, registry, channels, services, eval_channel)
 
     async def provision(self, template: Template) -> Provisioned:
+        channels = served(template.channels, self.eval_channel)
         body = agent_body(
             template,
             service_id=self.services[template.service],
-            channel_ids=self._channel_ids(template.channels),
+            channel_ids=self._channel_ids(channels),
             user_ids=[await self.mm.user_id(username) for username in template.users.names],
             owner_id=await self.mm.user_id(template.owner),
         )
@@ -129,7 +144,7 @@ class Provisioner:
             where=where(template.channels),
         )
         await self.registry.upsert(config, agent_id=agent["id"])
-        for channel in channels_to_join(template, self.channels):
+        for channel in channels_to_join(channels, self.channels):
             await self.mm.add_to_channel(agent["botUserID"], channel["team_id"], channel["id"])
         return Provisioned(template.name, agent["id"], agent["botUserID"], created=not existing)
 

@@ -92,7 +92,7 @@ class CoworkersSettings(Section):
     templates_dir: Path = ROOT / "templates"
     # Every coworker's LLM unless its template names its own model (D-86).
     service: str = "OpenAI"  # the LLM service's name in the Agents plugin
-    model: str = "gpt-5.4-mini"
+    model: str = "gpt-5.6-terra"
     # The plugin authorises Accept/Reject against its default bot when the webapp names none, so
     # it must be usable everywhere: the front door (D-77). Empty means "the first bot".
     default_bot: str = "assistant"
@@ -125,9 +125,13 @@ class PromptsSettings(Section):
 
 class EvalsSettings(Section):
     chat_poll_seconds: int = 3
-    chat_timeout_seconds: int = 120
+    chat_timeout_seconds: int = 180
+    chat_stable_polls: int = 3  # a thread has settled when no reply changed for this many polls
     demo_team: str = "foo"
-    test_channel: str = "coworker-demo"  # ours, made on first use: the injection step posts here
+    # Ours, made by `setup coworkers`. Every coworker serves test_channel (the agent evals and
+    # the demo post there); only the front door serves closed_channel (the refused hand-off).
+    test_channel: str = "coworker-demo"
+    closed_channel: str = "coworker-demo-closed"
     sync_poll_seconds: float = 1
     sync_timeout_seconds: int = 90  # the Mattermost catch-up runs every 60s
     detail_chars: int = 150

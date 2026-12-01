@@ -12,9 +12,10 @@ from foo_coworkers.models import EMBEDDING_DIMENSIONS
 from foo_coworkers.settings import KnowledgeSettings
 
 
-def chunk(title: str, body: str, chunk_chars: int) -> list[str]:
+def chunk(header: str, body: str, chunk_chars: int) -> list[str]:
     """Split ``body`` on line breaks into pieces of about ``chunk_chars``, each starting
-    with the title so every chunk carries its context."""
+    with ``header`` (where the item lives and its title), so every chunk is embedded and
+    keyword-indexed with its context."""
     pieces: list[str] = []
     current = ""
     for line in body.splitlines():
@@ -27,7 +28,7 @@ def chunk(title: str, body: str, chunk_chars: int) -> list[str]:
         current = f"{current}\n{line}" if current else line
     if current.strip():
         pieces.append(current)
-    return [f"{title}\n{piece}" for piece in pieces if piece.strip()] or [title]
+    return [f"{header}\n{piece}" for piece in pieces if piece.strip()] or [header]
 
 
 class Embedder:

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from foo_coworkers.contracts import Source
+from foo_coworkers.knowledge import texts
 from foo_coworkers.knowledge.clients import MM_PAGE_SIZE, Clients, get, mm_pages
 from foo_coworkers.knowledge.connectors.base import GONE, Check
 from foo_coworkers.knowledge.model import Doc, Identity
@@ -150,6 +151,9 @@ class Mattermost:
             container=channel["name"],
             url=f"{self.settings.mm_url}/{team}/pl/{root_id}",
             title=f"~{channel['name']}: {first_line[: self.settings.knowledge.chat_title_chars]}",
+            context=texts.CONTEXT_THREAD.format(
+                channel=channel["name"], display_name=channel["display_name"]
+            ),
             body="\n".join(lines),
             updated_at=_time(updated),
             owner=usernames.get(posts[0]["user_id"]),

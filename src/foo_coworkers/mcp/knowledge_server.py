@@ -1,5 +1,5 @@
 """The foo-knowledge MCP server (D-16): search, conflicts, ownership and routing over the
-knowledge layer, with every result checked by the guard (scope, denylist, audience), and
+knowledge layer, with every result checked by the guard (scope, denylist, screening), and
 ``find_coworker``: which other coworker fits a request (D-77).
 Mounted in the app at ``/knowledge/mcp`` (``app.py``).
 """
@@ -17,7 +17,7 @@ from foo_coworkers import messages, prompts
 from foo_coworkers.contracts import CoworkerRegistry, KnowledgeIndex, OwnerClaim, OwnershipGraph, SearchHit
 from foo_coworkers.knowledge import Knowledge, texts
 from foo_coworkers.mcp import deps
-from foo_coworkers.mcp.guard import Guard, RefusedError, audience_note
+from foo_coworkers.mcp.guard import Guard, RefusedError
 from foo_coworkers.services import Services
 
 Headers = Mapping[str, str] | None
@@ -46,46 +46,27 @@ class KnowledgeTools:
             hits = await self._index.search(
                 query, ctx=call.ctx, scope=call.coworker.scope, limit=self._search_results
             )
-            shown, held_back = await self._guard.visible(call, hits)
+            shown = await self._guard.visible(call, hits)
             call.doc_ids = [hit.doc_id for hit in shown]
-            call.detail = f"shown={len(shown)} held_back={held_back}"
-            return call.reply(
-                _dumps(
-                    {
-                        "results": [_hit(hit) for hit in shown],
-                        "held_back": held_back,
-                        "note": audience_note(call.ctx, held_back),
-                    }
-                )
-            )
+            call.detail = f"shown={len(shown)}"
+            return call.reply(_dumps({"results": [_hit(hit) for hit in shown]}))
 
     async def find_conflicts(self, headers: Headers, meta: Meta, topic: str) -> str:
         async with self._guard.call("find_conflicts", headers, meta, {"topic": topic}) as call:
             conflicts = []
-            total_held_back = 0
             for conflict in await self._index.conflicts(topic, ctx=call.ctx, scope=call.coworker.scope):
-                shown, held_back = await self._guard.visible(call, list(conflict.hits))
-                total_held_back += held_back
+                shown = await self._guard.visible(call, list(conflict.hits))
                 if shown:
                     conflicts.append(
                         {
                             "topic": conflict.topic,
                             "summary": conflict.summary,
                             "sources": [_hit(hit) for hit in shown],
-                            "held_back": held_back,
                         }
                     )
                     call.doc_ids += [hit.doc_id for hit in shown]
-            call.detail = f"conflicts={len(conflicts)} held_back={total_held_back}"
-            return call.reply(
-                _dumps(
-                    {
-                        "conflicts": conflicts,
-                        "held_back": total_held_back,
-                        "note": audience_note(call.ctx, total_held_back),
-                    }
-                )
-            )
+            call.detail = f"conflicts={len(conflicts)}"
+            return call.reply(_dumps({"conflicts": conflicts}))
 
     async def get_document(self, headers: Headers, meta: Meta, doc_id: str) -> str:
         async with self._guard.call("get_document", headers, meta, {"doc_id": doc_id}) as call:
@@ -93,10 +74,8 @@ class KnowledgeTools:
                 doc = await self._index.get_document(doc_id, ctx=call.ctx, scope=call.coworker.scope)
             except KeyError:
                 raise RefusedError(messages.NO_DOCUMENT.format(doc_id=doc_id)) from None
-            shown, held_back = await self._guard.visible(call, [doc])
+            shown = await self._guard.visible(call, [doc])
             if not shown:
-                if held_back:
-                    raise RefusedError(audience_note(call.ctx, held_back))
                 raise RefusedError(messages.NO_DOCUMENT.format(doc_id=doc_id))
             call.doc_ids = [doc.doc_id]
             return call.reply(_dumps(_hit(shown[0], text_key="text")))
@@ -104,16 +83,14 @@ class KnowledgeTools:
     async def who_owns(self, headers: Headers, meta: Meta, entity: str) -> str:
         async with self._guard.call("who_owns", headers, meta, {"entity": entity}) as call:
             owners = await self._graph.who_owns(entity, ctx=call.ctx)
-            claims, held_back = await self._guard.visible_claims(call, owners)
-            call.detail = f"claims={len(claims)} held_back={held_back}"
+            claims = await self._guard.visible_claims(call, owners)
+            call.detail = f"claims={len(claims)}"
             return call.reply(
                 _dumps(
                     {
                         "entity": entity,
                         "claims": [_claim(claim) for claim in claims],
                         "disputed": len(claims) > 1,
-                        "held_back": held_back,
-                        "note": audience_note(call.ctx, held_back),
                     }
                 )
             )
@@ -121,26 +98,19 @@ class KnowledgeTools:
     async def route_request(self, headers: Headers, meta: Meta, entity: str) -> str:
         async with self._guard.call("route_request", headers, meta, {"entity": entity}) as call:
             owners = await self._graph.who_owns(entity, ctx=call.ctx)
-            claims, held_back = await self._guard.visible_claims(call, owners)
-            note = audience_note(call.ctx, held_back)
+            claims = await self._guard.visible_claims(call, owners)
             if not claims:
-                call.detail = f"no owner held_back={held_back}"
+                call.detail = "no owner"
                 return call.reply(
                     _dumps(
-                        {
-                            "entity": entity,
-                            "route_to": None,
-                            "note": note or messages.NO_OWNER.format(entity=entity),
-                        }
+                        {"entity": entity, "route_to": None, "note": messages.NO_OWNER.format(entity=entity)}
                     )
                 )
             if claims[0].stale:  # current claims come first (D-49), so no team claim is current
-                call.detail = f"ownership unclear held_back={held_back}"
-                return call.reply(
-                    _dumps(_unclear_route(entity, claims, self._ask_when_unclear, held_back, note))
-                )
+                call.detail = "ownership unclear"
+                return call.reply(_dumps(_unclear_route(entity, claims, self._ask_when_unclear)))
             best = claims[0]
-            call.detail = f"route_to={best.who} held_back={held_back}"
+            call.detail = f"route_to={best.who}"
             return call.reply(
                 _dumps(
                     {
@@ -151,8 +121,6 @@ class KnowledgeTools:
                         "stale": best.stale,
                         "evidence": [item.url for item in best.evidence],
                         "other_claims": [claim.who for claim in claims[1:]],
-                        "held_back": held_back,
-                        "note": note,
                     }
                 )
             )
@@ -180,9 +148,7 @@ class KnowledgeTools:
             )
 
 
-def _unclear_route(
-    entity: str, claims: list[OwnerClaim], ask_in: str, held_back: int, note: str
-) -> dict[str, Any]:
+def _unclear_route(entity: str, claims: list[OwnerClaim], ask_in: str) -> dict[str, Any]:
     """No route: every team claim rests on stale evidence (a dissolved team, a stale
     catalog). The stale candidates with their evidence, and where to ask instead."""
     stale = [claim for claim in claims if claim.stale]
@@ -198,8 +164,7 @@ def _unclear_route(
         "ask_in": ask_in,
         "stale_candidates": [_claim(claim) for claim in stale],
         "other_claims": [claim.who for claim in claims if not claim.stale],
-        "held_back": held_back,
-        "note": " ".join(part for part in (unclear, note) if part),
+        "note": unclear,
     }
 
 

@@ -47,7 +47,6 @@ def guard(env: Parts, checks: SecurityChecks) -> Guard:
     return Guard(
         secret="test-secret",
         registry=StaticRegistry({BOT: COWORKER}),
-        access=env.access,
         denylist=get_settings().denylist,
         directory=FakeDirectory(),
         audit=env.audit,

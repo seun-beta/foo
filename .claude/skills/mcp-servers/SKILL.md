@@ -5,7 +5,7 @@ description: How to write, run, register and test our fastmcp servers (foo-knowl
 
 # Our MCP servers
 
-Why MCP: D-16. Identity: D-17. Audience rule: D-18. Channel in `_meta`: D-27. What the plugin sends: `mattermost-agents`.
+Why MCP: D-16. Identity: D-17. Channels: the requester decides what is shared (D-91, replaced the audience rule D-18). Channel in `_meta`: D-27. What the plugin sends: `mattermost-agents`.
 
 | Server | Mounted at | Tools |
 |---|---|---|
@@ -38,7 +38,7 @@ Read tools auto-run (the `_meta` check is the guard); write tools ask (D-06). Th
 
 ## The guard (`mcp/guard.py`)
 - Every tool runs inside `Guard.call(...)`: trusted context → coworker → rate limits → denylisted channel → tool body → audit row (`audit.tool_calls`).
-- Results pass `Guard.visible()` / `visible_claims()`: coworker scope, denylist, audience rule, then the security screen (injection or sensitive data → title and text replaced by a note, citation kept). Their URLs go into `call.links`, recorded for the citation check; a write sets its own (`Written.url`).
+- Results pass `Guard.visible()` / `visible_claims()`: coworker scope, denylist (the index already applied the requester's rights), then the security screen (injection or sensitive data → title and text replaced by a note, citation kept). Their URLs go into `call.links`, recorded for the citation check; a write sets its own (`Written.url`).
 - The screen's classifier needs `OPENAI_API_KEY`; if it fails, the tool call errors. Pre-scan the index: `uv run python -m foo_coworkers.security scan`.
 - **Citation listener** (app lifespan): one websocket per coworker bot; flags a reply whose links weren't returned to it (links in the agent's instructions or in non-LLM posts in the thread count as given). It sees only channels the bot is in, so `provision` adds bots to their named channels. Bot tokens are revoked on SIGTERM; leftovers have description "citation check" (`GET /users/<bot>/tokens`).
 

@@ -37,7 +37,6 @@ def guard(services: Services = Depends(services), knowledge: Knowledge = Depends
     return Guard(
         secret=services.settings.mcp_shared_secret,
         registry=services.registry(),
-        access=knowledge.access,
         denylist=services.settings.denylist,
         directory=services.directory,
         audit=AuditStore(services.sessions),

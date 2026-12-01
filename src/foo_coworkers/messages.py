@@ -1,20 +1,10 @@
-"""Text the model reads in our tool results: refusals, the audience note (D-18), write results
+"""Text the model reads in our tool results: refusals, write results
 (D-79) and routing (D-77). Placeholders in braces are filled with ``str.format``."""
 
 UNKNOWN_COWORKER = "Refused: this agent is not a registered coworker."
 NO_TRUSTED_CONTEXT = "Refused: this call has no trusted Mattermost context."
 UNKNOWN_CHANNEL = "Refused: unknown channel."
 RESTRICTED_CHANNEL = "Refused: AI tools may not be used in this channel (restricted)."
-AUDIENCE_NOTE = (
-    "{held_back} more result(s) exist that not everyone in this {where} can see, so they are not "
-    "shown here. Tell the user to ask in a direct message with this assistant to see them."
-)
-AUDIENCE_WHERE = {
-    "D": "channel",
-    "G": "channel",
-    "P": "channel",
-    "O": "public channel",
-}
 NO_DOCUMENT = "No document {doc_id!r} is available to you here."
 NO_OWNER = "No owner is known for {entity!r}."
 # Writes (D-79): every result names what changed with a markdown link.
@@ -36,10 +26,7 @@ TICKET_UNKNOWN_USER = "Refused: no Redmine user {login!r}."
 
 GITEA_NO_ACCOUNT = "Refused: {username} has no Gitea account, so can't read or change repositories."
 GITEA_NOT_VISIBLE = "Refused: {what} doesn't exist or you can't see it."
-GITEA_AUDIENCE = (
-    "Refused: not everyone in this channel can read {repo}. Ask in a direct message with this "
-    "coworker instead."
-)
+GITEA_OUT_OF_SCOPE = "Refused: {repo} is outside what this coworker may read."
 GITEA_FILE = "[{repo}: {path}]({url}) at {ref}:\n\n{content}"
 GITEA_TRUNCATED = "\n[... cut at {chars} characters]"
 GITEA_NO_PULLS = "No {state} pull requests in [{repo}]({url})."

@@ -7,7 +7,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BUNDLE="$ROOT/.local/plugin-build/mattermost-plugin-agents-v2.9.0+foo.1-linux-amd64.tar.gz"
+BUNDLE="$ROOT/.local/plugin-build/mattermost-plugin-agents-v2.9.0+foo.2-linux-amd64.tar.gz"
 CONTAINER=takehome-mattermost-1
 [ -f "$BUNDLE" ] || { echo "missing $BUNDLE: run plugin-patch/build.sh first" >&2; exit 1; }
 
@@ -18,4 +18,4 @@ mm config set PluginSettings.EnableUploads true
 trap 'mm config set PluginSettings.EnableUploads false >/dev/null' EXIT   # always turn uploads back off
 mm plugin add /tmp/agents-foo.tar.gz --force
 mm plugin enable mattermost-ai
-mm plugin list | grep mattermost-ai   # expect: Version: 2.9.0+foo.1
+mm plugin list | grep mattermost-ai   # expect: Version: 2.9.0+foo.2

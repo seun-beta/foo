@@ -1,3 +1,22 @@
+diff --git a/bots/bots.go b/bots/bots.go
+index 38f0aa2..acc7bcc 100644
+--- a/bots/bots.go
++++ b/bots/bots.go
+@@ -753,6 +753,14 @@ func (b *MMBots) GetBotByUsername(botUsername string) *Bot {
+ 	})
+ }
+ 
++// DefaultBotName returns the configured default bot's username ("" when unset).
++func (b *MMBots) DefaultBotName() string {
++	if b.config == nil {
++		return ""
++	}
++	return b.config.GetDefaultBotName()
++}
++
+ // GetBotByUsernameOrFirst retrieves the bot associated with the given bot username or the first bot if not found
+ func (b *MMBots) GetBotByUsernameOrFirst(botUsername string) *Bot {
+ 	bot := b.GetBotByUsername(botUsername)
 diff --git a/conversation/service.go b/conversation/service.go
 index 542f622..933cf75 100644
 --- a/conversation/service.go
@@ -37,11 +56,196 @@ index 4c7abe3..ee91817 100644
  	require.NoError(t, err)
  
  	conv, err := s.GetConversation(result.ConversationID)
+diff --git a/conversations/hand_off.go b/conversations/hand_off.go
+new file mode 100644
+index 0000000..fa2bb08
+--- /dev/null
++++ b/conversations/hand_off.go
+@@ -0,0 +1,130 @@
++// Copyright (c) 2023-present Mattermost, Inc. All Rights Reserved.
++// See LICENSE.txt for license information.
++
++package conversations
++
++import (
++	"context"
++	"fmt"
++	"strings"
++
++	"github.com/mattermost/mattermost-plugin-agents/v2/bots"
++	"github.com/mattermost/mattermost-plugin-agents/v2/llm"
++	"github.com/mattermost/mattermost-plugin-agents/v2/mcpserver/auth"
++	"github.com/mattermost/mattermost/server/public/model"
++)
++
++// HandOffToolName is the built-in tool the default bot (the front door) uses to
++// pass a request to another agent, which then answers in the same thread.
++const HandOffToolName = "HandOff"
++
++const (
++	handOffDescription = "Hand the person's request to another agent (coworker), which then answers " +
++		"in this same thread with its own tools, as the person who asked. Use it when the person asks " +
++		"for something to be done that another coworker does. Give the coworker's username and the " +
++		"full request: what to do, where, and every detail the person gave. Answer questions yourself."
++
++	handOffDone           = "Handed to @%s: it replies in this thread. Tell the person so in one line; don't do the task yourself."
++	handOffNoRequest      = "Refused: give the request to hand over."
++	handOffUnknown        = "Refused: there is no coworker named @%s. Call find_coworker for the list."
++	handOffSelf           = "Refused: you are @%s; answer the request yourself."
++	handOffNotInChannel   = "Refused: hand-offs only work in a channel that @%s serves. Tell the person where they can ask it (find_coworker lists where it works)."
++	handOffUserNotAllowed = "Refused: @%s may not use @%s. Tell them so."
++	handOffNotHere        = "Refused: @%s isn't available in this channel. Tell the person where they can ask it (find_coworker lists where it works)."
++)
++
++// HandOffArgs is the LLM-visible input schema for the HandOff tool.
++type HandOffArgs struct {
++	Coworker string `json:"coworker" jsonschema_description:"The coworker's username, e.g. devops"`
++	Request  string `json:"request" jsonschema_description:"The full request for the coworker, with every detail the person gave"`
++}
++
++// handOffTarget is what the resolver learned about the requested coworker.
++type handOffTarget struct {
++	name       string
++	known      bool
++	frontDoor  bool  // the requested coworker is the one handing off
++	inDM       bool  // the conversation is a direct or group message
++	userErr    error // the requester may not use the coworker
++	channelErr error // the coworker is not allowed in this channel
++}
++
++// handOffRefusal returns why a hand-off can't happen, or "" when it can.
++func handOffRefusal(target handOffTarget, requester, request string) string {
++	switch {
++	case strings.TrimSpace(request) == "":
++		return handOffNoRequest
++	case !target.known:
++		return fmt.Sprintf(handOffUnknown, target.name)
++	case target.frontDoor:
++		return fmt.Sprintf(handOffSelf, target.name)
++	case target.inDM:
++		return fmt.Sprintf(handOffNotInChannel, target.name)
++	case target.userErr != nil:
++		return fmt.Sprintf(handOffUserNotAllowed, requester, target.name)
++	case target.channelErr != nil:
++		return fmt.Sprintf(handOffNotHere, target.name)
++	}
++	return ""
++}
++
++// isFrontDoor reports whether bot is the configured default bot, the only one that hands off.
++func (c *Conversations) isFrontDoor(bot *bots.Bot) bool {
++	name := c.bots.DefaultBotName()
++	return name != "" && bot.GetMMBot().Username == name
++}
++
++// addHandOffTool offers HandOff to the front door for this turn.
++func (c *Conversations) addHandOffTool(llmContext *llm.Context, bot *bots.Bot, requester *model.User, channel *model.Channel, post *model.Post) {
++	if llmContext == nil || llmContext.Tools == nil || !c.isFrontDoor(bot) {
++		return
++	}
++	llmContext.Tools.AddTools([]llm.Tool{c.handOffTool(bot, requester, channel, post)})
++}
++
++// handOffTool runs the target's turn on an in-memory copy of the requester's own post
++// (like "loop in"), so the requester stays the author and the requester of every tool
++// call: approvals and per-user permissions are unchanged. Nothing is posted as them.
++func (c *Conversations) handOffTool(frontDoor *bots.Bot, requester *model.User, channel *model.Channel, post *model.Post) llm.Tool {
++	return llm.Tool{
++		Name:        HandOffToolName,
++		Description: handOffDescription,
++		Schema:      llm.NewJSONSchemaFromStruct[HandOffArgs](),
++		AutoExecute: true, // writes nothing itself: the target's own writes still wait for Accept
++		Resolver: func(ctx context.Context, _ *llm.Context, argsGetter llm.ToolArgumentGetter) (string, error) {
++			var args HandOffArgs
++			if err := argsGetter(&args); err != nil {
++				return "invalid parameters to function", fmt.Errorf("failed to get arguments for HandOff tool: %w", err)
++			}
++			name := strings.TrimPrefix(strings.TrimSpace(args.Coworker), "@")
++			bot := c.bots.GetBotByUsername(name)
++			target := handOffTarget{
++				name:      name,
++				known:     bot != nil,
++				frontDoor: name == frontDoor.GetMMBot().Username,
++				inDM:      channel.Type == model.ChannelTypeDirect || channel.Type == model.ChannelTypeGroup,
++			}
++			if bot != nil {
++				target.userErr = c.bots.CheckUsageRestrictionsForUser(ctx, bot, requester.Id)
++				target.channelErr = c.bots.CheckUsageRestrictionsForChannel(bot, channel)
++			}
++			if refusal := handOffRefusal(target, requester.Username, args.Request); refusal != "" {
++				return refusal, nil
++			}
++
++			request := post.Clone()
++			request.Message = strings.TrimSpace(args.Request)
++			trigger := cloneWithAgentMention(request, name)
++			// A new run with its own trace (one trace per turn); it outlives this tool call.
++			runCtx := auth.WithSessionID(context.Background(), auth.SessionIDFromContext(ctx))
++			c.mmClient.LogDebug("Hand-off", "from", frontDoor.GetMMBot().Username, "to", name,
++				"requester_id", requester.Id, "channel_id", channel.Id, "post_id", post.Id)
++			go func() {
++				if err := c.handleMentions(runCtx, bot, trigger, requester, channel); err != nil {
++					c.mmClient.LogError("Hand-off failed", "to", name, "error", err.Error())
++				}
++			}()
++			return fmt.Sprintf(handOffDone, name), nil
++		},
++	}
++}
+diff --git a/conversations/hand_off_internal_test.go b/conversations/hand_off_internal_test.go
+new file mode 100644
+index 0000000..f6daf9e
+--- /dev/null
++++ b/conversations/hand_off_internal_test.go
+@@ -0,0 +1,35 @@
++// Copyright (c) 2023-present Mattermost, Inc. All Rights Reserved.
++// See LICENSE.txt for license information.
++
++package conversations
++
++import (
++	"errors"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++)
++
++func TestHandOffRefusal(t *testing.T) {
++	denied := errors.New("usage restriction")
++	allowed := handOffTarget{name: "devops", known: true}
++	tests := []struct {
++		name    string
++		target  handOffTarget
++		request string
++		want    string
++	}{
++		{"allowed", allowed, "open a PR", ""},
++		{"empty request", allowed, "  ", handOffNoRequest},
++		{"unknown coworker", handOffTarget{name: "nobody"}, "x", "Refused: there is no coworker named @nobody. Call find_coworker for the list."},
++		{"to itself", handOffTarget{name: "assistant", known: true, frontDoor: true}, "x", "Refused: you are @assistant; answer the request yourself."},
++		{"in a DM", handOffTarget{name: "devops", known: true, inDM: true}, "x", "Refused: hand-offs only work in a channel that @devops serves. Tell the person where they can ask it (find_coworker lists where it works)."},
++		{"user not allowed", handOffTarget{name: "devops", known: true, userErr: denied}, "x", "Refused: @ada may not use @devops. Tell them so."},
++		{"channel not allowed", handOffTarget{name: "devops", known: true, channelErr: denied}, "x", "Refused: @devops isn't available in this channel. Tell the person where they can ask it (find_coworker lists where it works)."},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			assert.Equal(t, tt.want, handOffRefusal(tt.target, "ada", tt.request))
++		})
++	}
++}
 diff --git a/conversations/handle_messages.go b/conversations/handle_messages.go
-index 882a163..e1389df 100644
+index 882a163..ebd8543 100644
 --- a/conversations/handle_messages.go
 +++ b/conversations/handle_messages.go
-@@ -415,8 +415,10 @@ func (c *Conversations) handleMentionViaConversation(
+@@ -328,6 +328,7 @@ func (c *Conversations) handleMentionViaConversation(
+ 		extraOpts...,
+ 	)
+ 	progress.Advance(responseProgressLoadingConversation)
++	c.addHandOffTool(llmContext, bot, postingUser, channel, post)
+ 
+ 	toolsDisabled := applyToolAvailability(llmContext, false, allowToolsInChannel)
+ 	if channelToolsAutoRunEverywhereOnly {
+@@ -415,8 +416,10 @@ func (c *Conversations) handleMentionViaConversation(
  	}
  
  	if convResult.IsNew {
@@ -52,7 +256,15 @@ index 882a163..e1389df 100644
  				convResult.Conversation.ID,
  				bot.LLM(),
  				post.Message,
-@@ -503,8 +505,9 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
+@@ -474,6 +477,7 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
+ 		extraOpts...,
+ 	)
+ 	progress.Advance(responseProgressLoadingConversation)
++	c.addHandOffTool(llmContext, bot, postingUser, channel, post)
+ 	ensureDMWebSearchTracking(llmContext)
+ 
+ 	convResult, err := c.createOrGetDMConversation(auth.SessionIDFromContext(ctx), bot.GetMMBot().UserId, postingUser, channel, post, llmContext)
+@@ -503,8 +507,9 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
  	}
  
  	if convResult.IsNew {

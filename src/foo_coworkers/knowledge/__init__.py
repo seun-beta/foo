@@ -1,6 +1,6 @@
 """The knowledge layer ("the Glean part"): connectors, the hybrid index, ACL principals, the
 ownership graph and live access checks. ``KnowledgeServices`` (clients, connectors, the embedding
-model) is made once per process; ``Knowledge`` (index, graph, access) per database session."""
+model) is made once per process; ``Knowledge`` (index, graph) per database session."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from foo_coworkers.knowledge.access import PgAccessChecker
 from foo_coworkers.knowledge.clients import Clients
 from foo_coworkers.knowledge.connectors import Connectors
 from foo_coworkers.knowledge.embed import Embedder
@@ -21,7 +20,6 @@ from foo_coworkers.settings import Settings
 class Knowledge:
     index: PgKnowledgeIndex
     graph: PgOwnershipGraph
-    access: PgAccessChecker
 
 
 @dataclass(frozen=True)
@@ -43,7 +41,7 @@ class KnowledgeServices:
         index = PgKnowledgeIndex(
             session, self.embedder, self.connectors.by_source(), graph, self.settings.knowledge
         )
-        return Knowledge(index=index, graph=graph, access=PgAccessChecker(session, self.clients))
+        return Knowledge(index=index, graph=graph)
 
     async def aclose(self) -> None:
         await self.clients.aclose()

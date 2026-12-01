@@ -69,7 +69,7 @@ Each connector runs several **kinds** of sync (docs: crawling-types, crawling-re
 
 ## Where we deliberately differ
 - Glean is search-first, with agents added. Ours is **team-owned coworkers living in Mattermost channels**, with search as a tool.
-- Glean's answers are private to one user. Ours are often posted in channels, so we add the **audience rule** (D-18).
+- Glean's answers are private to one user. Ours are often posted in channels: the requester decides what a channel sees with the plugin's Share / Keep private (D-91; we first had an automatic audience rule, D-18).
 - No browser extension, no view tracking, no LLM-built personal graph (out of scope).
 - Data is tiny, so we can afford nightly full cleanup and live permission re-checks on every citation.
 

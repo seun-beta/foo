@@ -17,7 +17,7 @@ The task is in [TASK.md](TASK.md). The design, trade-offs and production changes
 
 | Coworker | Where | What it does |
 |---|---|---|
-| `@assistant` | everywhere except restricted channels | the front door: answers (policies, ownership, where things are; conflicting and stale sources shown), files and updates tickets, fixes and writes wiki pages, names the coworker that fits better |
+| `@assistant` | everywhere except restricted channels | the front door: answers (policies, ownership, where things are; conflicting and stale sources shown), files and updates tickets, fixes and writes wiki pages, hands an action to the coworker that does it, in the same thread (D-90) |
 | `@devops` | `team-eng-*`, `#incidents`, `#deploys` | reads repositories and pull requests, opens draft pull requests, files and updates `eng` tickets, fixes wiki runbooks |
 | `@pr-helper` | `team-eng-*` | lists pull requests waiting for review, summarises one, comments when asked |
 | `@incident-coordinator` | `#incidents` | opens and updates the incident ticket, names the owning team, drafts the postmortem page |
@@ -34,7 +34,7 @@ The task is in [TASK.md](TASK.md). The design, trade-offs and production changes
 | Redmine | through the index | `create_ticket`, `update_ticket` (comment, status, assignee) | the asker (switch-user); Redmine's roles decide |
 | BookStack | through the index | `update_page` (one exact find → replace), `create_page` | admin token, after we check the asker's edit right with BookStack's own rules (it can't act as a user; history shows Admin) |
 | Mattermost | through the index | — | — |
-| All | `search_knowledge`, `find_conflicts`, `get_document`, `who_owns`, `route_request`, `find_coworker` | | the asker's permissions ∩ the coworker's scope ∩ the channel's audience |
+| All | `search_knowledge`, `find_conflicts`, `get_document`, `who_owns`, `route_request`, `find_coworker` | | the asker's permissions ∩ the coworker's scope; in a channel the asker chooses what is shared (D-91) |
 
 ## How it works
 
@@ -50,7 +50,7 @@ flowchart LR
     plugin -->|"tool call + who is asking<br/>and in which channel"| guard
 
     subgraph ours [Our app: FastAPI + Celery]
-        guard["4 MCP servers + Guard<br/>scope, permissions, audience,<br/>denylist, pause, limits,<br/>screening, audit"]
+        guard["4 MCP servers + Guard<br/>scope, permissions,<br/>denylist, pause, limits,<br/>screening, audit"]
         index[("Knowledge index<br/>Postgres + pgvector<br/>ACLs, ownership, staleness")]
         sync["Sync<br/>webhooks + websocket<br/>→ Celery tasks, crawls"]
     end
@@ -180,7 +180,7 @@ name: finance-desk                 # must match the file name; becomes @finance-
 display_name: Finance Desk
 owner: some.person                 # the accountable human
 max_tool_turns: 6
-# model: gpt-5.4-mini              # optional: its own model; default settings.coworkers.model (D-86)
+# model: gpt-5.4                   # optional: its own model; default settings.coworkers.model (D-86)
 routing: Finance questions and requests. Expenses, invoices, purchase orders.   # what find_coworker shows
 
 channels:                          # where people can use it: all, allow, block or none

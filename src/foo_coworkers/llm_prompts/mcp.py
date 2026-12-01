@@ -29,6 +29,18 @@ KNOWLEDGE_SEARCH_KNOWLEDGE = """\
 Search Foo Corp's wiki, tickets, code and chat. Returns results with a citation
 URL and a ready markdown ``link``, last update, owner, who can see each one, and
 stale or conflict flags.
+
+Write ``query`` as search keywords in the words the sources use, not the person's
+sentence: the subject, plus the kind of item and the place if you can tell. Every item
+is stored under a first line saying where it lives:
+- "Wiki page · <book> › <chapter>": policies, how-tos, runbooks, catalogs;
+- "Redmine <tracker> ticket · project <project>": requests, bugs, approvals;
+- "Repo file · <owner>/<repo>" and "Pull request · <owner>/<repo>": code, READMEs,
+  CODEOWNERS, docs;
+- "Chat thread · ~<channel> (<channel name>)": earlier questions and answers.
+For example "who do I ask to get a new monitor?" becomes "monitor hardware request
+ticket". If the results miss, search again with other words (a synonym, the kind of
+item, the team or channel).
 """
 
 

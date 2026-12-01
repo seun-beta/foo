@@ -5,9 +5,11 @@
 2. The coworker, from ``bot_user_id`` through the registry (D-04). Unknown or paused (D-84) → refuse.
 3. Rate limits and budgets for the requester and the coworker (D-59).
 4. The conversation's own channel must not be on the denylist (D-05).
-5. Results: inside the coworker's scope, not on the denylist, and readable by everyone
-   who will see the reply (the audience rule, D-18); then screened for prompt injection
-   and sensitive data (D-61, D-62), and their links recorded for the citation check (D-60).
+5. Results: what the requester may read (the index and the live checks apply their rights,
+   D-17), inside the coworker's scope and not on the denylist; then screened for prompt
+   injection and sensitive data (D-61, D-62), and their links recorded for the citation check
+   (D-60). In a channel the requester decides what the channel sees: the plugin holds every
+   result for their Share / Keep private before the bot replies (D-91, replacing D-18).
 6. One audit row per call (D-15): ok, refused or error.
 
 Each call with a trusted context is one ``tool`` span in the turn's Langfuse trace (D-73):
@@ -27,7 +29,6 @@ from fastmcp.exceptions import ToolError
 
 from foo_coworkers import messages
 from foo_coworkers.contracts import (
-    AccessChecker,
     AuditEntry,
     CallContext,
     ContextError,
@@ -105,7 +106,6 @@ class Guard:
         *,
         secret: str,
         registry: CoworkerRegistry,
-        access: AccessChecker,
         denylist: Denylist,
         directory: Directory,
         audit: AuditLog,
@@ -113,7 +113,6 @@ class Guard:
     ) -> None:
         self._secret = secret
         self._registry = registry
-        self._access = access
         self._denylist = denylist
         self._directory = directory
         self._audit = audit
@@ -164,73 +163,38 @@ class Guard:
             urls=call.links,
         )
 
-    async def visible(self, call: Call, hits: list[SearchHit]) -> tuple[list[SearchHit], int]:
-        """The hits this reply may use, screened, and how many were held back for the audience.
+    async def visible(self, call: Call, hits: list[SearchHit]) -> list[SearchHit]:
+        """The hits this reply may use, screened.
 
         Hits outside the coworker's scope or on the denylist should never come back from
-        the index; they are dropped here too and logged, not counted. A hit the screen flags
-        keeps its citation, with its title and text replaced by a note (D-61, D-62)."""
-        readers = await self._access.readers(call.ctx)
+        the index; they are dropped here too and logged. A hit the screen flags keeps its
+        citation, with its title and text replaced by a note (D-61, D-62)."""
         shown: list[SearchHit] = []
-        held_back: list[str] = []
         dropped: list[str] = []
-        with tracing.span("filter-audience", as_type="guardrail", input=[hit.doc_id for hit in hits]) as span:
+        with tracing.span("filter-scope", as_type="guardrail", input=[hit.doc_id for hit in hits]) as span:
             for hit in hits:
-                if not call.coworker.scope.allows(hit.source, hit.container) or self._denylist.blocks(
+                if call.coworker.scope.allows(hit.source, hit.container) and not self._denylist.blocks(
                     hit.source, hit.container
                 ):
+                    shown.append(hit)
+                else:
                     log.warning(
                         "dropped out-of-scope or denylisted hit %s for %s", hit.doc_id, call.coworker.name
                     )
                     dropped.append(hit.doc_id)
-                elif await self._access.all_can_read(readers, hit.visibility):
-                    shown.append(hit)
-                else:
-                    held_back.append(hit.doc_id)
-            span.update(
-                output={"shown": [hit.doc_id for hit in shown], "held_back": held_back, "dropped": dropped},
-                metadata={"readers": len(readers)},
-            )
+            span.update(output={"shown": [hit.doc_id for hit in shown], "dropped": dropped})
         screened = await self._security.screen.hits(shown)
         call.links += [hit.url for hit in screened]
-        return screened, len(held_back)
+        return screened
 
-    async def visible_claims(self, call: Call, claims: list[OwnerClaim]) -> tuple[list[OwnerClaim], int]:
-        """Each claim with only the evidence the whole audience may see (D-18), and how many
-        evidence items were held back. A claim left with no evidence is dropped. Evidence
-        details are screened like search results (D-61, D-62)."""
-        readers = await self._access.readers(call.ctx)
-        kept: list[OwnerClaim] = []
-        held_back = 0
-        with tracing.span(
-            "filter-audience",
-            as_type="guardrail",
-            input={claim.who: [item.url for item in claim.evidence] for claim in claims},
-        ) as span:
-            for claim in claims:
-                evidence = tuple(
-                    [
-                        item
-                        for item in claim.evidence
-                        if await self._access.all_can_read(readers, item.visibility)
-                    ]
-                )
-                held_back += len(claim.evidence) - len(evidence)
-                if evidence:
-                    kept.append(replace(claim, evidence=evidence))
-            span.update(
-                output={
-                    "shown": {claim.who: [item.url for item in claim.evidence] for claim in kept},
-                    "held_back": held_back,
-                },
-                metadata={"readers": len(readers)},
-            )
-        # One screening pass over every claim's evidence, then back into its claims in order.
-        everything = tuple(item for claim in kept for item in claim.evidence)
+    async def visible_claims(self, call: Call, claims: list[OwnerClaim]) -> list[OwnerClaim]:
+        """Each claim with its evidence screened like search results (D-61, D-62). The graph
+        already left out evidence the requester can't read."""
+        everything = tuple(item for claim in claims for item in claim.evidence)
         screened = iter(await self._security.screen.evidence(everything))
-        shown = [replace(claim, evidence=tuple(next(screened) for _ in claim.evidence)) for claim in kept]
-        call.links += [item.url for claim in kept for item in claim.evidence]
-        return shown, held_back
+        shown = [replace(claim, evidence=tuple(next(screened) for _ in claim.evidence)) for claim in claims]
+        call.links += [item.url for claim in claims for item in claim.evidence]
+        return shown
 
     async def _context(
         self, tool: str, headers: Mapping[str, str] | None, meta: Mapping[str, Any] | None
@@ -269,10 +233,3 @@ class Guard:
         doc_ids: tuple[str, ...] = (),
     ) -> None:
         await self._audit.record(AuditEntry(tool, ctx, arguments, outcome, detail, doc_ids))
-
-
-def audience_note(ctx: CallContext, held_back: int) -> str:
-    if not held_back:
-        return ""
-    where = messages.AUDIENCE_WHERE[ctx.channel_type]
-    return messages.AUDIENCE_NOTE.format(held_back=held_back, where=where)

@@ -15,6 +15,7 @@ class Doc:
     container: str  # book slug, project identifier, "<owner>/<repo>" or channel name
     url: str
     title: str
+    context: str  # where it lives, in the words people search with; heads every chunk
     body: str
     updated_at: datetime
     owner: str | None

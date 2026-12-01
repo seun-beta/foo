@@ -17,12 +17,13 @@ NOW = datetime(2026, 11, 28, tzinfo=UTC)
 RECENT = datetime(2026, 9, 1, tzinfo=UTC)
 
 
-def test_chunks_carry_the_title_and_respect_the_size() -> None:
+def test_chunks_carry_the_header_and_respect_the_size() -> None:
     body = "\n".join(f"line {number} " + "x" * 90 for number in range(40))
-    pieces = chunk("Runbook: identity", body, KNOWLEDGE.chunk_chars)
+    header = "Wiki page · Engineering Handbook › Runbooks\nRunbook: identity"
+    pieces = chunk(header, body, KNOWLEDGE.chunk_chars)
     assert len(pieces) > 1
-    assert all(piece.startswith("Runbook: identity\n") for piece in pieces)
-    assert all(len(piece) <= KNOWLEDGE.chunk_chars + len("Runbook: identity\n") for piece in pieces)
+    assert all(piece.startswith(header + "\n") for piece in pieces)
+    assert all(len(piece) <= KNOWLEDGE.chunk_chars + len(header) + 1 for piece in pieces)
     assert chunk("Empty", "", KNOWLEDGE.chunk_chars) == ["Empty"]
 
 

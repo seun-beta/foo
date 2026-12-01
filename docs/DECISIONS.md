@@ -1,17 +1,17 @@
 # Design decisions
 
 Status: **Accepted** (agreed with the user) · **Proposed** (recommended, not yet confirmed) · **Superseded by D-NN**.
-IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's trade-off is in `docs/TRADEOFFS.md` (the T-NN listed in its row there). Verification details are in git history. Entries are grouped by layer; a new one takes the next free number (D-88), goes in its section and gets a row in both tables.
+IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's trade-off is in `docs/TRADEOFFS.md` (the T-NN listed in its row there). Verification details are in git history. Entries are grouped by layer; a new one takes the next free number (D-92), goes in its section and gets a row in both tables.
 
 ## At a glance
 
 | Layer | What it is | Who builds it | Decisions |
 |---|---|---|---|
-| 1. Coworkers in Mattermost | one front door + team coworkers, approve/reject, `/coworker` with capabilities, pause | Agents plugin + our templates, provisioner, form | D-03, D-15, D-19, D-42, D-71, D-77, D-78, D-84, D-85 |
+| 1. Coworkers in Mattermost | one front door that hands off to team coworkers, approve/reject, `/coworker` with capabilities, pause | Agents plugin + our patch, templates, provisioner, form | D-03, D-15, D-19, D-42, D-71, D-77, D-78, D-84, D-85, D-90 |
 | 2. Agent runtime | LLM tool loop, traces | Agents plugin + our patch (channel and trace context in `_meta`) | D-19, D-27, D-73 |
 | 3. Tools | four MCP servers (knowledge, Redmine, Gitea, BookStack); every call through the guard | us | D-04, D-06, D-16 to D-18, D-35 to D-37, D-79 to D-82 |
-| 4. Knowledge | connectors, hybrid index, ACLs, ownership, ranking, conflicts, sync | us (modelled on Glean) | D-07 to D-14, D-30 to D-34, D-45 to D-49, D-55 to D-58 |
-| 5. Governance, security, ops | denylist, audit, limits, screening, citation check, tracing, evals | us | D-05, D-23 to D-25, D-39, D-59 to D-62, D-73 to D-75, D-87 |
+| 4. Knowledge | connectors, hybrid index, ACLs, ownership, ranking, conflicts, sync | us (modelled on Glean) | D-07 to D-14, D-30 to D-34, D-45 to D-49, D-55 to D-58, D-88 |
+| 5. Governance, security, ops | denylist, audit, limits, screening, citation check, tracing, evals | us | D-05, D-23 to D-25, D-39, D-59 to D-62, D-73 to D-75, D-87, D-89, D-91 |
 
 | ID | Title | Status |
 |---|---|---|
@@ -32,7 +32,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-15 | Coworker governance | Proposed |
 | D-16 | Tools as MCP servers | Proposed |
 | D-17 | Tool calls run as the requesting user | Proposed |
-| D-18 | Audience rule | Proposed |
+| D-18 | Audience rule | Superseded by D-91 |
 | D-19 | Build layers 1–2 on the Agents plugin | Accepted |
 | D-20 | Upgrade the stack | Accepted, done |
 | D-21 | Reuse over build | Accepted |
@@ -91,7 +91,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-74 | Evals as Langfuse experiments | Proposed |
 | D-75 | LLM prompts in Langfuse | Proposed |
 | D-76 | Cleanup: one Postgres, settings in Python, setup CLI | Accepted |
-| D-77 | Front-door `@assistant` + team coworkers; routing as a suggestion | Proposed |
+| D-77 | Front-door `@assistant` + team coworkers; routing as a suggestion | Proposed; amended by D-90 |
 | D-78 | Capabilities chosen in `/coworker`; writes off by default | Proposed |
 | D-79 | One write contract: exact-change Accept, your rights, link, undo | Proposed |
 | D-80 | Gitea tools: draft PRs and comments as the requester | Proposed |
@@ -102,6 +102,10 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-85 | Starter agents and form-only base templates | Proposed |
 | D-86 | LLM model in settings; a template may override it | Proposed |
 | D-87 | Render links in replies; the citation check is the safety net | Proposed |
+| D-88 | Chunks carry where an item lives; the search tool tells the model how to query | Proposed |
+| D-89 | The rubric judge is Jev, not the coworkers' model family | Accepted |
+| D-90 | The front door hands an action to the team coworker, in the same thread | Accepted |
+| D-91 | In channels the requester decides what is shared (replaces the audience rule) | Accepted |
 
 ---
 
@@ -179,6 +183,8 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-58 Sync scope.** Left to the crawl: Gitea team changes (no webhook), new Redmine projects, memberships beyond an issue's project, book and channel renames, new channels.
 
+**D-88 Context in every chunk; query guidance in the tool.** Each connector writes a `context` line saying where an item lives, in the words people search with ("Wiki page · Engineering Handbook › Runbooks", "Redmine Bug ticket · project Engineering", "Repo file · foo/checkout", "Pull request · foo/checkout", "Chat thread · ~help-it (Help IT)"). It heads every chunk with the title, so it is embedded and keyword-indexed; a context change re-embeds. Fast-changing or poorly embedding fields (status, dates, owner) stay columns, and access lists never enter the text. Query rewriting is done by the model that already writes the query: the `search_knowledge` description says how items are stored and asks for keywords naming the subject, kind and place, and to search again with other words on a miss. No separate rewrite LLM call (no extra latency, cost, or text an injection can steer). Production: structured `source`/`container`/`status` filters on the tool; a rewrite or HyDE step only if evals show the agent's own queries fall short. Measured (9 `knowledge.place-*` cases, queries naming the kind or place, top 3; old index rebuilt from the previous commit in a scratch database): top-3 hits 7 → 8 of 9, mean reciprocal rank 0.67 → 0.76, results of the asked kind in the top 3 14 → 18 of 27; the 24 earlier cases unchanged. Worse: one (onboarding checklist, rank 1 → 3). Still failing: "legal guidance on marketing claims" (Legal Requests tickets also say "legal"). Nine cases: a direction, not proof.
+
 ## Tools, identity, security
 
 **D-15 Coworker governance.** A coworker = template (instructions, tools, scope, channels, optional schedule) + a named owner. Every tool call is checked against its scope and audited; writes need approval; each turn is a trace. Scheduled triggers are ours (D-40). Not built: approval to publish a coworker to other teams.
@@ -187,7 +193,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-17 Tool calls run as the requesting user.** The plugin sends `X-Mattermost-UserID` per request (one session per user per server). It's unsigned, so we trust it only with a shared-secret header and no published port. Our servers then act as that user: Gitea `Sudo`, Redmine `X-Redmine-Switch-User` (admin credentials), Mattermost membership, BookStack roles. Scheduled runs use the coworker's scope only. *Production:* MCP servers as OAuth resource servers with Mattermost as IdP; per-user OAuth to the sources, no admin impersonation.
 
-**D-18 Audience rule.** A channel reply is read by the whole channel, so content must pass scope ∩ requester ∩ audience. DM: the requester. Private channel or group: every current member (the channel principal). Public channel: anyone on the team. The channel comes from `_meta` (D-27), never from a model argument (a prompt made `gpt-5.4-nano` pass another channel's name). No channel in `_meta`, or a requester mismatch → refuse.
+**D-18 Audience rule.** *Superseded by D-91.* A channel reply is read by the whole channel, so content must pass scope ∩ requester ∩ audience. DM: the requester. Private channel or group: every current member (the channel principal). Public channel: anyone on the team. The channel comes from `_meta` (D-27), never from a model argument (a prompt made `gpt-5.4-nano` pass another channel's name). No channel in `_meta`, or a requester mismatch → refuse.
 
 **D-25 Code enforces, AI detects.** Anything that must always hold is code: trusted context, scope ∩ requester ∩ audience, denylist, tool allowlist, approval and write keys, rate limits, citation check, known injection and credential patterns, audit, secret-file check. AI is a second layer for what rules can't express (novel injections, sensitive data no ACL marks) and never the only guard. The table is in `DESIGN.md` §5.
 
@@ -204,6 +210,8 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 **D-39 Audit row per tool call.** `audit.tool_calls`: tool, requester, channel, coworker, arguments, outcome (ok/refused/error), detail, doc ids. Calls with no trusted context go to the log only. *Production:* alert on those; retention per the data retention policy.
 
 **D-59 Rate limits.** Per requester (20/min, 500/day) and per coworker (60/min, 5000/day), counted in `security.call_counts`; over the limit the guard refuses (audited). *Production:* per-team limits and token budgets; expire old rows.
+
+**D-91 The requester decides what a channel sees (user, 2026-12-01).** Replaces the audience rule (D-18). Tool results are what the person asking may read (the index and the live checks apply their rights) inside the coworker's scope, minus the denylist and the screen. In a channel the Agents plugin already holds every tool result for the requester's **Share / Keep private** before the bot replies; Keep private regenerates the reply without that content. Why: with the audience rule, repo work almost never worked in channels (even `#team-eng-checkout` has members without Gitea access), so a hand-off to `@devops` stopped at "ask me in a DM". Gave up: an automatic guarantee; a careless Share can put content in front of people who couldn't read it. Kept: the denylist, scope, screening (injection and sensitive data still withheld) and the citation check.
 
 **D-60 Post-hoc citation check.** The guard records every link it returns (`security.returned_links`). A listener in the app watches each coworker bot's websocket and flags, in the thread, any link in a reply that wasn't returned in that conversation (bot, requester, channel) within 60 minutes or written by people in the thread. The reply is visible before the flag: blocking needs a plugin pre-post hook (production). Coverage amended by D-66, D-67, D-72.
 
@@ -257,7 +265,9 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-85 Starter agents.** Files: `assistant`, `devops`, `it-helpdesk`, `incident-coordinator`, `support-escalation`, `pr-helper`; plus `service-desk` and `team-assistant` with `base_only: true` (not provisioned, only offered in `/coworker`). Department desks are made with the form, not shipped.
 
-**D-86 Model in settings, override per template.** `settings.coworkers.service` and `.model` (`gpt-5.4-mini`) are every coworker's LLM; a template names its own `model` only when it has a reason (`@devops`: `gpt-5.4-mini`, it writes whole files into pull requests). One place to switch models (also per environment), and cost against quality is a per-coworker choice. Form coworkers take their template's model.
+**D-86 Model in settings, override per template.** `settings.coworkers.service` and `.model` (`gpt-5.6-terra` since 2026-12-01, the user's choice: close to gpt-5.5 on tool use at $2/$12 per 1M tokens against $5/$30; was `gpt-5.4-mini`) are every coworker's LLM; a template names its own `model` only when it has a reason (none does now; `@devops` had `gpt-5.4-mini` while the default was nano, for writing whole files into pull requests). One place to switch models (also per environment), and cost against quality is a per-coworker choice. Form coworkers take their template's model.
+
+**D-90 Hand-off from the front door (user, 2026-12-01).** `@assistant` no longer only names the right coworker: a built-in `HandOff(coworker, request)` tool in our plugin patch (`conversations/hand_off.go`), offered only to the plugin's default bot, runs the target's turn in the same thread. The turn runs on an in-memory copy of the requester's own post (the plugin's "loop in" trick), so the requester stays the author and the requester of every tool call: Accept/Share, per-user permissions and our guard (requester + the target's scope) are unchanged, and nothing is posted as them. It hands off only where the target is allowed: the requester must pass the target's user list and the target its channel list (`CheckUsageRestrictions`); in a DM or group message, or anywhere else, `@assistant` says why and where to ask. Straight away, no confirmation (the hand-off writes nothing). Follow-ups go back to `@assistant`: in a channel you @mention the coworker to continue. The target's turn is its own trace. Every allow-listed coworker also serves our `#coworker-demo` (`provision`), so the agent evals and the demo reach them there; `#coworker-demo-closed` is served only by the front door (the refusal case). Known limit: a `HandOff` call in the follow-up after an Accept is not offered (that context is rebuilt without it).
 
 ## Observability and evals
 
@@ -282,6 +292,8 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 **D-73 One trace per turn.** The patch also sends the plugin's `traceparent` in `_meta`; fastmcp continues it, so a question is one Langfuse trace: LLM calls (title included), each tool call, retrieval, audience filter, screening, classifier cost. Only the agent's path is traced (the user's rule), never sync or crawls. Credentials masked. FastAPI's own spans are off (they broke the link). Keeping tool spans out of the trace list relies on an SDK internal (`langfuse_trace_id` baggage).
 
 **D-74 Evals as Langfuse experiments.** Cases live in Langfuse datasets (`knowledge` 17, `ownership` 8, `agent` 10); each run is an experiment per dataset; our check is the `pass` score; the rubric judge is a Langfuse LLM-as-judge evaluator. Results: 25/25 offline, 34/35 live (the residency answer still opens with the stale page). Gave up: cases aren't in git.
+
+**D-89 Jev as the rubric judge (user, 2026-12-01).** The `judge` evaluator was gpt-5.4-mini grading gpt-5.4-mini coworkers: self-preference bias. It is now a Langfuse decision-model evaluator on TypeSafe's Jev (`jev-latest`, a different vendor): one Choice question "does `answer` meet every point of `rubric`?" with `pass`/`fail`, score `judge` (categorical; probabilities and confidence in score metadata). Same rule and mapping. Jev answers typed questions with calibrated probabilities instead of text: cheaper and faster, reportedly on par with an LLM judge on closed rubrics like ours, but no written reason. First run: 9/10 pass; it agrees with our check on the known residency failure and passes `who-owns-billing-ada`, which the substring check failed. Production: escalate low-confidence verdicts to an LLM judge from another family than the coworkers.
 
 **D-75 LLM prompts in Langfuse.** Coworker instructions, MCP instructions and tool descriptions, and the classifier prompt are Langfuse prompts read by label `production`, seeded once from `llm_prompts/` (never overwritten). No fallback: Langfuse must be up. Tool-result texts stay in code. Gave up: prompt changes aren't in git review.
 

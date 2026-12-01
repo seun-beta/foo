@@ -357,7 +357,7 @@ async def create(
         repos=list(submission.repos),
         capabilities=list(submission.capabilities),
     )
-    provisioner = await Provisioner.open(admin, services.registry())
+    provisioner = await Provisioner.open(admin, services.registry(), services.settings.evals.test_channel)
     await provisioner.provision(form_template(row, base, services.settings.denylist))
     async with services.sessions() as session, session.begin():
         session.add(row)

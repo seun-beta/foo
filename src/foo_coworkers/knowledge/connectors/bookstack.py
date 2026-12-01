@@ -17,6 +17,7 @@ from typing import Any, Literal
 import httpx
 
 from foo_coworkers.contracts import Source
+from foo_coworkers.knowledge import texts
 from foo_coworkers.knowledge.clients import Clients, bookstack_pages, get
 from foo_coworkers.knowledge.connectors.base import GONE, Check
 from foo_coworkers.knowledge.model import Doc, Identity
@@ -36,6 +37,7 @@ class BookStack:
         self._permission_cache: dict[tuple[str, int], Any] = {}
         self._usernames: dict[int, str] | None = None
         self._roles: list[Any] | None = None
+        self._names: dict[tuple[str, int], str] = {}
 
     async def usernames(self) -> dict[int, str]:
         if self._usernames is None:
@@ -97,11 +99,26 @@ class BookStack:
             container=book_slug,
             url=f"{self.settings.bookstack_url}/books/{book_slug}/page/{page['slug']}",
             title=page["name"],
+            context=await self._context(page),
             body=page["markdown"] or page["html"],
             updated_at=datetime.fromisoformat(page["updated_at"]),
             owner=owner,
             visibility=await self.visibility(page, self._permission_cache),
         )
+
+    async def _context(self, page: Any) -> str:
+        book = await self._name("books", page["book_id"])
+        if not page["chapter_id"]:
+            return texts.CONTEXT_WIKI.format(book=book)
+        return texts.CONTEXT_WIKI_CHAPTER.format(
+            book=book, chapter=await self._name("chapters", page["chapter_id"])
+        )
+
+    async def _name(self, kind: str, item_id: int) -> str:
+        """A book's or chapter's name, fetched once per connector."""
+        if (kind, item_id) not in self._names:
+            self._names[(kind, item_id)] = (await get(self.http, f"/{kind}/{item_id}"))["name"]
+        return self._names[(kind, item_id)]
 
     async def visibility(self, page: Any, cache: dict[tuple[str, int], Any]) -> frozenset[str]:
         levels = [("page", page["id"]), ("chapter", page["chapter_id"]), ("book", page["book_id"])]

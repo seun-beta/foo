@@ -87,20 +87,15 @@ def env() -> Env:
             "ada.ali": frozenset({PUBLIC}),
             "sam.eng": frozenset({PUBLIC, "redmine:project:eng"}),
         },
-        channel_members={
-            PRIVATE_ENG: {"lee.kowalski", "sam.eng"},
-            PRIVATE_MIXED: {"lee.kowalski", "ada.ali"},
-        },
     )
     audit = MemoryAudit()
-    return Env(make_guard(access, audit, COWORKER), access, audit)
+    return Env(make_guard(audit, COWORKER), access, audit)
 
 
-def make_guard(access: FakeAccess, audit: MemoryAudit, *coworkers: CoworkerConfig) -> Guard:
+def make_guard(audit: MemoryAudit, *coworkers: CoworkerConfig) -> Guard:
     return Guard(
         secret=SECRET,
         registry=StaticRegistry({coworker.bot_user_id: coworker for coworker in coworkers}),
-        access=access,
         denylist=get_settings().denylist,
         directory=FakeDirectory(),
         audit=audit,

@@ -1,8 +1,8 @@
 """The foo-gitea MCP server (D-80): read files and pull requests live, open draft pull requests
 and comment on them, always as the requesting user (admin Basic auth + ``Sudo: <login>``,
 D-17), so Gitea's own permissions decide. Reads go through ``Guard.visible`` like search
-results (scope, denylist, audience rule with the repo's ``gitea:repo:<repo>`` principal,
-screening, links); writes are ``ask`` (D-06) and run once per write key (D-35, D-79).
+results (scope, denylist, screening, links); writes are ``ask`` (D-06) and run once per write
+key (D-35, D-79).
 Mounted in the app at ``/gitea/mcp``.
 
 Why ours and not ``gitea-mcp``: see D-36 and D-80.
@@ -378,10 +378,10 @@ class GiteaTools:
         )
 
     async def _shown(self, call: Call, hits: list[SearchHit]) -> list[SearchHit]:
-        """The hits through the guard (audience rule, screening, links): all or nothing."""
-        shown, held_back = await self._guard.visible(call, hits)
-        if held_back or len(shown) != len(hits):
-            raise RefusedError(messages.GITEA_AUDIENCE.format(repo=hits[0].container))
+        """The hits through the guard (scope, denylist, screening, links): all or nothing."""
+        shown = await self._guard.visible(call, hits)
+        if len(shown) != len(hits):
+            raise RefusedError(messages.GITEA_OUT_OF_SCOPE.format(repo=hits[0].container))
         return shown
 
 

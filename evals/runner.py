@@ -1,7 +1,8 @@
 """Eval runner (D-24, D-74): one Langfuse experiment per dataset (``knowledge``, ``ownership``,
 ``agent``). The cases live only in Langfuse. Each task runs the system on an item's ``input``; the
 check compares the result with ``expected_output`` as a boolean ``pass`` score. Langfuse's ``judge``
-evaluator grades agent replies against their rubric (its score arrives after the run).
+evaluator (Jev, D-89) grades agent threads against their rubric (its score arrives after the run).
+Agent cases ask the front door in one of our channels, so they also check its hand-offs (D-90).
 
 The SDK runs the experiment on its own loop in a worker thread, while our database session belongs
 to the CLI's loop, so each task sends its coroutine back to that loop (``Experiments.on_loop``).
@@ -19,14 +20,14 @@ from langfuse.api import DatasetItem
 from langfuse.experiment import ExperimentResult
 from opentelemetry import context as otel_context
 
-from foo_coworkers.contracts import AccessChecker, CallContext, KnowledgeIndex, OwnershipGraph, Scope
+from foo_coworkers.contracts import CallContext, KnowledgeIndex, OwnershipGraph, Scope
 from foo_coworkers.coworkers import templates
 from foo_coworkers.observability import tracing
 from foo_coworkers.settings import get_settings
 
 Case = dict[str, Any]
 Output = Any
-Ask = Callable[[str, str, str], Awaitable[str]]  # (user, coworker, question) -> reply
+Ask = Callable[[str, str, str], Awaitable[dict[str, Any]]]  # (user, question, channel) -> thread
 Task = Callable[[Case], Coroutine[Any, Any, Output]]  # an item's input -> what the system returned
 Check = Callable[[Case, Output, Case], tuple[bool, str]]  # (input, output, expected) -> (passed, detail)
 
@@ -35,7 +36,6 @@ Check = Callable[[Case, Output, Case], tuple[bool, str]]  # (input, output, expe
 class Backends:
     index: KnowledgeIndex
     ownership: OwnershipGraph
-    access: AccessChecker
 
 
 @dataclass(frozen=True)
@@ -73,15 +73,12 @@ def in_any(part: str, texts: list[str]) -> bool:
 
 
 async def visible_hits(case: Case, backends: Backends) -> dict[str, Any]:
-    """Search as the case's user, in the coworker's template scope, then apply the
-    audience rule (D-18) the way the MCP server does."""
+    """Search as the case's user, in the coworker's template scope."""
     scope = coworker_scope(case["coworker"])
     ctx = dm_context(case["user"], case["coworker"])
     limit = int(case.get("k", get_settings().knowledge.search_results))
     hits = await backends.index.search(case["query"], ctx=ctx, scope=scope, limit=limit)
-    readers = await backends.access.readers(ctx)
-    shown = [hit for hit in hits if await backends.access.all_can_read(readers, hit.visibility)]
-    return {"hits": [{"url": hit.url, "stale": hit.stale} for hit in shown]}
+    return {"hits": [{"url": hit.url, "stale": hit.stale} for hit in hits]}
 
 
 async def conflicts(case: Case, backends: Backends) -> dict[str, Any]:
@@ -167,14 +164,43 @@ def check_ownership(case: Case, output: Output, expected: Case) -> tuple[bool, s
 
 
 def check_agent(case: Case, output: Output, expected: Case) -> tuple[bool, str]:
-    """Deterministic substring checks on the reply; the rubric is graded by Langfuse's ``judge``."""
-    text = str(output).lower().replace("’", "'")  # the models write "can’t" with a curly quote
-    missing = [phrase for phrase in expected.get("must_include", []) if phrase.lower() not in text]
+    """Deterministic checks on the thread; the rubric is graded by Langfuse's ``judge``.
+    ``must_include*`` read every reply; ``expect_handoff_to`` / ``expect_no_handoff`` say which
+    coworkers replied; ``expect_tool`` is a call the coworker proposed (the runner rejects it)."""
+    front = get_settings().coworkers.default_bot
+    text = " ".join(reply["text"] for reply in output["replies"]).lower().replace("’", "'")
+    bots = {reply["bot"] for reply in output["replies"]}
+    problems = [
+        f"missing {phrase!r}" for phrase in expected.get("must_include", []) if phrase.lower() not in text
+    ]
     any_of = expected.get("must_include_any", [])
-    none_of_any = bool(any_of) and not any(phrase.lower() in text for phrase in any_of)
-    forbidden = [phrase for phrase in expected.get("must_not_include", []) if phrase.lower() in text]
-    detail = f"missing {missing}, none of {any_of if none_of_any else []}, forbidden {forbidden}"
-    return not missing and not none_of_any and not forbidden, detail
+    if any_of and not any(phrase.lower() in text for phrase in any_of):
+        problems.append(f"none of {any_of}")
+    problems += [
+        f"says {phrase!r}" for phrase in expected.get("must_not_include", []) if phrase.lower() in text
+    ]
+    if "expect_handoff_to" in expected and expected["expect_handoff_to"] not in bots:
+        problems.append(f"no reply from @{expected['expect_handoff_to']}")
+    if expected.get("expect_no_handoff") and bots - {front}:
+        problems.append(f"handed off to {sorted(bots - {front})}")
+    if "expect_tool" in expected and not any(
+        proposed_matches(call, expected["expect_tool"]) for call in output["proposed"]
+    ):
+        problems.append(f"no {expected['expect_tool']['name']} proposed")
+    detail = f"replied: {sorted(bots)}; proposed: {[(c['bot'], c['tool']) for c in output['proposed']]}"
+    return not problems, "; ".join(problems) or detail
+
+
+def proposed_matches(call: dict[str, Any], want: dict[str, Any]) -> bool:
+    """The call is the wanted tool (the plugin prefixes ``<server>__``) and each wanted argument
+    contains the wanted text."""
+    if call["tool"].rsplit("__", 1)[-1] != want["name"]:
+        return False
+    args = call["args"] or {}
+    return all(
+        str(text).lower() in str(args.get(name, "")).lower()
+        for name, text in want.get("args_contain", {}).items()
+    )
 
 
 def evaluator(check: Check) -> Callable[..., Evaluation]:
@@ -245,9 +271,10 @@ async def run_all(backends: Backends, ask: Ask | None, run_name: str) -> list[Re
     results = await experiments.run("knowledge", knowledge, check_knowledge)
     results += await experiments.run("ownership", ownership, check_ownership)
     if ask is not None:
+        test_channel = get_settings().evals.test_channel
 
         async def agent(case: Case) -> Output:
-            return await ask(case["user"], case["coworker"], case["question"])
+            return await ask(case["user"], case["question"], case.get("channel", test_channel))
 
         results += await experiments.run("agent", agent, check_agent)
     tracing.flush()

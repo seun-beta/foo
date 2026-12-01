@@ -194,7 +194,7 @@ class Evidence:
     kind: EvidenceKind
     url: str
     detail: str
-    visibility: Visibility  # who may see this evidence (the audience rule applies, D-18)
+    visibility: Visibility  # who may read this evidence (D-12)
     stale: bool = False
 
 
@@ -213,8 +213,7 @@ class OwnerClaim:
 
 class KnowledgeIndex(Protocol):
     async def search(self, query: str, *, ctx: CallContext, scope: Scope, limit: int) -> list[SearchHit]:
-        """At most ``limit`` hits inside ``scope`` that the requester can read. The audience
-        rule (D-18) is applied by the caller."""
+        """At most ``limit`` hits inside ``scope`` that the requester can read."""
         ...
 
     async def conflicts(self, topic: str, *, ctx: CallContext, scope: Scope) -> list[Conflict]: ...
@@ -228,18 +227,8 @@ class KnowledgeIndex(Protocol):
 class OwnershipGraph(Protocol):
     async def who_owns(self, entity: str, *, ctx: CallContext) -> list[OwnerClaim]:
         """Claims, best first. Several claims mean the evidence disagrees. Evidence the
-        requester can't read is left out; the caller applies the audience rule to the
-        rest and drops claims left without evidence."""
+        requester can't read is left out, and claims left without evidence are dropped."""
         ...
-
-
-class AccessChecker(Protocol):
-    async def readers(self, ctx: CallContext) -> set[str]:
-        """Usernames who will see the reply (D-18): D = the requester, P/G = channel
-        members, O = all members of the team."""
-        ...
-
-    async def all_can_read(self, readers: set[str], visibility: Visibility) -> bool: ...
 
 
 class CoworkerRegistry(Protocol):

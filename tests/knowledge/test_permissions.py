@@ -7,7 +7,7 @@ from typing import cast
 import pytest
 from sqlalchemy import Row, insert, select
 
-from foo_coworkers.contracts import CallContext, Source
+from foo_coworkers.contracts import Source
 from foo_coworkers.knowledge import Knowledge
 from foo_coworkers.knowledge.access import principals_of
 from foo_coworkers.models import Document
@@ -115,6 +115,7 @@ async def test_missing_items_leave_the_index(crawled: Knowledge) -> None:
         "container": "it",
         "url": "http://x",
         "title": "gone",
+        "context": "Redmine Support ticket · project IT",
         "body": "gone",
         "updated_at": datetime.now(UTC),
         "visibility": ["public"],
@@ -123,22 +124,3 @@ async def test_missing_items_leave_the_index(crawled: Knowledge) -> None:
     with pytest.raises(KeyError):
         await crawled.index.get_document("redmine:issue:999999", ctx=dm(LEE), scope=ALL)
     assert await crawled.index.session.get(Document, "redmine:issue:999999") is None
-
-
-async def test_audience(crawled: Knowledge) -> None:
-    access = crawled.access
-    eng = frozenset({"redmine:project:eng"})
-    assert await access.all_can_read({LEE}, eng)
-    assert not await access.all_can_read({LEE, ADA}, eng)
-    team = await crawled.index.session.scalar(
-        select(Document.visibility).where(Document.container == "announcements").limit(1)
-    )
-    assert team is not None
-    assert await access.all_can_read({LEE, ADA}, frozenset(team))
-    assert await access.all_can_read({LEE}, frozenset({f"user:{LEE}"}))
-    assert await access.readers(dm(LEE)) == {LEE}
-    foo_team = team[0].removeprefix("mm:team:")
-    public = CallContext("u", LEE, "c", "O", foo_team, "b")
-    readers = await access.readers(public)
-    assert {LEE, ADA} <= readers and len(readers) > 3000
-    assert not await access.all_can_read(readers, eng)  # a public channel can't see engineering tickets

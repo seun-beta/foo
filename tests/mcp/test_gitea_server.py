@@ -79,10 +79,9 @@ async def test_get_file_reads_live_as_the_requester_with_a_link(env: Env) -> Non
     assert "# Billing" in out
 
 
-async def test_reads_are_refused_when_not_everyone_in_the_channel_can_read_the_repo(env: Env) -> None:
-    tools, _ = make(env)  # ada, in the same private channel, can't read foo/billing
-    with pytest.raises(RefusedError, match="not everyone in this channel"):
-        await tools.get_file(headers(), meta(PRIVATE_MIXED, "P"), REPO, "README.md")
+async def test_reads_in_a_channel_follow_the_requesters_rights(env: Env) -> None:
+    tools, _ = make(env)  # ada, in the same channel, can't read foo/billing; lee asks, lee can (D-91)
+    assert "README" in await tools.get_file(headers(), meta(PRIVATE_MIXED, "P"), REPO, "README.md")
 
 
 async def test_a_requester_without_a_gitea_account_is_refused(env: Env) -> None:

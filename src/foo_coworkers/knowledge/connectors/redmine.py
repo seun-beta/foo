@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from foo_coworkers.contracts import Source
+from foo_coworkers.knowledge import texts
 from foo_coworkers.knowledge.clients import Clients, get, redmine_pages
 from foo_coworkers.knowledge.connectors.base import GONE, Check
 from foo_coworkers.knowledge.model import Doc, Identity
@@ -116,6 +117,9 @@ class Redmine:
             container=project,
             url=f"{self.settings.redmine_url}/issues/{issue['id']}",
             title=f"#{issue['id']} {issue['subject']}",
+            context=texts.CONTEXT_TICKET.format(
+                tracker=issue["tracker"]["name"], project=issue["project"]["name"]
+            ),
             body="\n".join(lines),
             updated_at=datetime.fromisoformat(issue["updated_on"]),
             owner=assignee,

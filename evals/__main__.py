@@ -32,7 +32,7 @@ async def run(live: bool) -> int:
     try:
         async with db.session_scope(db.sessions(engine)) as session:
             knowledge = services.knowledge(session)
-            backends = Backends(index=knowledge.index, ownership=knowledge.graph, access=knowledge.access)
+            backends = Backends(index=knowledge.index, ownership=knowledge.graph)
             results = await run_all(backends, chat.ask if live else None, run_name)
     finally:
         await services.aclose()

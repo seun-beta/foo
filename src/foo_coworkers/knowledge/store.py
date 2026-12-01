@@ -24,7 +24,7 @@ PRINCIPAL_PREFIX: dict[Source, str] = {
     "mattermost": "mm:",
 }
 DERIVED_LOCK = "knowledge-derived"  # one transaction at a time rewrites links and ownership evidence
-DOC_COLUMNS = ("source", "container", "url", "title", "body", "updated_at", "owner", "visibility")
+DOC_COLUMNS = ("source", "container", "url", "title", "context", "body", "updated_at", "owner", "visibility")
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,7 @@ def _doc_row(doc: Doc) -> dict[str, Any]:
         "container": doc.container,
         "url": doc.url,
         "title": doc.title,
+        "context": doc.context,
         "body": doc.body,
         "updated_at": doc.updated_at,
         "owner": doc.owner,
@@ -54,27 +55,27 @@ async def lock(session: AsyncSession, key: str) -> None:
 
 
 async def upsert_documents(session: AsyncSession, docs: list[Doc], embedder: Embedder) -> int:
-    """Insert or update ``docs``; re-chunk and re-embed only those whose title or body
-    changed. A doc older than the stored one is skipped: older data never overwrites
+    """Insert or update ``docs``; re-chunk and re-embed only those whose title, context or
+    body changed. A doc older than the stored one is skipped: older data never overwrites
     newer (a crawl and the sync task may fetch the same item, D-09). Returns how many
     were (re-)embedded."""
     if not docs:
         return 0
     stored = (
         await session.execute(
-            select(Document.doc_id, Document.title, Document.body, Document.updated_at).where(
-                Document.doc_id.in_([doc.doc_id for doc in docs])
-            )
+            select(
+                Document.doc_id, Document.title, Document.context, Document.body, Document.updated_at
+            ).where(Document.doc_id.in_([doc.doc_id for doc in docs]))
         )
     ).all()
     stored_at = {row.doc_id: row.updated_at for row in stored}
     docs = [doc for doc in docs if doc.doc_id not in stored_at or doc.updated_at >= stored_at[doc.doc_id]]
-    existing = {row.doc_id: (row.title, row.body) for row in stored}
-    changed = [doc for doc in docs if existing.get(doc.doc_id) != (doc.title, doc.body)]
+    existing = {row.doc_id: (row.title, row.context, row.body) for row in stored}
+    changed = [doc for doc in docs if existing.get(doc.doc_id) != (doc.title, doc.context, doc.body)]
     pieces = [
         Piece(doc.doc_id, number, text)
         for doc in changed
-        for number, text in enumerate(chunk(doc.title, doc.body, embedder.chunk_chars))
+        for number, text in enumerate(chunk(f"{doc.context}\n{doc.title}", doc.body, embedder.chunk_chars))
     ]
     vectors = await embedder.passages([piece.text for piece in pieces])
     if docs:

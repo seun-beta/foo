@@ -23,20 +23,9 @@ from foo_coworkers.mcp.audit import WriteClaim
 @dataclass
 class FakeAccess:
     principals: dict[str, frozenset[Principal]]  # username -> principals
-    channel_members: dict[str, set[str]] = field(default_factory=dict)  # channel_id -> usernames
-
-    async def readers(self, ctx: CallContext) -> set[str]:
-        if ctx.channel_type == "D":
-            return {ctx.username}
-        if ctx.channel_type in ("P", "G"):
-            return self.channel_members[ctx.channel_id]
-        return set(self.principals)
 
     def can_read(self, username: str, visibility: Visibility) -> bool:
         return PUBLIC in visibility or bool(self.principals.get(username, frozenset()) & visibility)
-
-    async def all_can_read(self, readers: set[str], visibility: Visibility) -> bool:
-        return all(self.can_read(reader, visibility) for reader in readers)
 
 
 @dataclass
