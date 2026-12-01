@@ -1,11 +1,11 @@
 ---
 name: mattermost-agents
-description: How to inspect, configure and build on the Mattermost Agents plugin (id mattermost-ai, our patched build 2.9.0+foo.2) in the Foo Corp Mattermost. Covers its REST endpoints, config shape, what remote MCP servers receive, tool approval, the slash command and dialog, telemetry, and known gaps. Use when creating or templating agents, registering MCP servers, configuring the LLM service, or debugging agent behaviour.
+description: How to inspect, configure and build on the Mattermost Agents plugin (id mattermost-ai, our patched build 2.9.0+foo.3) in the Foo Corp Mattermost. Covers its REST endpoints, config shape, what remote MCP servers receive, tool approval, the slash command and dialog, telemetry, and known gaps. Use when creating or templating agents, registering MCP servers, configuring the LLM service, or debugging agent behaviour.
 ---
 
 # Mattermost Agents plugin
 
-Plugin id `mattermost-ai`, **our patched build `2.9.0+foo.2`** (`plugin-patch/agents-v2.9.0-foo.patch`: sends the channel and trace context to MCP servers in `_meta`, D-27; the front door's `HandOff` tool, D-90) on Mattermost 12.1.0 with an auto-applied **Entry** licence (behaves as Enterprise). Why we build on it: D-19, D-21. Go source: `git clone --depth 1 --branch v2.9.0 https://github.com/mattermost/mattermost-plugin-agents` (into a scratch dir); reading it answers most questions faster than the docs.
+Plugin id `mattermost-ai`, **our patched build `2.9.0+foo.3`** (`plugin-patch/agents-v2.9.0-foo.patch`: sends the channel and trace context to MCP servers in `_meta`, D-27; the front door's `HandOff` tool, D-90; input and output on trace spans, D-92) on Mattermost 12.1.0 with an auto-applied **Entry** licence (behaves as Enterprise). Why we build on it: D-19, D-21. Go source: `git clone --depth 1 --branch v2.9.0 https://github.com/mattermost/mattermost-plugin-agents` (into a scratch dir); reading it answers most questions faster than the docs.
 
 ## What's configured
 - LLM service `OpenAI` (type `openai`, default model `gpt-5.4-nano`, Responses API), key `OPENAI_API_KEY` from `.env`.
@@ -42,7 +42,7 @@ Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... -
 
 ## What a remote MCP server receives
 - One MCP session per (user, server). Every request carries `X-Mattermost-UserID` (unsigned) and `User-Agent: Mattermost-Bot/1.1`. Admin static `headers` **override** the user id header, so never configure that name there.
-- Our patch adds `_meta` keys `com.mattermost/channel_id`, `channel_type`, `team_id` (absent in DMs/group DMs), `bot_user_id`, `requesting_user_id`, and `traceparent` when telemetry is on. Stock 2.9.0 sends none of these.
+- Our patch adds `_meta` keys `com.mattermost/channel_id`, `channel_type`, `team_id` (`""` in DMs/group DMs), `bot_user_id`, `requesting_user_id`, and `traceparent` when telemetry is on. Stock 2.9.0 sends none of these.
 - The model also sees the channel name in its prompt, but a user can make it lie: never trust a model-filled channel.
 - Tools appear to the model as `<server_name>__<tool>`. Per-user OAuth only starts if the server answers 401 with OAuth metadata.
 - Mattermost blocks outbound calls to private IPs: every MCP host must be in `ServiceSettings.AllowedUntrustedInternalConnections` (set to `app`).
@@ -61,11 +61,15 @@ Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... -
 - Element `display_name` is at most 24 characters, or the whole dialog is refused (`Interactive dialog is invalid` in the Mattermost log; the user sees nothing). `texts.LABEL_MAX`, tested.
 
 ## Telemetry
-`otlp` sends OTLP/gRPC, insecure, no headers; Langfuse needs OTLP/HTTP with Basic auth, hence the collector. Spans use `agents.*` attributes and carry **no prompt or response text**. A turn is one trace rooted at `agent run`; our patch runs the title call inside the turn, and the collector drops REST, `abac` and `key.selection` spans.
+`otlp` sends OTLP/gRPC, insecure, no headers; Langfuse needs OTLP/HTTP with Basic auth, hence the collector. Spans use `agents.*` attributes; upstream puts **no prompt or response text** on them. A turn is one trace rooted at `agent run`; our patch runs the title call inside the turn, and the collector drops REST, `abac` and `key.selection` spans.
+- **Input and output (D-92):** our patch sets `agents.io.input` / `agents.io.output` (JSON) and the collector copies them to `langfuse.observation.input/output`. `agent run`: the user's message. `llm chat completion`: the message list (OpenAI chat shape) and the reply or tool calls. Inner `resolve tool`: arguments and result. `stream to post`: the posted reply. Not on `agent run`'s output: streaming runs in a goroutine and ends after `agent run` does. Outer `resolve tool` and `mcp call tool` stay empty (they'd repeat the inner one and our tool span).
+- Langfuse v4 events-only has no trace record: `langfuse.trace.*` attributes do nothing; the trace list shows the root observation's input/output.
+- `agent run`, `handle tool call` and `handle tool result` share one span id (upstream derives a root's id from the user turn so an Accept resumes in the same trace). Langfuse lists them as separate rows with one id; `agent run` keeps its input.
+- Inspect a trace: Langfuse MCP `listObservations` with `traceId` and `fields: ["name","type","input","output"]`; a whole turn exceeds the tool's output limit, so summarise the saved file with a script.
 
 ## Installing a modified build
 - `PluginSettings.EnableUploads` can't be set over REST: `mmctl --local config set ... true`, `mmctl --local plugin add x.tar.gz --force`, set it back (`plugin-patch/install.sh` does this).
-- Mattermost ships Agents prepackaged; `2.9.0+foo.1` counts as equal and is kept. A higher prepackaged version in a future image would replace it.
+- Mattermost ships Agents prepackaged; `2.9.0+foo.3` counts as equal and is kept. A higher prepackaged version in a future image would replace it.
 - Bundle paths must be `./mattermost-ai/...` with no macOS xattrs (`COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata`). The build needs `server/manifest.go` (`build/manifest`, version from `plugin.json`).
 
 ## Known gaps (why we build things)

@@ -139,12 +139,16 @@ class Guard:
             raise RefusedError(messages.PAUSED.format(name=coworker.name))
         call = Call(tool, ctx, coworker, arguments)
         with tracing.span(
-            tool, ctx=ctx, tags=[coworker.name], as_type="tool", metadata={"coworker": coworker.name}
+            tool,
+            ctx=ctx,
+            tags=[coworker.name],
+            as_type="tool",
+            input=dict(arguments),
+            metadata={"coworker": coworker.name},
         ) as span:
             try:
                 await self._check_limits(ctx)
                 await self._check_channel(ctx)
-                span.update(input=dict(arguments))
                 yield call
             except RefusedError as error:
                 span.update(level="WARNING", status_message=str(error))

@@ -40,6 +40,11 @@ processors:
           - set(span.attributes["gen_ai.usage.output_tokens"], span.attributes["agents.llm.output_tokens"]) where span.attributes["agents.llm.output_tokens"] != nil
           - set(span.attributes["langfuse.user.id"], span.attributes["agents.user.id"]) where span.attributes["agents.user.id"] != nil
           - set(span.attributes["langfuse.session.id"], span.attributes["agents.thread.root_post.id"]) where span.attributes["agents.thread.root_post.id"] != nil
+          # What each span received and produced (our patch, D-92): the LLM call's messages
+          # and reply, a tool's arguments and result, the user's message ("agent run", the
+          # root, so the trace list shows it), the posted reply ("stream to post").
+          - set(span.attributes["langfuse.observation.input"], span.attributes["agents.io.input"]) where span.attributes["agents.io.input"] != nil
+          - set(span.attributes["langfuse.observation.output"], span.attributes["agents.io.output"]) where span.attributes["agents.io.output"] != nil
   batch: {}
 
 extensions:

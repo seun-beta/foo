@@ -104,8 +104,9 @@ What each choice gained, what it gave up, and when to revisit it (usually: what 
 | T | Chose (over) | Gained | Gave up | Revisit when | D |
 |---|---|---|---|---|---|
 | T-22 | Self-hosted Langfuse (over cloud) | traces with company data stay local | heavy local setup (Postgres, ClickHouse, Redis, S3) | production: an approved hosted option or redaction | D-23 |
-| T-41 | OTel collector for the plugin's spans (over patching its exporter) | model, tokens, latency per turn with config only | one more container; no prompt or reply text | the plugin supports OTLP/HTTP with headers | D-41 |
+| T-41 | OTel collector for the plugin's spans (over patching its exporter) | model, tokens, latency per turn with config only | one more container; no prompt or reply text (added by T-92) | the plugin supports OTLP/HTTP with headers | D-41 |
 | T-73 | One trace per turn via the patch (over separate traces) | a whole question in one trace, guard decisions included | a bigger fork; no pipeline traces; relies on an SDK internal | the plugin propagates trace context upstream | D-73 |
+| T-92 | Input and output on the plugin's spans via the patch (over metadata only) | the trace shows what the model was sent, what it decided, each tool's arguments and result, the question and reply | a bigger patch (+~180 lines, a third of it tests); large traces (every LLM call carries the full history); plugin content isn't credential-masked | traces leave the laptop: collector `redaction` processor; upstream: make content capture opt-in | D-92 |
 | T-44 | Deterministic eval checks first | cheap, repeatable, explainable | weak on free text (a refusal can pass) | — (judge added: T-53) | D-44 |
 | T-51 | Evals name the document, requester and stale owner | wrong-document conflicts and ACL leaks fail | cases depend on exact seed URLs | the seed or URL scheme changes | D-51 |
 | T-52 | A fixed answer order in instructions | slightly better on nano | still model behaviour, not reliable | — (moved into the tool: T-55) | D-52 |

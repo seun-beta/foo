@@ -1,3 +1,182 @@
+diff --git a/bifrost/bifrost.go b/bifrost/bifrost.go
+index 08929cf..5e5debb 100644
+--- a/bifrost/bifrost.go
++++ b/bifrost/bifrost.go
+@@ -315,11 +315,23 @@ func (b *LLM) ChatCompletion(ctx context.Context, request llm.CompletionRequest,
+ 	go func() {
+ 		defer close(eventStream)
+ 		defer span.End()
+-		if b.shouldUseResponsesAPI(cfg) {
+-			b.streamResponses(ctx, request, cfg, eventStream)
+-		} else {
+-			b.streamChat(ctx, request, cfg, eventStream)
++		telemetry.SetIO(span, telemetry.IOInput, chatMessages(request.Posts))
++		// The stream passes through here so the span also records the reply.
++		events := make(chan llm.TextStreamEvent)
++		go func() {
++			defer close(events)
++			if b.shouldUseResponsesAPI(cfg) {
++				b.streamResponses(ctx, request, cfg, events)
++			} else {
++				b.streamChat(ctx, request, cfg, events)
++			}
++		}()
++		var reply replyRecorder
++		for event := range events {
++			reply.add(event)
++			eventStream <- event
+ 		}
++		telemetry.SetIO(span, telemetry.IOOutput, reply.message())
+ 	}()
+ 
+ 	return &llm.TextStreamResult{Stream: eventStream}, nil
+diff --git a/bifrost/trace_io.go b/bifrost/trace_io.go
+new file mode 100644
+index 0000000..7321a56
+--- /dev/null
++++ b/bifrost/trace_io.go
+@@ -0,0 +1,82 @@
++// Copyright (c) 2023-present Mattermost, Inc. All Rights Reserved.
++// See LICENSE.txt for license information.
++
++package bifrost
++
++import (
++	"strings"
++
++	"github.com/mattermost/mattermost-plugin-agents/v2/llm"
++)
++
++// chatMessage is one message of an LLM call's input or output in the OpenAI chat
++// shape, which trace viewers render as a conversation.
++type chatMessage struct {
++	Role       string         `json:"role"`
++	Content    string         `json:"content"`
++	ToolCalls  []chatToolCall `json:"tool_calls,omitempty"`
++	ToolCallID string         `json:"tool_call_id,omitempty"`
++}
++
++type chatToolCall struct {
++	ID       string       `json:"id"`
++	Type     string       `json:"type"`
++	Function chatFunction `json:"function"`
++}
++
++type chatFunction struct {
++	Name      string `json:"name"`
++	Arguments string `json:"arguments"`
++}
++
++func toChatToolCalls(calls []llm.ToolCall) []chatToolCall {
++	out := make([]chatToolCall, 0, len(calls))
++	for _, call := range calls {
++		out = append(out, chatToolCall{ID: call.ID, Type: "function", Function: chatFunction{Name: call.Name, Arguments: string(call.Arguments)}})
++	}
++	return out
++}
++
++// chatMessages is the request's conversation as sent to the model: a bot post's
++// tool calls, then one tool message per call with its result.
++func chatMessages(posts []llm.Post) []chatMessage {
++	messages := make([]chatMessage, 0, len(posts))
++	for _, post := range posts {
++		switch post.Role {
++		case llm.PostRoleSystem:
++			messages = append(messages, chatMessage{Role: "system", Content: post.Message})
++		case llm.PostRoleUser:
++			messages = append(messages, chatMessage{Role: "user", Content: post.Message})
++		case llm.PostRoleBot:
++			messages = append(messages, chatMessage{Role: "assistant", Content: post.Message, ToolCalls: toChatToolCalls(post.ToolUse)})
++			for _, call := range post.ToolUse {
++				messages = append(messages, chatMessage{Role: "tool", Content: call.Result, ToolCallID: call.ID})
++			}
++		}
++	}
++	return messages
++}
++
++// replyRecorder rebuilds the model's reply from the events streamed to the caller.
++// An error is already on the span's status.
++type replyRecorder struct {
++	text      strings.Builder
++	toolCalls []llm.ToolCall
++}
++
++func (r *replyRecorder) add(event llm.TextStreamEvent) {
++	switch event.Type {
++	case llm.EventTypeText:
++		r.text.WriteString(event.Value.(string))
++	case llm.EventTypeToolCalls:
++		r.toolCalls = append(r.toolCalls, event.Value.([]llm.ToolCall)...)
++	}
++}
++
++func (r *replyRecorder) message() map[string]any {
++	reply := map[string]any{"role": "assistant", "content": r.text.String()}
++	if len(r.toolCalls) > 0 {
++		reply["tool_calls"] = toChatToolCalls(r.toolCalls)
++	}
++	return reply
++}
+diff --git a/bifrost/trace_io_test.go b/bifrost/trace_io_test.go
+new file mode 100644
+index 0000000..8a8cbba
+--- /dev/null
++++ b/bifrost/trace_io_test.go
+@@ -0,0 +1,53 @@
++// Copyright (c) 2023-present Mattermost, Inc. All Rights Reserved.
++// See LICENSE.txt for license information.
++
++package bifrost
++
++import (
++	"encoding/json"
++	"testing"
++
++	"github.com/mattermost/mattermost-plugin-agents/v2/llm"
++	"github.com/stretchr/testify/require"
++)
++
++func TestChatMessages(t *testing.T) {
++	call := llm.ToolCall{ID: "call-1", Name: "search", Arguments: json.RawMessage(`{"q":"vpn"}`), Result: "3 hits"}
++	got := chatMessages([]llm.Post{
++		{Role: llm.PostRoleSystem, Message: "be brief"},
++		{Role: llm.PostRoleUser, Message: "how do I get VPN?"},
++		{Role: llm.PostRoleBot, ToolUse: []llm.ToolCall{call}},
++	})
++	toolCalls := []chatToolCall{{ID: "call-1", Type: "function", Function: chatFunction{Name: "search", Arguments: `{"q":"vpn"}`}}}
++	require.Equal(t, []chatMessage{
++		{Role: "system", Content: "be brief"},
++		{Role: "user", Content: "how do I get VPN?"},
++		{Role: "assistant", ToolCalls: toolCalls},
++		{Role: "tool", Content: "3 hits", ToolCallID: "call-1"},
++	}, got)
++}
++
++func TestReplyRecorder(t *testing.T) {
++	call := llm.ToolCall{ID: "call-1", Name: "search", Arguments: json.RawMessage(`{}`)}
++	tests := []struct {
++		name   string
++		events []llm.TextStreamEvent
++		want   map[string]any
++	}{
++		{"text", []llm.TextStreamEvent{
++			{Type: llm.EventTypeText, Value: "Hel"}, {Type: llm.EventTypeText, Value: "lo"}, {Type: llm.EventTypeEnd},
++		}, map[string]any{"role": "assistant", "content": "Hello"}},
++		{"tool call", []llm.TextStreamEvent{
++			{Type: llm.EventTypeToolCalls, Value: []llm.ToolCall{call}},
++		}, map[string]any{"role": "assistant", "content": "", "tool_calls": toChatToolCalls([]llm.ToolCall{call})}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			var reply replyRecorder
++			for _, event := range tt.events {
++				reply.add(event)
++			}
++			require.Equal(t, tt.want, reply.message())
++		})
++	}
++}
 diff --git a/bots/bots.go b/bots/bots.go
 index 38f0aa2..acc7bcc 100644
 --- a/bots/bots.go
@@ -234,7 +413,7 @@ index 0000000..f6daf9e
 +	}
 +}
 diff --git a/conversations/handle_messages.go b/conversations/handle_messages.go
-index 882a163..ebd8543 100644
+index 882a163..bebd8c6 100644
 --- a/conversations/handle_messages.go
 +++ b/conversations/handle_messages.go
 @@ -328,6 +328,7 @@ func (c *Conversations) handleMentionViaConversation(
@@ -245,6 +424,15 @@ index 882a163..ebd8543 100644
  
  	toolsDisabled := applyToolAvailability(llmContext, false, allowToolsInChannel)
  	if channelToolsAutoRunEverywhereOnly {
+@@ -363,7 +364,7 @@ func (c *Conversations) handleMentionViaConversation(
+ 		c.applyBotChannelAutoEverywhereToolFilter(llmContext)
+ 	}
+ 
+-	ctx, runSpan := c.startAgentRunSpan(ctx, convResult.Conversation.ID, convResult.UserTurnID)
++	ctx, runSpan := c.startAgentRunSpan(ctx, convResult.Conversation.ID, convResult.UserTurnID, post.Message)
+ 	defer runSpan.End()
+ 
+ 	threadData, threadErr := mmapi.GetThreadData(c.mmClient, responsePost.RootId)
 @@ -415,8 +416,10 @@ func (c *Conversations) handleMentionViaConversation(
  	}
  
@@ -264,6 +452,15 @@ index 882a163..ebd8543 100644
  	ensureDMWebSearchTracking(llmContext)
  
  	convResult, err := c.createOrGetDMConversation(auth.SessionIDFromContext(ctx), bot.GetMMBot().UserId, postingUser, channel, post, llmContext)
+@@ -485,7 +489,7 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
+ 		return fmt.Errorf("failed to attach conversation to response placeholder: %w", updateErr)
+ 	}
+ 
+-	ctx, runSpan := c.startAgentRunSpan(ctx, convResult.ConversationID, convResult.UserTurnID)
++	ctx, runSpan := c.startAgentRunSpan(ctx, convResult.ConversationID, convResult.UserTurnID, post.Message)
+ 	defer runSpan.End()
+ 
+ 	progress.Advance(responseProgressPreparingRequest)
 @@ -503,8 +507,9 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
  	}
  
@@ -275,8 +472,54 @@ index 882a163..ebd8543 100644
  				c.mmClient.LogError("Failed to generate title", "error", titleErr.Error())
  			}
  		}()
+@@ -531,8 +536,9 @@ func ensureDMWebSearchTracking(llmContext *llm.Context) {
+ // startAgentRunSpan anchors this run's trace to the initiating user turn ID so
+ // cross-node resumes can reproduce the same TraceID, and links to the previous
+ // user turn (if any) so Tempo renders a clickable jump from this trace back to
+-// the prior invocation. The caller must defer End on the returned span.
+-func (c *Conversations) startAgentRunSpan(ctx context.Context, convID, userTurnID string) (context.Context, trace.Span) {
++// the prior invocation. The span's input is the user's message. The caller must
++// defer End on the returned span.
++func (c *Conversations) startAgentRunSpan(ctx context.Context, convID, userTurnID, message string) (context.Context, trace.Span) {
+ 	ctx = telemetry.WithTurnID(ctx, userTurnID)
+ 	runOpts := []trace.SpanStartOption{trace.WithNewRoot()}
+ 	if prev, prevErr := c.convService.GetPreviousUserTurn(convID, userTurnID); prevErr == nil && prev != nil {
+@@ -540,7 +546,9 @@ func (c *Conversations) startAgentRunSpan(ctx context.Context, convID, userTurnI
+ 			SpanContext: telemetry.SpanContextForTurn(prev.ID),
+ 		}))
+ 	}
+-	return telemetry.Tracer().Start(ctx, "agent run", runOpts...)
++	ctx, span := telemetry.Tracer().Start(ctx, "agent run", runOpts...)
++	telemetry.SetIO(span, telemetry.IOInput, message)
++	return ctx, span
+ }
+ 
+ // cloneWithAgentMention clones post and rewrites its message to lead with the
+diff --git a/llm/tools.go b/llm/tools.go
+index e43b8c9..f1d011e 100644
+--- a/llm/tools.go
++++ b/llm/tools.go
+@@ -504,11 +504,18 @@ func (s *ToolStore) ResolveTool(ctx context.Context, name string, argsGetter Too
+ 		span.SetStatus(otelcodes.Error, err.Error())
+ 		return "", err
+ 	}
++	var args json.RawMessage
++	if argsGetter(&args) == nil {
++		telemetry.SetIO(span, telemetry.IOInput, args)
++	}
+ 	result, err := tool.Resolver(ctx, llmCtx, argsGetter)
+ 	if err != nil {
+ 		span.RecordError(err)
+ 		span.SetStatus(otelcodes.Error, err.Error())
++		telemetry.SetIO(span, telemetry.IOOutput, err.Error())
++		return result, err
+ 	}
++	telemetry.SetIO(span, telemetry.IOOutput, result)
+ 	return result, err
+ }
+ 
 diff --git a/mcp/client.go b/mcp/client.go
-index 75a35df..0ada3d4 100644
+index 75a35df..b8bf562 100644
 --- a/mcp/client.go
 +++ b/mcp/client.go
 @@ -19,7 +19,9 @@ import (
@@ -289,20 +532,16 @@ index 75a35df..0ada3d4 100644
  	"go.opentelemetry.io/otel/trace"
  )
  
-@@ -632,6 +634,23 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
+@@ -632,6 +634,19 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
  	return c.CallToolWithMetadata(ctx, toolName, args, nil)
  }
  
 +// withTraceContext adds the current span's W3C trace context (traceparent, tracestate)
 +// to tool-call metadata, so the MCP server can make its spans children of this call.
-+// Metadata is returned unchanged when there is no span to propagate (telemetry off).
 +func withTraceContext(ctx context.Context, metadata map[string]any) map[string]any {
 +	carrier := propagation.MapCarrier{}
 +	otel.GetTextMapPropagator().Inject(ctx, carrier)
-+	if len(carrier) == 0 {
-+		return metadata
-+	}
-+	withContext := make(map[string]any, len(metadata)+len(carrier))
++	withContext := map[string]any{}
 +	maps.Copy(withContext, metadata)
 +	for key, value := range carrier {
 +		withContext[key] = value
@@ -313,7 +552,7 @@ index 75a35df..0ada3d4 100644
  // CallToolWithMetadata calls a tool on this MCP server with optional metadata
  func (c *Client) CallToolWithMetadata(ctx context.Context, toolName string, args map[string]any, metadata map[string]any) (string, error) {
  	ctx, span := telemetry.Tracer().Start(ctx, "mcp call tool",
-@@ -641,6 +660,7 @@ func (c *Client) CallToolWithMetadata(ctx context.Context, toolName string, args
+@@ -641,6 +656,7 @@ func (c *Client) CallToolWithMetadata(ctx context.Context, toolName string, args
  		),
  	)
  	defer span.End()
@@ -323,10 +562,10 @@ index 75a35df..0ada3d4 100644
  		err := fmt.Errorf("MCP client not connected")
 diff --git a/mcp/trace_context_test.go b/mcp/trace_context_test.go
 new file mode 100644
-index 0000000..cb7c03d
+index 0000000..e555a8b
 --- /dev/null
 +++ b/mcp/trace_context_test.go
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,28 @@
 +package mcp
 +
 +import (
@@ -350,26 +589,22 @@ index 0000000..cb7c03d
 +	sc := span.SpanContext()
 +
 +	meta := withTraceContext(ctx, map[string]any{MetaKeyBotUserID: "bot-user-id"})
-+	require.Equal(t, "bot-user-id", meta[MetaKeyBotUserID])
-+	require.Equal(t, fmt.Sprintf("00-%s-%s-01", sc.TraceID(), sc.SpanID()), meta["traceparent"])
-+
-+	// No span (telemetry off): metadata unchanged, nil stays nil.
-+	plain := map[string]any{MetaKeyBotUserID: "bot-user-id"}
-+	require.Equal(t, plain, withTraceContext(context.Background(), plain))
-+	require.Nil(t, withTraceContext(context.Background(), nil))
++	require.Equal(t, map[string]any{
++		MetaKeyBotUserID: "bot-user-id",
++		"traceparent":    fmt.Sprintf("00-%s-%s-01", sc.TraceID(), sc.SpanID()),
++	}, meta)
 +}
 diff --git a/mcp/user_clients.go b/mcp/user_clients.go
-index 5a77363..2c50ab4 100644
+index 5a77363..54ae5d4 100644
 --- a/mcp/user_clients.go
 +++ b/mcp/user_clients.go
-@@ -738,26 +738,53 @@ func sanitizeDisplayTitle(title string) string {
+@@ -738,6 +738,17 @@ func sanitizeDisplayTitle(title string) string {
  	return llm.SanitizeNonPrintableChars(strings.TrimSpace(title))
  }
  
-+// Tool-call context keys sent to remote MCP servers in _meta. They are set by
-+// the plugin from the conversation it is running, never from model output, so
-+// a server can use them for access decisions (e.g. who else can read a reply
-+// posted in this channel).
++// Conversation context sent to remote MCP servers in _meta. The plugin sets it from
++// the conversation it is running, never from model output, so a server can use it
++// for access decisions. team_id is "" in direct and group messages.
 +const (
 +	MetaKeyChannelID        = "com.mattermost/channel_id"
 +	MetaKeyChannelType      = "com.mattermost/channel_type"
@@ -379,95 +614,124 @@ index 5a77363..2c50ab4 100644
 +)
 +
  // prepareToolCallMetadata prepares metadata to be sent with MCP tool calls.
--// bot_user_id is sourced from llm.Context for AI-generated-content tracking
--// and is only injected for the embedded server.
-+// The embedded server gets bot_user_id for AI-generated-content tracking.
-+// Remote servers get the conversation context (channel, team, bot, requester).
- func (c *UserClients) prepareToolCallMetadata(client *Client, llmContext *llm.Context) map[string]any {
- 	if llmContext == nil {
+ // bot_user_id is sourced from llm.Context for AI-generated-content tracking
+ // and is only injected for the embedded server.
+@@ -746,9 +757,17 @@ func (c *UserClients) prepareToolCallMetadata(client *Client, llmContext *llm.Co
  		return nil
  	}
  
 -	// Only inject metadata for the embedded server.
--	if client.config.Name != EmbeddedClientKey {
+ 	if client.config.Name != EmbeddedClientKey {
 -		return nil
-+	if client.config.Name == EmbeddedClientKey {
-+		if llmContext.BotUserID == "" {
++		if llmContext.Channel == nil || llmContext.RequestingUser == nil {
 +			return nil
 +		}
 +		return map[string]any{
-+			"bot_user_id": llmContext.BotUserID,
++			MetaKeyChannelID:        llmContext.Channel.Id,
++			MetaKeyChannelType:      string(llmContext.Channel.Type),
++			MetaKeyTeamID:           llmContext.Channel.TeamId,
++			MetaKeyBotUserID:        llmContext.BotUserID,
++			MetaKeyRequestingUserID: llmContext.RequestingUser.Id,
 +		}
  	}
  
--	if llmContext.BotUserID == "" {
--		return nil
-+	meta := map[string]any{}
-+	if ch := llmContext.Channel; ch != nil {
-+		meta[MetaKeyChannelID] = ch.Id
-+		meta[MetaKeyChannelType] = string(ch.Type)
-+		if ch.TeamId != "" {
-+			meta[MetaKeyTeamID] = ch.TeamId
-+		}
- 	}
--
--	return map[string]any{
--		"bot_user_id": llmContext.BotUserID,
-+	if llmContext.BotUserID != "" {
-+		meta[MetaKeyBotUserID] = llmContext.BotUserID
-+	}
-+	if u := llmContext.RequestingUser; u != nil {
-+		meta[MetaKeyRequestingUserID] = u.Id
-+	}
-+	if len(meta) == 0 {
-+		return nil
- 	}
-+	return meta
- }
- 
- func (c *UserClients) clearOAuthNeededForServer(client *Client) {
+ 	if llmContext.BotUserID == "" {
 diff --git a/mcp/user_clients_test.go b/mcp/user_clients_test.go
-index e3fa59d..5a08daf 100644
+index e3fa59d..a2c0f06 100644
 --- a/mcp/user_clients_test.go
 +++ b/mcp/user_clients_test.go
-@@ -637,10 +637,39 @@ func TestPrepareToolCallMetadata_EmbeddedSetsBotUserID(t *testing.T) {
- 	require.Equal(t, map[string]any{"bot_user_id": "bot-user-id"}, embeddedMeta)
- 
- 	remoteMeta := clients.prepareToolCallMetadata(remoteClient, llmContext)
--	require.Nil(t, remoteMeta)
-+	require.Equal(t, map[string]any{MetaKeyBotUserID: "bot-user-id"}, remoteMeta)
+@@ -641,6 +641,22 @@ func TestPrepareToolCallMetadata_EmbeddedSetsBotUserID(t *testing.T) {
  
  	emptyBot := llm.NewContext()
  	require.Nil(t, clients.prepareToolCallMetadata(embeddedClient, emptyBot))
-+	require.Nil(t, clients.prepareToolCallMetadata(remoteClient, emptyBot))
-+}
 +
-+func TestPrepareToolCallMetadata_RemoteGetsConversationContext(t *testing.T) {
-+	llmContext := llm.NewContext()
-+	llmContext.BotUserID = "bot-user-id"
-+	llmContext.Channel = &model.Channel{Id: "channel-id", Type: model.ChannelTypePrivate, TeamId: "team-id"}
 +	llmContext.RequestingUser = &model.User{Id: "user-id"}
-+
-+	clients := &UserClients{}
-+	remoteClient := &Client{config: ServerConfig{Name: "remote-server"}}
-+	embeddedClient := &Client{config: ServerConfig{Name: EmbeddedClientKey}}
-+
-+	require.Equal(t, map[string]any{
-+		MetaKeyChannelID:        "channel-id",
-+		MetaKeyChannelType:      "P",
-+		MetaKeyTeamID:           "team-id",
-+		MetaKeyBotUserID:        "bot-user-id",
-+		MetaKeyRequestingUserID: "user-id",
-+	}, clients.prepareToolCallMetadata(remoteClient, llmContext))
-+
-+	// The embedded server keeps its existing contract.
-+	require.Equal(t, map[string]any{"bot_user_id": "bot-user-id"}, clients.prepareToolCallMetadata(embeddedClient, llmContext))
-+
-+	// DMs have no team.
-+	llmContext.Channel = &model.Channel{Id: "dm-id", Type: model.ChannelTypeDirect}
-+	meta := clients.prepareToolCallMetadata(remoteClient, llmContext)
-+	require.Equal(t, "D", meta[MetaKeyChannelType])
-+	require.NotContains(t, meta, MetaKeyTeamID)
++	for _, ch := range []*model.Channel{
++		{Id: "channel-id", Type: model.ChannelTypePrivate, TeamId: "team-id"},
++		{Id: "dm-id", Type: model.ChannelTypeDirect},
++	} {
++		llmContext.Channel = ch
++		require.Equal(t, map[string]any{
++			MetaKeyChannelID:        ch.Id,
++			MetaKeyChannelType:      string(ch.Type),
++			MetaKeyTeamID:           ch.TeamId,
++			MetaKeyBotUserID:        "bot-user-id",
++			MetaKeyRequestingUserID: "user-id",
++		}, clients.prepareToolCallMetadata(remoteClient, llmContext))
++	}
++	require.Equal(t, embeddedMeta, clients.prepareToolCallMetadata(embeddedClient, llmContext))
  }
  
  func testClientWithTools(name, baseURL string, toolNames ...string) *Client {
+diff --git a/streaming/streaming.go b/streaming/streaming.go
+index d642af2..98f5ea0 100644
+--- a/streaming/streaming.go
++++ b/streaming/streaming.go
+@@ -403,6 +403,7 @@ func (p *MMPostStreamService) streamToPostImpl(ctx context.Context, stream *llm.
+ 		),
+ 	)
+ 	defer span.End()
++	defer func() { telemetry.SetIO(span, telemetry.IOOutput, post.Message) }() // the reply as posted
+ 
+ 	// postupdate events stream the full assistant message, tool calls,
+ 	// reasoning and annotations, which routinely exceed the 49077-byte UDP
+diff --git a/telemetry/integration_test.go b/telemetry/integration_test.go
+index a6500d9..164ecf4 100644
+--- a/telemetry/integration_test.go
++++ b/telemetry/integration_test.go
+@@ -266,7 +266,7 @@ func TestToolResolveSpan(t *testing.T) {
+ 	})
+ 
+ 	result, err := store.ResolveTool(context.Background(), "test_tool", func(args any) error {
+-		return nil
++		return json.Unmarshal([]byte(`{"q":"vpn"}`), args)
+ 	}, &llm.Context{})
+ 	if err != nil {
+ 		t.Fatalf("unexpected error: %v", err)
+@@ -287,6 +287,12 @@ func TestToolResolveSpan(t *testing.T) {
+ 	if v := attrString(span, "agents.tool.name"); v != "test_tool" {
+ 		t.Errorf("agents.tool.name = %q, want 'test_tool'", v)
+ 	}
++	if v := attrString(span, "agents.io.input"); v != `{"q":"vpn"}` {
++		t.Errorf("agents.io.input = %q, want the arguments", v)
++	}
++	if v := attrString(span, "agents.io.output"); v != `"tool result"` {
++		t.Errorf("agents.io.output = %q, want the result", v)
++	}
+ }
+ 
+ func TestToolResolveUnknownSpan(t *testing.T) {
+diff --git a/telemetry/io.go b/telemetry/io.go
+new file mode 100644
+index 0000000..48e7dd6
+--- /dev/null
++++ b/telemetry/io.go
+@@ -0,0 +1,28 @@
++// Copyright (c) 2023-present Mattermost, Inc. All Rights Reserved.
++// See LICENSE.txt for license information.
++
++package telemetry
++
++import (
++	"encoding/json"
++
++	"go.opentelemetry.io/otel/attribute"
++	"go.opentelemetry.io/otel/trace"
++)
++
++// What a span received and produced, as JSON: the prompt and reply of an LLM call,
++// a tool's arguments and result, the user's message and the posted reply.
++var (
++	IOInput  = attribute.Key("agents.io.input")
++	IOOutput = attribute.Key("agents.io.output")
++)
++
++// SetIO records value as JSON under key (IOInput or IOOutput).
++func SetIO(span trace.Span, key attribute.Key, value any) {
++	data, err := json.Marshal(value)
++	if err != nil {
++		span.RecordError(err)
++		return
++	}
++	span.SetAttributes(key.String(string(data)))
++}

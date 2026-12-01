@@ -8,10 +8,10 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | Layer | What it is | Who builds it | Decisions |
 |---|---|---|---|
 | 1. Coworkers in Mattermost | one front door that hands off to team coworkers, approve/reject, `/coworker` with capabilities, pause | Agents plugin + our patch, templates, provisioner, form | D-03, D-15, D-19, D-42, D-71, D-77, D-78, D-84, D-85, D-90 |
-| 2. Agent runtime | LLM tool loop, traces | Agents plugin + our patch (channel and trace context in `_meta`) | D-19, D-27, D-73 |
+| 2. Agent runtime | LLM tool loop, traces | Agents plugin + our patch (channel and trace context in `_meta`, input and output on spans) | D-19, D-27, D-73, D-92 |
 | 3. Tools | four MCP servers (knowledge, Redmine, Gitea, BookStack); every call through the guard | us | D-04, D-06, D-16 to D-18, D-35 to D-37, D-79 to D-82 |
 | 4. Knowledge | connectors, hybrid index, ACLs, ownership, ranking, conflicts, sync | us (modelled on Glean) | D-07 to D-14, D-30 to D-34, D-45 to D-49, D-55 to D-58, D-88 |
-| 5. Governance, security, ops | denylist, audit, limits, screening, citation check, tracing, evals | us | D-05, D-23 to D-25, D-39, D-59 to D-62, D-73 to D-75, D-87, D-89, D-91 |
+| 5. Governance, security, ops | denylist, audit, limits, screening, citation check, tracing, evals | us | D-05, D-23 to D-25, D-39, D-59 to D-62, D-73 to D-75, D-87, D-89, D-91, D-92 |
 
 | ID | Title | Status |
 |---|---|---|
@@ -55,7 +55,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-38 | MCP servers on host loopback | Superseded by D-68 |
 | D-39 | Audit row per tool call | Proposed |
 | D-40 | Scheduler writes reports itself | Superseded by D-83 |
-| D-41 | Langfuse + OTel collector for plugin spans | Proposed; amended by D-73 |
+| D-41 | Langfuse + OTel collector for plugin spans | Proposed; amended by D-73, D-92 |
 | D-42 | Templates as YAML in git, provisioned via API | Proposed |
 | D-43 | Bot token minted per scheduled post | Superseded by D-83 |
 | D-44 | Deterministic eval checks | Proposed; amended by D-74 |
@@ -87,7 +87,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-70 | Every secret in one `.env` | Accepted |
 | D-71 | `/coworker` slash command and form | Proposed; amended by D-78 |
 | D-72 | Links in a thread's scheduled report count as given | Superseded by D-83 |
-| D-73 | One Langfuse trace per turn | Proposed |
+| D-73 | One Langfuse trace per turn | Proposed; amended by D-92 |
 | D-74 | Evals as Langfuse experiments | Proposed |
 | D-75 | LLM prompts in Langfuse | Proposed |
 | D-76 | Cleanup: one Postgres, settings in Python, setup CLI | Accepted |
@@ -106,6 +106,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-89 | The rubric judge is Jev, not the coworkers' model family | Accepted |
 | D-90 | The front door hands an action to the team coworker, in the same thread | Accepted |
 | D-91 | In channels the requester decides what is shared (replaces the audience rule) | Accepted |
+| D-92 | Plugin spans carry input and output | Proposed |
 
 ---
 
@@ -275,7 +276,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-24 Evals for every layer.** Built from the seeded traps: retrieval, ownership, conflicts, staleness, permissions (lee vs ada), restricted content, bait questions, live agent answers. Deterministic checks first, an LLM judge where needed.
 
-**D-41 Plugin spans through an OTel collector.** The plugin exports OTLP/gRPC with no auth; Langfuse needs OTLP/HTTP with Basic auth, so a collector translates and renames attributes. Plugin spans carry no prompt or reply text. *Amended by D-73.*
+**D-41 Plugin spans through an OTel collector.** The plugin exports OTLP/gRPC with no auth; Langfuse needs OTLP/HTTP with Basic auth, so a collector translates and renames attributes. Plugin spans carry no prompt or reply text. *Amended by D-73; D-92 adds the text.*
 
 **D-44 Deterministic eval checks.** Substring and URL checks per case, scored in Langfuse. *Amended by D-74.*
 
@@ -292,6 +293,8 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 **D-73 One trace per turn.** The patch also sends the plugin's `traceparent` in `_meta`; fastmcp continues it, so a question is one Langfuse trace: LLM calls (title included), each tool call, retrieval, audience filter, screening, classifier cost. Only the agent's path is traced (the user's rule), never sync or crawls. Credentials masked. FastAPI's own spans are off (they broke the link). Keeping tool spans out of the trace list relies on an SDK internal (`langfuse_trace_id` baggage).
 
 **D-74 Evals as Langfuse experiments.** Cases live in Langfuse datasets (`knowledge` 17, `ownership` 8, `agent` 10); each run is an experiment per dataset; our check is the `pass` score; the rubric judge is a Langfuse LLM-as-judge evaluator. Results: 25/25 offline, 34/35 live (the residency answer still opens with the stale page). Gave up: cases aren't in git.
+
+**D-92 Plugin spans carry input and output (user, 2026-12-01).** Upstream never puts content on its spans, so a turn's trace showed input and output only on our Python spans: no question, no reply, no prompt, no tool arguments. Our patch now sets `agents.io.input` / `agents.io.output` (JSON) on `agent run` (the user's message, so the trace list shows it), `llm chat completion` (the full message list in OpenAI chat shape, and the reply or tool calls; title and follow-up calls included), the inner `resolve tool` (arguments, result or error; every tool, HandOff included) and `stream to post` (the reply as posted). The collector copies them to `langfuse.observation.input/output`; the patch stays vendor-neutral. Not on `agent run`'s output: the reply streams after that span ends (upstream), so it is on `stream to post`. Langfuse v4 events-only has no trace record, so `langfuse.trace.*` attributes do nothing; the trace list shows the root observation. The credential mask (D-73) covers only our spans: plugin content reaches Langfuse unmasked (user: no PII concern while Langfuse is local). Production: content capture opt-in upstream, and a collector `redaction` processor. Same change trimmed the patch: remote servers always get all five `_meta` keys (`team_id` "" in DMs) and `withTraceContext` lost its telemetry-off branch.
 
 **D-89 Jev as the rubric judge (user, 2026-12-01).** The `judge` evaluator was gpt-5.4-mini grading gpt-5.4-mini coworkers: self-preference bias. It is now a Langfuse decision-model evaluator on TypeSafe's Jev (`jev-latest`, a different vendor): one Choice question "does `answer` meet every point of `rubric`?" with `pass`/`fail`, score `judge` (categorical; probabilities and confidence in score metadata). Same rule and mapping. Jev answers typed questions with calibrated probabilities instead of text: cheaper and faster, reportedly on par with an LLM judge on closed rubrics like ours, but no written reason. First run: 9/10 pass; it agrees with our check on the known residency failure and passes `who-owns-billing-ada`, which the substring check failed. Production: escalate low-confidence verdicts to an LLM judge from another family than the coworkers.
 

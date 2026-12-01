@@ -16,7 +16,7 @@ The user's interview will cover **a demo of the system, the architecture, the tr
 - `mcp-servers`: writing, registering and testing our fastmcp servers; how user identity arrives and why channel context doesn't.
 
 ## Stack (after D-20 upgrade)
-Mattermost 12.1.0 + Agents 2.9.0 (our patched build `2.9.0+foo.1`, `plugin-patch/`, D-27) · Gitea 1.27.3 · Redmine 7.0.3 · BookStack v26.09. Compose project `takehome`. Ours (D-64): one async FastAPI app (fastmcp servers, webhooks, listeners) + a Celery worker on Redis, SQLAlchemy models in foo-db.
+Mattermost 12.1.0 + Agents 2.9.0 (our patched build `2.9.0+foo.3`, `plugin-patch/`, D-27) · Gitea 1.27.3 · Redmine 7.0.3 · BookStack v26.09. Compose project `takehome`. Ours (D-64): one async FastAPI app (fastmcp servers, webhooks, listeners) + a Celery worker on Redis, SQLAlchemy models in foo-db.
 
 ## Conventions
 - **Stack and code rule (user, 2026-11-28, D-64):** one async FastAPI app; MCP servers with `fastmcp`; async SQLAlchemy 2 ORM (models are the schema, no SQL migrations); FastAPI `Depends` for dependency injection; Celery on Redis for background work (sync, crawls). Within that stack, write clear, short code with no fallbacks or backward-compatibility paths. **Full dev mode:** there are no users, so change schemas, settings and data formats directly and rebuild foo-db from scratch; don't be over-careful. Only keep code you have run and believe is correct; if you think something is wrong or you're unsure, stop and say so instead of shipping it or working around it.

@@ -56,14 +56,15 @@ async def settle(mm: Mattermost, root_id: str) -> dict[str, Any]:
         )
         acted = False
         for post in posts:
-            for call in await pending_calls(mm, post):
-                if call["id"] in rejected:
-                    continue
-                bot = await username(mm, usernames, post["user_id"])
-                proposed.append({"bot": bot, "tool": call["name"], "args": call.get("input")})
-                await mm.plugin("POST", f"/post/{post['id']}/tool_call", {"accepted_tool_ids": []})
-                rejected.add(call["id"])
-                acted = True
+            calls = [call for call in await pending_calls(mm, post) if call["id"] not in rejected]
+            if not calls:
+                continue
+            bot = await username(mm, usernames, post["user_id"])
+            proposed += [{"bot": bot, "tool": call["name"], "args": call.get("input")} for call in calls]
+            # One click decides every pending call of the turn; a second click is a 400.
+            await mm.plugin("POST", f"/post/{post['id']}/tool_call", {"accepted_tool_ids": []})
+            rejected.update(call["id"] for call in calls)
+            acted = True
         replies = [
             {"bot": await username(mm, usernames, post["user_id"]), "text": post["message"].strip()}
             for post in posts
