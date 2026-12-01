@@ -7,7 +7,7 @@ from foo_coworkers.mcp.guard import RefusedError
 from foo_coworkers.mcp.redmine_server import Issue, RedmineTools
 from foo_coworkers.mcp.writes import SourceRefusedError
 from foo_coworkers.settings import get_settings
-from tests.mcp.conftest import HELP_IT, Env, headers, meta
+from tests.mcp.conftest import ADA, HELP_IT, Env, headers, meta
 
 
 @dataclass
@@ -24,6 +24,9 @@ class FakeRedmine:
             raise SourceRefusedError("403: not allowed")
         self.created.append((as_user, project, subject))
         return 1000 + len(self.created)
+
+    async def project_visible(self, project: str, *, as_user: str) -> bool:
+        return as_user == "lee.kowalski"
 
     async def issue(self, issue_id: int, *, as_user: str) -> Issue | None:
         return self.issues.get(issue_id) if as_user == "lee.kowalski" else None
@@ -82,6 +85,13 @@ async def test_refuses_denylisted_or_out_of_scope_projects(env: Env, project: st
     redmine_tools, redmine = make(env)
     with pytest.raises(RefusedError, match=reason):
         await redmine_tools.create_ticket(headers(), meta(), project, "s", "d")
+    assert redmine.created == []
+
+
+async def test_refuses_a_project_the_requester_cannot_see(env: Env) -> None:
+    redmine_tools, redmine = make(env)
+    with pytest.raises(RefusedError, match="project 'it' doesn't exist or you can't see it"):
+        await redmine_tools.create_ticket(headers(ADA), meta(user_id=ADA), "it", "s", "d")
     assert redmine.created == []
 
 

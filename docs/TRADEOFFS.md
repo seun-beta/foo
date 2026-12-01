@@ -60,6 +60,7 @@ What each choice gained, what it gave up, and when to revisit it (usually: what 
 | T-62 | Hold back on the classifier's word | pay, health and similar data stays out of channel answers | false positives hide useful text | sources carry sensitivity labels: make them code rules | D-62 |
 | T-66 | Bots join only their named channels | service-desk replies are checked | `policy-helper`/`who-owns` channel replies unchecked unless a member | the pre-post hook (T-60) | D-66 |
 | T-67 | Links in instructions count as given | no false flag on the ticket-form link | whoever edits instructions can allow any link | teams edit instructions: review links | D-67 |
+| T-87 | Render AI-generated links (over the plugin's plain-text default) | cited sources are one click away | a crafted link is clickable until the citation check flags it | a host allowlist in the webapp patch makes unknown links plain text | D-87 |
 | T-72 | A thread's non-LLM posts vouch for links | report follow-ups aren't flagged | another integration's bot post can vouch for links | other bots post in coworker threads | D-72 |
 
 ## 4. Product shape
@@ -106,7 +107,7 @@ What each choice gained, what it gave up, and when to revisit it (usually: what 
 | T-51 | Evals name the document, requester and stale owner | wrong-document conflicts and ACL leaks fail | cases depend on exact seed URLs | the seed or URL scheme changes | D-51 |
 | T-52 | A fixed answer order in instructions | slightly better on nano | still model behaviour, not reliable | — (moved into the tool: T-55) | D-52 |
 | T-53 | An LLM judge next to substring checks | catches stale-first answers and missing citations | tokens per run; only as good as the rubric; uncalibrated | a labelled set: measure agreement, judge production traces | D-53 |
-| T-74 | Evals as Langfuse experiments (over YAML in git) | runs compared side by side; cases editable; judge reusable on production traces | cases aren't in git; the CLI doesn't wait for the judge | evals gate CI: export datasets, wait for the judge | D-74 |
+| T-74 | Evals as Langfuse experiments (over YAML in git) | runs compared side by side; cases editable; judge reusable on production traces | cases aren't in git; the CLI doesn't wait for the judge | evals gate CI: export datasets, wait for the judge; already bitten once (2026-12-01: a volume wipe lost the datasets and judge, rebuilt from git history) | D-74 |
 | T-75 | LLM prompts in Langfuse (over files in git) | edit and roll back without a deploy; version linked to each generation | Langfuse is a hard dependency; prompt changes skip code review | several environments: promote by label, export to git in CI | D-75 |
 | T-50 | The flagger reads all non-restricted chat | disputes count wherever posted | a wider scope for a scheduled coworker | chat noise creates false conflicts | D-50 |
 

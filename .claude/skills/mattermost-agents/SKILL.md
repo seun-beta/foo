@@ -9,6 +9,7 @@ Plugin id `mattermost-ai`, **our patched build `2.9.0+foo.1`** (`plugin-patch/`:
 
 ## What's configured
 - LLM service `OpenAI` (type `openai`, default model `gpt-5.4-nano`, Responses API), key `OPENAI_API_KEY` from `.env`.
+- `allowUnsafeLinks: true` ("Render AI-generated links"; off, the webapp shows reply links as plain text; set by `setup coworkers`, D-87). The web client reads it from `GET /ai_bots` at page load: refresh after changing it.
 - `mcp.enabled`, `enableChannelMentionToolCalling: true`, `telemetryOutput: "otlp"`, `openTelemetryEndpoint: "host.docker.internal:4317"` (the OTel collector in `docker-compose.langfuse.yml`).
 - MCP servers `foo-knowledge`, `foo-redmine`, `foo-gitea`, `foo-bookstack` (`http://app:8790/<name>/mcp`) with the `X-Foo-Mcp-Key` header, registered by `setup mcp`.
 - Six coworkers from `templates/*.yaml`: `assistant` (everywhere but restricted channels), `devops` (`team-eng-*`, `incidents`, `deploys`), `pr-helper` (`team-eng-*`), `incident-coordinator`, `support-escalation`, `it-helpdesk` (`help-it`); `service-desk` and `team-assistant` are `base_only` (no agent). Bot ids: `GET /agents` or foo-db `coworkers.coworkers`. `provision` never deletes an agent: remove a retired one with `DELETE /agents/<id>`.

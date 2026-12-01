@@ -1,7 +1,7 @@
 # Design decisions
 
 Status: **Accepted** (agreed with the user) · **Proposed** (recommended, not yet confirmed) · **Superseded by D-NN**.
-IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's trade-off is in `docs/TRADEOFFS.md` (the T-NN listed in its row there). Verification details are in git history. Entries are grouped by layer; a new one takes the next free number (D-87), goes in its section and gets a row in both tables.
+IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's trade-off is in `docs/TRADEOFFS.md` (the T-NN listed in its row there). Verification details are in git history. Entries are grouped by layer; a new one takes the next free number (D-88), goes in its section and gets a row in both tables.
 
 ## At a glance
 
@@ -11,7 +11,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | 2. Agent runtime | LLM tool loop, traces | Agents plugin + our patch (channel and trace context in `_meta`) | D-19, D-27, D-73 |
 | 3. Tools | four MCP servers (knowledge, Redmine, Gitea, BookStack); every call through the guard | us | D-04, D-06, D-16 to D-18, D-35 to D-37, D-79 to D-82 |
 | 4. Knowledge | connectors, hybrid index, ACLs, ownership, ranking, conflicts, sync | us (modelled on Glean) | D-07 to D-14, D-30 to D-34, D-45 to D-49, D-55 to D-58 |
-| 5. Governance, security, ops | denylist, audit, limits, screening, citation check, tracing, evals | us | D-05, D-23 to D-25, D-39, D-59 to D-62, D-73 to D-75 |
+| 5. Governance, security, ops | denylist, audit, limits, screening, citation check, tracing, evals | us | D-05, D-23 to D-25, D-39, D-59 to D-62, D-73 to D-75, D-87 |
 
 | ID | Title | Status |
 |---|---|---|
@@ -101,6 +101,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-84 | Owner pause | Proposed |
 | D-85 | Starter agents and form-only base templates | Proposed |
 | D-86 | LLM model in settings; a template may override it | Proposed |
+| D-87 | Render links in replies; the citation check is the safety net | Proposed |
 
 ---
 
@@ -214,6 +215,8 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-67 Links in instructions count as given.** The listener reads each agent's instructions at start and allows their links (the it-helpdesk ticket form was being flagged).
 
+**D-87 Render links in replies.** The Agents plugin's "Render AI-generated links" (`allowUnsafeLinks`) is off by default, and then the webapp shows every link in a bot reply as plain text: our cited answers had no clickable sources (user feedback). `setup coworkers` turns it on. The risk it guards against is exfiltration: injected text makes the model build a link that carries data to an attacker's host. Our mitigations: screening (D-61) and the citation check (D-60), which flags in the thread any link the tools didn't return. Production: patch the webapp to render only links to the company's own hosts (with the pre-post hook, T-60), so an unknown link is never clickable.
+
 **D-72 Links in a thread's scheduled report count as given.** *Superseded by D-83.* A reply may repeat links from people's posts and from the scheduler's report in its thread, but not from earlier LLM replies (a made-up link can't vouch for itself).
 
 **D-79 One write contract.** Every write tool, in every system, follows the same steps: (1) Accept card with the exact change in its arguments (ticket fields, wiki find → replace, PR files); (2) runs with the requester's rights, so a coworker can never do what the person couldn't; (3) the reply links the result as `[title](url)`; (4) undo stays in the source system (draft PRs a person merges, ticket journals, wiki revisions). Server-computed write key (D-35) on all of them.
@@ -254,7 +257,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-85 Starter agents.** Files: `assistant`, `devops`, `it-helpdesk`, `incident-coordinator`, `support-escalation`, `pr-helper`; plus `service-desk` and `team-assistant` with `base_only: true` (not provisioned, only offered in `/coworker`). Department desks are made with the form, not shipped.
 
-**D-86 Model in settings, override per template.** `settings.coworkers.service` and `.model` (`gpt-5.4-nano`) are every coworker's LLM; a template names its own `model` only when it has a reason (`@devops`: `gpt-5.4-mini`, it writes whole files into pull requests). One place to switch models (also per environment), and cost against quality is a per-coworker choice. Form coworkers take their template's model.
+**D-86 Model in settings, override per template.** `settings.coworkers.service` and `.model` (`gpt-5.4-mini`) are every coworker's LLM; a template names its own `model` only when it has a reason (`@devops`: `gpt-5.4-mini`, it writes whole files into pull requests). One place to switch models (also per environment), and cost against quality is a per-coworker choice. Form coworkers take their template's model.
 
 ## Observability and evals
 

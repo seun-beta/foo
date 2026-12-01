@@ -1,5 +1,6 @@
 """Create or update every coworker's agent (the file templates and the ones made with /coworker),
-then make the front door the plugin's default bot (``settings.coworkers.default_bot``)."""
+then make the front door the plugin's default bot (``settings.coworkers.default_bot``) and let
+the plugin render the links in replies (D-87)."""
 
 from __future__ import annotations
 
@@ -27,6 +28,9 @@ async def provision() -> None:
         await mm.aclose()
         await engine.dispose()
     default = settings.coworkers.default_bot
+    # allowUnsafeLinks is "Render AI-generated links": off, every link in a reply is plain text.
+    # The citation listener flags links the tools didn't return (D-60, D-87).
+    plugin = {"defaultBotName": default, "allowUnsafeLinks": True}
     async with await plugin_client() as client:
-        await update_config(client, lambda config: {**config, "defaultBotName": default})
-    print(f"default bot: {default}")
+        await update_config(client, lambda config: {**config, **plugin})
+    print(f"default bot: {default}; links in replies are clickable")

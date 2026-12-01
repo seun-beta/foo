@@ -48,6 +48,17 @@ class Redmine:
         issue_id: int = response.json()["issue"]["id"]
         return issue_id
 
+    async def project_visible(self, project: str, *, as_user: str) -> bool:
+        """Redmine answers a new issue in a project the user can't see with 422 "Project cannot
+        be blank", which reads like a bad request: ask first."""
+        response = await self._client.get(
+            f"/projects/{project}.json", headers={"X-Redmine-Switch-User": as_user}, timeout=self._timeout
+        )
+        if response.status_code in REFUSALS:
+            return False
+        response.raise_for_status()
+        return True
+
     async def issue(self, issue_id: int, *, as_user: str) -> Issue | None:
         """The issue as ``as_user`` sees it, or None if it doesn't exist or they can't see it."""
         response = await self._client.get(
@@ -94,6 +105,7 @@ class Tickets(Protocol):
     url: str
 
     async def create_issue(self, *, as_user: str, project: str, subject: str, description: str) -> int: ...
+    async def project_visible(self, project: str, *, as_user: str) -> bool: ...
     async def issue(self, issue_id: int, *, as_user: str) -> Issue | None: ...
     async def statuses(self) -> dict[str, int]: ...
     async def user_id(self, login: str) -> int | None: ...
@@ -113,6 +125,8 @@ class RedmineTools:
         arguments = {"project": project, "subject": subject, "description": description}
         async with self._guard.call("create_ticket", headers, meta, arguments) as call:
             check_target(call, self._denylist, "redmine", project)
+            if not await self._redmine.project_visible(project, as_user=call.ctx.username):
+                raise RefusedError(messages.TICKET_PROJECT_NOT_VISIBLE.format(project=project))
 
             async def create() -> Written:
                 issue_id = await self._redmine.create_issue(

@@ -34,6 +34,7 @@ Helpers in `.claude/skills/foo-env/scripts/` (stdlib Python, run from the projec
 3. Reinstall and reconfigure the Agents plugin: see `mattermost-agents`. Then `up -d`, `setup command`, `crawl --full` (see `dev-workflow`).
 
 ## Gotchas
+- Start Langfuse (`docker compose -f docker-compose.langfuse.yml up -d --wait`) **before** the stack: `setup` reads and seeds prompts there and exits with `ConnectError` otherwise. If every Docker volume is gone (seen 2026-12-01: images kept, volumes empty), Langfuse's datasets and judge are gone too: recreate them (see `dev-workflow`), then follow "After a re-seed".
 - Mattermost bot accounts and personal access tokens are **disabled**; the Agents plugin doesn't need them.
 - The Mattermost image has no shell or curl; `docker exec takehome-mattermost-1 mmctl --local ...` works (full admin) and `docker cp` works. It's `linux/amd64` only (Rosetta), healthy ~30 s after start.
 - Pagination: Mattermost `?page=&per_page=200` (0-based); Gitea `?page=&limit=50` (1-based); BookStack `?count=&offset=`; Redmine `?limit=100&offset=`. Redmine hides closed issues unless `status_id=*`.

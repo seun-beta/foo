@@ -28,6 +28,7 @@ SOURCE_SAID = "{status}: {body}"
 
 TICKET_FILED = "Filed [#{issue_id} {subject}]({url})."
 TICKET_UPDATED = "Updated [#{issue_id} {subject}]({url}): {changes}."
+TICKET_PROJECT_NOT_VISIBLE = "Refused: project {project!r} doesn't exist or you can't see it in Redmine."
 TICKET_NOT_VISIBLE = "Refused: ticket #{issue_id} doesn't exist or you can't see it."
 TICKET_NO_CHANGE = "Refused: give a comment, a status or an assignee to change."
 TICKET_UNKNOWN_STATUS = "Refused: no status {status!r}. Statuses: {statuses}."
