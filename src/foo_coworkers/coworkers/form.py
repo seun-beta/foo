@@ -1,8 +1,9 @@
-"""The ``/coworker`` slash command and form (D-71, D-78): a team creates a coworker from a file
-template without editing files, and picks what it reads and which writes it may do (each off
-until ticked, and only those its template allows). Creation only: no edit, delete or admin
+"""The ``/coworker`` slash command and form (D-71, D-78, D-95): a team creates a coworker from
+scratch (the ``blank`` template, with its own instructions) or from a file template (optionally
+with extra instructions) without editing files, and picks what it reads and which writes it may
+do (each off until ticked, and only those its template allows). Creation only: no edit, delete or admin
 approval yet. ``/coworker pause <name>`` and ``resume <name>`` (its owner or a system admin)
-stop and restart every tool call of a coworker (D-84).
+stop and restart a coworker: paused, it only says it is paused (D-84, D-93).
 
 1. ``POST /coworker/command`` (checked by the command's token) opens a dialog whose pickers list
    only what the person can see in our index, minus restricted containers.
@@ -26,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette import status
 
+from foo_coworkers import prompts
 from foo_coworkers.contracts import Scope, Source
 from foo_coworkers.coworkers import templates, texts
 from foo_coworkers.coworkers.mattermost import Mattermost
@@ -53,6 +55,8 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "pull_requests": ("open_pull_request", "comment_on_pull_request"),
 }
 ADMIN_ROLE = "system_admin"
+BLANK = "blank"  # the template to start from scratch: the owner writes what it is for (D-95)
+FIRST_SENTENCE = re.compile(r"(?<=[.!?])\s")
 DIALOG_PATH = "/coworker/dialog"
 
 
@@ -67,6 +71,7 @@ class Submission:
     scope_channels: tuple[str, ...]
     repos: tuple[str, ...]
     capabilities: tuple[str, ...]
+    instructions: str
 
     @classmethod
     def parse(cls, values: dict[str, Any]) -> Submission:
@@ -74,6 +79,7 @@ class Submission:
             base=str(values.get("base") or ""),
             name=str(values.get("name") or "").strip(),
             display_name=str(values.get("display_name") or "").strip(),
+            instructions=str(values.get("instructions") or "").strip(),
             capabilities=tuple(name for name in CAPABILITIES if values.get(name) in (True, "true")),
             **{field: picks(values.get(field)) for field in PICKERS},
         )
@@ -95,6 +101,14 @@ def valid_name(name: str, limits: FormSettings) -> bool:
     return bool(NAME.fullmatch(name)) and len(name) <= limits.name_max_chars
 
 
+def instructions_problem(submission: Submission, limits: FormSettings) -> str | None:
+    if len(submission.instructions) > limits.instructions_max_chars:
+        return texts.ERRORS["instructions_long"].format(max=limits.instructions_max_chars)
+    if submission.base == BLANK and not submission.instructions:
+        return texts.ERRORS["instructions_required"]
+    return None
+
+
 def problems(
     submission: Submission,
     *,
@@ -111,11 +125,20 @@ def problems(
         errors["name"] = texts.ERRORS["name_taken"].format(name=submission.name)
     if not submission.display_name or len(submission.display_name) > limits.display_name_max_chars:
         errors["display_name"] = texts.ERRORS["display_name"].format(max=limits.display_name_max_chars)
+    if problem := instructions_problem(submission, limits):
+        errors["instructions"] = problem
     if submission.base not in bases:
         errors["base"] = texts.ERRORS["base"]
     else:
         for name in set(submission.capabilities) - set(offered(bases[submission.base])):
             errors[name] = texts.ERRORS["not_offered"].format(base=submission.base)
+    return errors | refused_picks(submission, visible, denylist)
+
+
+def refused_picks(
+    submission: Submission, visible: dict[Source, set[str]], denylist: Denylist
+) -> dict[str, str]:
+    errors: dict[str, str] = {}
     for field, source in PICKERS.items():
         refused = [
             item
@@ -128,8 +151,9 @@ def problems(
 
 
 def form_template(row: FormTemplate, base: Template, denylist: Denylist) -> Template:
-    """The template a form row stands for: the base's instructions, model and sources, its
-    tools minus the writes not ticked, and the form's name, owner, channels and scope."""
+    """The template a form row stands for: the base's instructions followed by the owner's, the
+    base's model and sources, its tools minus the writes not ticked, and the form's name, owner,
+    channels and scope. Started from scratch, its routing line is the owner's first sentence."""
     dropped = {tool for name, tools in CAPABILITIES.items() if name not in row.capabilities for tool in tools}
     tools = {url: tuple(tool for tool in names if tool not in dropped) for url, names in base.tools.items()}
     channels = (
@@ -144,9 +168,20 @@ def form_template(row: FormTemplate, base: Template, denylist: Denylist) -> Temp
         repos=frozenset(row.repos),
         channels=frozenset(row.scope_channels),
     )
+    instructions = base.instructions
+    if row.instructions:
+        added = prompts.text_prompt("coworkers/team-instructions").compile(instructions=row.instructions)
+        instructions = f"{instructions}\n\n{added.strip()}"
+    routing = (
+        FIRST_SENTENCE.split(" ".join(row.instructions.split()), maxsplit=1)[0]
+        if row.base == BLANK
+        else base.routing
+    )
     return replace(
         base,
         name=row.name,
+        instructions=instructions,
+        routing=routing,
         display_name=row.display_name,
         owner=row.owner,
         channels=channels,
@@ -204,6 +239,8 @@ def dialog(
     def options(values: list[str] | set[str]) -> list[dict[str, str]]:
         return [{"text": value, "value": value} for value in sorted(values)]
 
+    starts = [{"text": texts.BLANK_OPTION, "value": BLANK}, *options(set(bases) - {BLANK})]
+
     pickers = [
         element(field, type="select", multiselect=True, optional=True, options=options(visible[source]))
         for field, source in PICKERS.items()
@@ -219,9 +256,16 @@ def dialog(
         "submit_label": texts.SUBMIT,
         "state": state,
         "elements": [
-            element("base", type="select", options=options(list(bases))),
+            element("base", type="select", options=starts),
             element("name", type="text", max_length=limits.name_max_chars),
             element("display_name", type="text", max_length=limits.display_name_max_chars),
+            element(
+                "instructions",
+                type="textarea",
+                optional=True,
+                max_length=limits.instructions_max_chars,
+                placeholder=texts.INSTRUCTIONS_PLACEHOLDER,
+            ),
             *pickers,
             *checkboxes,
         ],
@@ -300,6 +344,11 @@ async def pause(services: Services, admin: Mattermost, user_id: str, username: s
     if coworker.owner != username and ADMIN_ROLE not in roles:
         return texts.NOT_OWNER.format(name=name, owner=coworker.owner)
     await registry.set_paused(name, words[0] == "pause")
+    template = next(
+        found for found in await all_templates(services.settings, services.sessions) if found.name == name
+    )
+    provisioner = await Provisioner.open(admin, registry, services.settings.evals.test_channel)
+    await provisioner.provision(template)  # swaps its instructions and tools (D-93)
     return (texts.PAUSED if words[0] == "pause" else texts.RESUMED).format(name=name)
 
 
@@ -334,8 +383,9 @@ async def submit(
     if errors:
         return {"errors": errors}
     row = await create(services, admin, submission, username, bases[submission.base])
+    origin = texts.FROM_SCRATCH if row.base == BLANK else texts.FROM_TEMPLATE.format(base=row.base)
     message = texts.CREATED.format(
-        name=row.name, display_name=row.display_name, base=row.base, scope=scope_summary(row)
+        name=row.name, display_name=row.display_name, origin=origin, scope=scope_summary(row)
     )
     post = {"channel_id": payload["channel_id"], "message": message}
     await admin.api("POST", "/posts/ephemeral", {"user_id": user_id, "post": post})
@@ -356,6 +406,7 @@ async def create(
         scope_channels=list(submission.scope_channels),
         repos=list(submission.repos),
         capabilities=list(submission.capabilities),
+        instructions=submission.instructions,
     )
     provisioner = await Provisioner.open(admin, services.registry(), services.settings.evals.test_channel)
     await provisioner.provision(form_template(row, base, services.settings.denylist))

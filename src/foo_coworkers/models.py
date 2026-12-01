@@ -222,8 +222,9 @@ class Coworker(Base):
 
 
 class FormTemplate(Base):
-    """A coworker a team made with the ``/coworker`` form (D-71, D-78): a base file template plus
-    the picks and the ticked capabilities. ``provision`` turns it into a template like the files
+    """A coworker a team made with the ``/coworker`` form (D-71, D-78, D-95): a base file template
+    (``blank`` to start from scratch) plus the picks, the ticked capabilities and the owner's
+    instructions. ``provision`` turns it into a template like the files
     in ``templates/``."""
 
     __tablename__ = "form_templates"
@@ -239,6 +240,7 @@ class FormTemplate(Base):
     scope_channels: Mapped[list[str]]  # Mattermost channels it may search
     repos: Mapped[list[str]]  # Gitea repos ("<owner>/<name>")
     capabilities: Mapped[list[str]]  # the writes ticked in the form (D-78), e.g. ["tickets"]
+    instructions: Mapped[str]  # the owner's own, added after the base's; "" for none (D-95)
     created_at: Mapped[datetime] = now_default()
 
 

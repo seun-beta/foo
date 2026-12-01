@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Build the Mattermost Agents plugin v2.9.0 with our patch: tool-call context (D-27), the
-# front door's HandOff tool (D-90) and input/output on the plugin's trace spans (D-92).
+# front door's HandOff tool (D-90), input/output on the plugin's trace spans (D-92) and
+# thread follow-ups without an @mention (D-94).
 #
 # The patch makes the plugin send the conversation's channel, team, bot and requester
 # to remote MCP servers in tool-call `_meta` (keys `com.mattermost/*`), so our servers
 # can enforce the channel-audience rule (D-18) in code.
 #
-# Output: .local/plugin-build/mattermost-plugin-agents-v2.9.0+foo.3-linux-amd64.tar.gz
+# Output: .local/plugin-build/mattermost-plugin-agents-v2.9.0+foo.4-linux-amd64.tar.gz
 # The bundle is the official signed release (webapp, assets, manifest) with only the
-# linux-amd64 server binary replaced and the version set to 2.9.0+foo.3. Semver ignores
+# linux-amd64 server binary replaced and the version set to 2.9.0+foo.4. Semver ignores
 # "+build" metadata, so Mattermost treats it as equal to the prepackaged 2.9.0 and does not
 # replace it on startup (verify after every Mattermost upgrade).
 #
@@ -18,7 +19,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TAG=v2.9.0
-VERSION=2.9.0+foo.3
+VERSION=2.9.0+foo.4
 OUT="$ROOT/.local/plugin-build"
 SRC="$OUT/src"
 REL="$OUT/release"

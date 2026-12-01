@@ -1,0 +1,25 @@
+# Blank starting point for /coworker (D-95): no bot of its own. The team writes what it is
+# for in the form; every tool is here so every capability can be ticked (all off by default).
+name: blank
+display_name: Blank
+owner: alex.haddad # Eng Developer Experience
+max_tool_turns: 8
+routing: A coworker a team set up.
+base_only: true
+
+channels:
+  access: block
+  names: [payroll, hr-cases, security-private, exec-private, team-exec-*] # the denylist (D-05)
+users:
+  access: all
+
+tools:
+  http://app:8790/knowledge/mcp: [search_knowledge, find_conflicts, get_document, who_owns, route_request, find_coworker]
+  http://app:8790/redmine/mcp: [create_ticket, update_ticket]
+  http://app:8790/bookstack/mcp: [update_page, create_page]
+  http://app:8790/gitea/mcp: [get_file, list_pull_requests, get_pull_request, open_pull_request, comment_on_pull_request]
+
+scope:
+  sources: [bookstack, redmine, gitea, mattermost]
+
+instructions_prompt: coworkers/blank

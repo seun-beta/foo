@@ -1,11 +1,11 @@
 ---
 name: mattermost-agents
-description: How to inspect, configure and build on the Mattermost Agents plugin (id mattermost-ai, our patched build 2.9.0+foo.3) in the Foo Corp Mattermost. Covers its REST endpoints, config shape, what remote MCP servers receive, tool approval, the slash command and dialog, telemetry, and known gaps. Use when creating or templating agents, registering MCP servers, configuring the LLM service, or debugging agent behaviour.
+description: How to inspect, configure and build on the Mattermost Agents plugin (id mattermost-ai, our patched build 2.9.0+foo.4) in the Foo Corp Mattermost. Covers its REST endpoints, config shape, what remote MCP servers receive, tool approval, the slash command and dialog, telemetry, and known gaps. Use when creating or templating agents, registering MCP servers, configuring the LLM service, or debugging agent behaviour.
 ---
 
 # Mattermost Agents plugin
 
-Plugin id `mattermost-ai`, **our patched build `2.9.0+foo.3`** (`plugin-patch/agents-v2.9.0-foo.patch`: sends the channel and trace context to MCP servers in `_meta`, D-27; the front door's `HandOff` tool, D-90; input and output on trace spans, D-92) on Mattermost 12.1.0 with an auto-applied **Entry** licence (behaves as Enterprise). Why we build on it: D-19, D-21. Go source: `git clone --depth 1 --branch v2.9.0 https://github.com/mattermost/mattermost-plugin-agents` (into a scratch dir); reading it answers most questions faster than the docs.
+Plugin id `mattermost-ai`, **our patched build `2.9.0+foo.4`** (`plugin-patch/agents-v2.9.0-foo.patch`: sends the channel and trace context to MCP servers in `_meta`, D-27; the front door's `HandOff` tool, D-90; input and output on trace spans, D-92; thread follow-ups without an @mention, D-94) on Mattermost 12.1.0 with an auto-applied **Entry** licence (behaves as Enterprise). Why we build on it: D-19, D-21. Go source: `git clone --depth 1 --branch v2.9.0 https://github.com/mattermost/mattermost-plugin-agents` (into a scratch dir); reading it answers most questions faster than the docs.
 
 ## What's configured
 - LLM service `OpenAI` (type `openai`, default model `gpt-5.4-nano`, Responses API), key `OPENAI_API_KEY` from `.env`.
@@ -35,7 +35,7 @@ Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... -
 ## Agents
 - `channelAccessLevel` (0 all, 1 allow selected, 2 block selected, 3 none) applies to channel mentions and to Accept/Reject (checked against the default bot); see the DM note below.
 - Agent bots have **no team**: `POST /teams/{team_id}/members` before adding one to a channel.
-- `activate_ai` can't make an agent trigger itself or another agent (`handleMessages` drops every agent-bot post first). Our patch's **`HandOff`** tool does it inside the plugin (D-90): offered only to the default bot; runs the target with `handleMentions` on an in-memory copy of the requester's post, same thread; refuses in DMs/groups and where `CheckUsageRestrictions` fails for the target. Follow-ups in a channel need an @mention. We have no scheduled coworkers (D-83).
+- `activate_ai` can't make an agent trigger itself or another agent (`handleMessages` drops every agent-bot post first). Our patch's **`HandOff`** tool does it inside the plugin (D-90): offered only to the default bot; runs the target with `handleMentions` on an in-memory copy of the requester's post, same thread; refuses in DMs/groups and where `CheckUsageRestrictions` fails for the target. Follow-ups (D-94, `conversations/thread_follow_up.go`): a channel-thread reply with no mention continues with the agent whose post is just before it, if that post answered the same person (`llm_requester_user_id`) and `CheckUsageRestrictions` passes; otherwise the upstream "you must @mention" ephemeral. We have no scheduled coworkers (D-83).
 - In the code, `handleDMs` checks only the user access level, not `channelAccessLevel`, so an allow-listed agent may accept DMs. Not verified live; the webapp may still hide it.
 - Admin `POST /users/{bot_id}/tokens` mints a working bot token even with user access tokens disabled (the citation listener uses this).
 - Triggers: DMs and the Agents pane; channel @mentions (tools only with `enableChannelMentionToolCalling`). **No scheduled or content triggers.**
@@ -69,7 +69,7 @@ Trigger a turn from a script: post as the user (`foo_api.py mm POST /posts ... -
 
 ## Installing a modified build
 - `PluginSettings.EnableUploads` can't be set over REST: `mmctl --local config set ... true`, `mmctl --local plugin add x.tar.gz --force`, set it back (`plugin-patch/install.sh` does this).
-- Mattermost ships Agents prepackaged; `2.9.0+foo.3` counts as equal and is kept. A higher prepackaged version in a future image would replace it.
+- Mattermost ships Agents prepackaged; `2.9.0+foo.4` counts as equal and is kept. A higher prepackaged version in a future image would replace it.
 - Bundle paths must be `./mattermost-ai/...` with no macOS xattrs (`COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata`). The build needs `server/manifest.go` (`build/manifest`, version from `plugin.json`).
 
 ## Known gaps (why we build things)

@@ -3,6 +3,7 @@ from foo_coworkers.coworkers import templates, texts
 from foo_coworkers.coworkers.form import (
     Submission,
     all_templates,
+    dialog,
     form_template,
     offered,
     problems,
@@ -15,7 +16,7 @@ from foo_coworkers.settings import get_settings
 SETTINGS = get_settings()
 BASES = {
     name: templates.load(SETTINGS.coworkers.templates_dir / f"{name}.yaml")
-    for name in ("service-desk", "it-helpdesk", "pr-helper")
+    for name in ("service-desk", "it-helpdesk", "pr-helper", "blank")
 }
 VISIBLE: dict[Source, set[str]] = {
     "bookstack": {"company-policies", "finance"},
@@ -109,6 +110,7 @@ def row(**changes: object) -> FormTemplate:
         "scope_channels": [],
         "repos": [],
         "capabilities": ["tickets"],
+        "instructions": "",
         **changes,
     }
     return FormTemplate(**values)
@@ -141,8 +143,45 @@ async def test_all_templates_adds_the_form_made_ones(sessions: Sessions) -> None
     names = [template.name for template in await all_templates(SETTINGS, sessions)]
     assert names[-1] == "finance-desk"
     files = {path.stem for path in SETTINGS.coworkers.templates_dir.glob("*.yaml")}
-    assert set(names[:-1]) == files - {"service-desk", "team-assistant"}  # base-only: no bot
+    assert set(names[:-1]) == files - {"service-desk", "team-assistant", "blank"}  # base-only: no bot
 
 
-def test_every_label_fits_mattermost_dialogs() -> None:
+def test_every_label_and_help_text_fits_mattermost_dialogs() -> None:
     assert all(len(label) <= texts.LABEL_MAX for label in texts.LABELS.values())
+    assert all(len(help_text) <= texts.HELP_MAX for help_text in texts.HELP.values())
+
+
+OWN = "Answers questions about the checkout service. Files bugs in eng when asked."
+
+
+def test_blank_needs_instructions_and_offers_every_write() -> None:
+    assert (
+        check(submission(base="blank", tickets=False))["instructions"]
+        == texts.ERRORS["instructions_required"]
+    )
+    assert check(submission(base="blank", instructions=OWN, pull_requests=True)) == {}
+    assert offered(BASES["blank"]) == ["tickets", "wiki_edits", "pull_requests"]
+    too_long = "x" * (SETTINGS.form.instructions_max_chars + 1)
+    assert "instructions" in check(submission(instructions=too_long))
+
+
+def test_owner_instructions_follow_the_base_and_blank_routes_by_the_first_sentence() -> None:
+    blank = form_template(row(base="blank", instructions=OWN), BASES["blank"], SETTINGS.denylist)
+    assert blank.instructions.startswith(BASES["blank"].instructions)  # the shared rules come first
+    assert blank.instructions.endswith(OWN)
+    assert blank.routing == "Answers questions about the checkout service."
+    desk = form_template(row(instructions=OWN), BASES["service-desk"], SETTINGS.denylist)
+    assert desk.instructions.startswith(BASES["service-desk"].instructions) and desk.instructions.endswith(
+        OWN
+    )
+    assert desk.routing == BASES["service-desk"].routing
+    plain = form_template(row(), BASES["service-desk"], SETTINGS.denylist)
+    assert plain.instructions == BASES["service-desk"].instructions
+
+
+def test_the_form_offers_blank_first_and_an_instructions_box() -> None:
+    form = dialog(url="u", state="s", bases=BASES, visible=VISIBLE, limits=SETTINGS.form)
+    elements = {element["name"]: element for element in form["elements"]}
+    assert elements["base"]["options"][0] == {"text": texts.BLANK_OPTION, "value": "blank"}
+    assert [option["value"] for option in elements["base"]["options"][1:]] == sorted(set(BASES) - {"blank"})
+    assert elements["instructions"]["type"] == "textarea"

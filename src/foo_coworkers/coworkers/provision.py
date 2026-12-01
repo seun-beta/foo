@@ -8,7 +8,10 @@ channel replies (D-60, D-66). Coworkers usable everywhere don't join every chann
 
 Every coworker allowed only in named channels also serves our eval channel
 (``settings.evals.test_channel``), so the agent evals reach each of them, and the front
-door's hand-off to them, in one channel of ours (D-90)."""
+door's hand-off to them, in one channel of ours (D-90).
+
+A paused coworker (D-84) is provisioned with no tools and instructions that only say it is
+paused, so it tells people instead of answering (D-93). Pause and resume re-provision it."""
 
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any
 
+from foo_coworkers import prompts
 from foo_coworkers.contracts import CoworkerConfig
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.coworkers.registry import DbCoworkerRegistry
@@ -68,15 +72,26 @@ def where(rule: AccessRule) -> str:
 
 
 def agent_body(
-    template: Template, *, service_id: str, channel_ids: list[str], user_ids: list[str], owner_id: str
+    template: Template,
+    *,
+    service_id: str,
+    channel_ids: list[str],
+    user_ids: list[str],
+    owner_id: str,
+    paused: bool,
 ) -> dict[str, Any]:
     """The plugin's AgentRequestFields (api/api_agents.go) for a template."""
+    instructions = (
+        prompts.text_prompt("coworkers/paused").compile(name=template.name, owner=template.owner).strip()
+        if paused
+        else template.instructions
+    )
     return {
         "username": template.name,
         "displayName": template.display_name,
         "serviceID": service_id,
         "model": template.model,
-        "customInstructions": template.instructions,
+        "customInstructions": instructions,
         "channelAccessLevel": ACCESS_LEVEL[template.channels.access],
         "channelIDs": channel_ids,
         "userAccessLevel": ACCESS_LEVEL[template.users.access],
@@ -91,7 +106,7 @@ def agent_body(
         "autoEnableNewMCPTools": False,
         "mcpDynamicToolLoading": False,
         "useServiceAccountAuth": False,  # tools run as the requesting user (D-17)
-        "disableTools": False,
+        "disableTools": paused,  # no tools at all, not even the plugin's own
         "enableVision": False,
         "maxToolTurns": template.max_tool_turns,
     }
@@ -127,6 +142,7 @@ class Provisioner:
             channel_ids=self._channel_ids(channels),
             user_ids=[await self.mm.user_id(username) for username in template.users.names],
             owner_id=await self.mm.user_id(template.owner),
+            paused=await self.registry.paused(template.name),
         )
         agents = await self.mm.plugin("GET", "/agents")
         existing = [agent for agent in agents if agent["name"] == template.name]

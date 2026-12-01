@@ -29,17 +29,19 @@ The plugin sets these from the conversation it is running, never from model outp
 
 Tests: `TestChatMessages`, `TestReplyRecorder`, and `TestToolResolveSpan` now checks input and output.
 
-Patch (`agents-v2.9.0-foo.patch`): about 420 lines added, about 125 of them tests. It's meant to go upstream as PRs (the context keys; the trace context and the title context; content on spans, opt-in; the hand-off).
+**Thread follow-ups (D-94):** in a channel thread, a reply that mentions no agent continues with the agent whose post is just before it, when that post answered the same person (its `llm_requester_user_id`) and the person passes the agent's user and channel lists (`continueThread`, `conversations/thread_follow_up.go`, called from `handleMessages` before auto-reply and the "@mention them" reminder). It runs `handleMentions` on a copy of the post with the mention added, like loop-in. Anyone else still needs the @mention. Test: `TestFollowUpAgentID`.
+
+Patch (`agents-v2.9.0-foo.patch`): about 480 lines added, about 155 of them tests. It's meant to go upstream as PRs (the context keys; the trace context and the title context; content on spans, opt-in; the hand-off).
 
 **Build and install** (from the project root):
 
 ```sh
-plugin-patch/build.sh     # clone v2.9.0, apply patch, test, build linux-amd64, repackage the official bundle (2.9.0+foo.3)
+plugin-patch/build.sh     # clone v2.9.0, apply patch, test, build linux-amd64, repackage the official bundle (2.9.0+foo.4)
 plugin-patch/install.sh   # mmctl local mode: uploads on → add → uploads off
 ```
 
 **Gotchas:**
-- Version `2.9.0+foo.3`: semver ignores `+build` when comparing, so Mattermost treats it as equal to the prepackaged 2.9.0 and keeps ours across restarts (verified). **A Mattermost upgrade that ships a newer Agents will replace it**, so rebuild the patch for the new version.
+- Version `2.9.0+foo.4`: semver ignores `+build` when comparing, so Mattermost treats it as equal to the prepackaged 2.9.0 and keeps ours across restarts (verified). **A Mattermost upgrade that ships a newer Agents will replace it**, so rebuild the patch for the new version.
 - `PluginSettings.EnableUploads` can't be changed through the REST API (403); `install.sh` uses `mmctl --local`.
 - Package with `COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata` and the official `./mattermost-ai/` layout, or Mattermost says "Unable to find manifest for extracted plugin".
 - Go: `GOTOOLCHAIN=auto` (Go ≥ 1.21) downloads the 1.26.x the plugin needs.

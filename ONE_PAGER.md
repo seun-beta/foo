@@ -6,7 +6,7 @@
 - **One front door, many team coworkers (D-77).** People remember one name; `@assistant` answers and acts, and names the team's coworker when one fits better (a suggestion, not a hidden hand-off). Starter agents: `@devops`, `@pr-helper`, `@incident-coordinator`, `@support-escalation`, `@it-helpdesk`.
 - **Teams choose what it can do, not only what it reads (D-78).** `/coworker` offers the writes its template allows (tickets, wiki edits, pull requests), each off until ticked. The platform is the product: most of 300 teams' coworkers are ones we never write.
 - **One write contract everywhere (D-79):** the Accept card shows the exact change; it runs with the asker's rights; the reply links the result; undo stays in the source (draft PRs a human merges, ticket journals, wiki revisions).
-- **Owners stay in control (D-84):** `/coworker pause <name>` stops every tool call at once.
+- **Owners stay in control (D-84):** `/coworker pause <name>` stops every tool call at once, and the bot then only says it's paused (D-93).
 - **What I'd measure:** time for a team to set up its first coworker; share of questions answered without a human; Accept/Reject ratio per coworker (already in the audit table); writes undone.
 - **Requirements come from the task, not the seed data.** The draft AI policy, stale runbooks and ownership arguments in the data are demo and eval material, not a spec.
 

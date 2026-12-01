@@ -55,8 +55,11 @@ def test_where_says_where_a_coworker_can_be_used() -> None:
 
 def test_agent_body_maps_template_to_plugin_fields() -> None:
     template = templates.load(TEMPLATES / "it-helpdesk.yaml")
-    body = agent_body(template, service_id="svc", channel_ids=["c4"], user_ids=[], owner_id="u-owner")
+    body = agent_body(
+        template, service_id="svc", channel_ids=["c4"], user_ids=[], owner_id="u-owner", paused=False
+    )
     assert body["username"] == "it-helpdesk"
+    assert (body["customInstructions"], body["disableTools"]) == (template.instructions, False)
     assert body["channelAccessLevel"] == 1  # allow selected
     assert body["channelIDs"] == ["c4"]
     assert body["userAccessLevel"] == 0
@@ -73,6 +76,7 @@ class FakeMattermost(Mattermost):
     def __init__(self) -> None:
         self.agents: list[dict[str, Any]] = []
         self.calls: list[tuple[str, str]] = []
+        self.agents_put: list[dict[str, Any]] = []
 
     async def api(self, method: str, path: str, body: Any = None) -> Any:
         if path == "/teams":
@@ -98,6 +102,7 @@ class FakeMattermost(Mattermost):
             self.agents.append(agent)
             return agent
         if method == "PUT" and path == "/agents/a1":
+            self.agents_put.append(body)
             return {**body, "id": "a1", "name": body["username"], "botUserID": "b1"}
         raise AssertionError((method, path))
 
@@ -120,3 +125,19 @@ async def test_provision_creates_then_updates_and_records_the_bot(sessions: Sess
         template.routing,
         "~help-it",
     )
+
+
+async def test_a_paused_coworker_only_says_it_is_paused(sessions: Sessions) -> None:
+    mm = FakeMattermost()
+    registry = DbCoworkerRegistry(sessions)
+    template = templates.load(TEMPLATES / "it-helpdesk.yaml")
+    await (await Provisioner.open(mm, registry, "coworker-demo")).provision(template)
+    await registry.set_paused("it-helpdesk", True)
+    await (await Provisioner.open(mm, registry, "coworker-demo")).provision(template)
+    body = mm.agents_put[-1]
+    assert body["disableTools"] is True
+    assert body["customInstructions"].endswith(
+        "\"@it-helpdesk is paused by its owner @luca.petrov, so it can't help right now. "
+        'Ask @luca.petrov or another coworker in the meantime."'
+    )
+    assert (await registry.by_name("it-helpdesk")).paused  # provisioning again keeps the pause

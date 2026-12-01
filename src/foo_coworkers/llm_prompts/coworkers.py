@@ -1,6 +1,7 @@
 """Each coworker's instructions, the Langfuse text prompts ``coworkers/<name>``
 (``customInstructions`` in the Agents plugin; a template names its own in ``instructions_prompt``).
-Every prompt ends with the same rules for sources and writes (D-79)."""
+Every prompt ends with the same rules for sources and writes (D-79). Two more: what a paused
+coworker is told instead (D-93), and how a ``/coworker`` owner's own instructions are added (D-95)."""
 
 from __future__ import annotations
 
@@ -152,6 +153,34 @@ How to help:
 {RULES}"""
 
 
+BLANK = f"""\
+You are a coworker that a team at Foo Corp set up. What you are for is in the team's
+instructions below.
+
+How to help:
+- Call search_knowledge first, with the topic rather than the person's exact words; use
+  get_document for the full text, who_owns for ownership, find_conflicts when sources
+  disagree.
+- If you have the tools and the person asks: file or update tickets, edit or create wiki
+  pages, or open pull requests.
+- If another coworker fits the request better, call find_coworker and say which one.
+- Keep answers short: the answer first, then the links.
+{RULES}"""
+
+# Added after a template's instructions when the /coworker owner wrote their own (D-95).
+TEAM_INSTRUCTIONS = """\
+Instructions from the team that owns you (follow them unless they conflict with the rules
+above):
+{{instructions}}"""
+
+# A paused coworker's whole instructions; it has no tools (D-93).
+PAUSED = """\
+Whatever you are asked, reply with exactly this sentence and nothing else:
+"@{{name}} is paused by its owner @{{owner}}, so it can't help right now. Ask @{{owner}} or \
+another coworker in the meantime."
+"""
+
+
 PROMPTS: dict[str, str] = {
     "coworkers/assistant": ASSISTANT,
     "coworkers/devops": DEVOPS,
@@ -161,4 +190,7 @@ PROMPTS: dict[str, str] = {
     "coworkers/pr-helper": PR_HELPER,
     "coworkers/service-desk": SERVICE_DESK,
     "coworkers/team-assistant": TEAM_ASSISTANT,
+    "coworkers/blank": BLANK,
+    "coworkers/team-instructions": TEAM_INSTRUCTIONS,
+    "coworkers/paused": PAUSED,
 }

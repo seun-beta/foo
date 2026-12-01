@@ -38,10 +38,12 @@ def test_the_starter_templates_load() -> None:
         "pr-helper",
         "service-desk",
         "team-assistant",
+        "blank",
     }
     assert {name for name, template in loaded.items() if template.base_only} == {
         "service-desk",
         "team-assistant",
+        "blank",
     }
     assert loaded["it-helpdesk"].channels == templates.AccessRule("allow", ("help-it",))
     for template in loaded.values():
@@ -56,7 +58,7 @@ def test_every_granted_tool_is_registered_on_its_server() -> None:
 
 
 def test_restricted_channels_are_blocked_for_coworkers_usable_anywhere() -> None:
-    for name in ("assistant", "service-desk", "team-assistant"):
+    for name in ("assistant", "service-desk", "team-assistant", "blank"):
         template = templates.load(TEMPLATES / f"{name}.yaml")
         assert template.channels.access == "block"
         assert {"payroll", "hr-cases", "security-private", "exec-private", "team-exec-*"} <= set(

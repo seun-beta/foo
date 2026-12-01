@@ -11,7 +11,7 @@ The task is in [TASK.md](TASK.md). The design, trade-offs and production changes
 - **One front door.** `@assistant` works in every channel (except restricted ones) and in DMs. People ask it anything; it answers, files and updates tickets, fixes wiki pages, and when a team's own coworker fits better, it says which one and where (D-77).
 - **Their own coworkers, made in a minute.** `/coworker` opens a form: start from a template, pick what it may read, and **tick what it may do** (tickets, wiki edits, pull requests). Every write is off until ticked (D-78).
 - **The same safe steps for every change** (D-79): an Accept card shows the exact change; it runs with the asker's rights; a repeat doesn't write twice; the reply links what changed; undo stays in the source system.
-- **Owners stay in control.** Every coworker has a named owner, who can stop it at once with `/coworker pause <name>` (D-84). Every tool call is audited.
+- **Owners stay in control.** Every coworker has a named owner, who can stop it at once with `/coworker pause <name>`; it then only says it's paused (D-84, D-93). Every tool call is audited.
 
 ### The coworkers in this build
 
@@ -151,13 +151,14 @@ uv run python -m foo_coworkers.knowledge who-owns billing --as ada.ali
 
 Type `/coworker` in any channel of the Foo Corp team. The form asks for:
 
-- **Start from:** a template (its instructions, model and the most it may do), e.g. *service-desk* or *team-assistant*;
+- **Start from:** *Blank* (you write what it does) or a template (its instructions, model and the most it may do), e.g. *service-desk* or *team-assistant*;
+- **Instructions:** what it's for and how it should help. Required for Blank (its first sentence is how `@assistant` knows when to hand over to it); for a template, added after its instructions. Our shared rules (cite sources, writes need Accept) always come first;
 - **Username** and **display name**;
 - **Where it can be used** (empty: DMs and every channel except restricted ones);
 - **What it reads:** wiki books, Redmine projects, channels, repositories. Empty means everything you can see. Only what you can see is listed; restricted items never appear and are refused if sent anyway;
 - **What it can do:** *File and update tickets*, *Edit wiki pages*, *Open pull requests*. Only the ones its template allows are offered, each off until ticked, and they act only inside what it reads.
 
-You become its owner and it works at once. No YAML is written: it's a row in our database (`coworkers.form_templates`: the template, your picks and ticks), so later `provision` runs keep it, and it can never do more than its template. The owner or a system admin stops it with `/coworker pause <name>` and restarts it with `/coworker resume <name>`. For now the form only creates (no edit or delete) and needs no admin approval (D-71, D-78). Restart the app afterwards so the citation check watches its replies.
+You become its owner and it works at once. No YAML is written: it's a row in our database (`coworkers.form_templates`: the template, your picks and ticks), so later `provision` runs keep it, and it can never do more than its template. The owner or a system admin stops it with `/coworker pause <name>` (from then on it only replies that it's paused, and who owns it) and restarts it with `/coworker resume <name>`. For now the form only creates (no edit or delete) and needs no admin approval (D-71, D-78, D-93, D-95). Restart the app afterwards so the citation check watches its replies.
 
 ### From a template file
 

@@ -38,6 +38,11 @@ class DbCoworkerRegistry:
         if found is None:
             raise KeyError(name)
 
+    async def paused(self, name: str) -> bool:
+        """False for a coworker not provisioned yet."""
+        async with self._sessions() as session:
+            return bool(await session.scalar(select(Coworker.paused).where(Coworker.name == name)))
+
     async def bot_user_ids(self) -> list[str]:
         async with self._sessions() as session:
             return list(await session.scalars(select(Coworker.bot_user_id).order_by(Coworker.name)))

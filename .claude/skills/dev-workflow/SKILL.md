@@ -72,7 +72,8 @@ uv run python -m evals.demo                                    # from the host
 ## Coworkers
 - `templates/<name>.yaml`, file name = agent username. Instructions are the Langfuse prompt `coworkers/<name>`. Tool grants are keyed by the server's base URL (`http://app:8790/knowledge/mcp`). Channel names (globs allowed) must exist. The LLM is `settings.coworkers.service`/`.model` unless the template sets `model:` (D-86). `routing:` is the line `find_coworker` shows; `base_only: true` makes it a `/coworker` starting point with no agent.
 - `/coworker`-made coworkers live in `coworkers.form_templates` (picks + ticked `capabilities`) and are provisioned with the file templates; their tools are the base's minus the writes not ticked (`form.CAPABILITIES`).
-- `/coworker pause|resume <name>` (owner or system admin) sets `coworkers.coworkers.paused`; `provision` keeps it.
+- `/coworker pause|resume <name>` (owner or system admin) sets `coworkers.coworkers.paused` and re-provisions: paused = `disableTools` + the `coworkers/paused` prompt as its whole instructions (D-93); `provision` reads the flag, so it keeps it.
+- `/coworker` from **Blank** (`templates/blank.yaml`, `base_only`, every tool) needs the owner's instructions; any form coworker's instructions are its base's + `coworkers/team-instructions` + the owner's text (`form_templates.instructions`), and a Blank one's routing is the owner's first sentence (D-95). Dialog limits: label 24, help text 150, textarea 3000 characters (`texts.LABEL_MAX`, `HELP_MAX`).
 - `provision` needs foo-db and the plugin's LLM service `OpenAI` (see `mattermost-agents`). Re-run it after changing instructions.
 
 ## Langfuse: prompts, traces, evals

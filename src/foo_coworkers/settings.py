@@ -105,6 +105,7 @@ class FormSettings(Section):
     team: str = "foo"
     name_max_chars: int = 22  # Mattermost's limit for a (bot) username
     display_name_max_chars: int = 64
+    instructions_max_chars: int = 3000  # Mattermost's limit for a dialog textarea
     command_token: str  # secret, written to .env by `setup command`
 
 

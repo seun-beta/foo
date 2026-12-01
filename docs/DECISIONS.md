@@ -1,13 +1,13 @@
 # Design decisions
 
 Status: **Accepted** (agreed with the user) · **Proposed** (recommended, not yet confirmed) · **Superseded by D-NN**.
-IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's trade-off is in `docs/TRADEOFFS.md` (the T-NN listed in its row there). Verification details are in git history. Entries are grouped by layer; a new one takes the next free number (D-92), goes in its section and gets a row in both tables.
+IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's trade-off is in `docs/TRADEOFFS.md` (the T-NN listed in its row there). Verification details are in git history. Entries are grouped by layer; a new one takes the next free number (D-96), goes in its section and gets a row in both tables.
 
 ## At a glance
 
 | Layer | What it is | Who builds it | Decisions |
 |---|---|---|---|
-| 1. Coworkers in Mattermost | one front door that hands off to team coworkers, approve/reject, `/coworker` with capabilities, pause | Agents plugin + our patch, templates, provisioner, form | D-03, D-15, D-19, D-42, D-71, D-77, D-78, D-84, D-85, D-90 |
+| 1. Coworkers in Mattermost | one front door that hands off to team coworkers, approve/reject, `/coworker` with capabilities, pause | Agents plugin + our patch, templates, provisioner, form | D-03, D-15, D-19, D-42, D-71, D-77, D-78, D-84, D-85, D-90, D-93, D-94, D-95 |
 | 2. Agent runtime | LLM tool loop, traces | Agents plugin + our patch (channel and trace context in `_meta`, input and output on spans) | D-19, D-27, D-73, D-92 |
 | 3. Tools | four MCP servers (knowledge, Redmine, Gitea, BookStack); every call through the guard | us | D-04, D-06, D-16 to D-18, D-35 to D-37, D-79 to D-82 |
 | 4. Knowledge | connectors, hybrid index, ACLs, ownership, ranking, conflicts, sync | us (modelled on Glean) | D-07 to D-14, D-30 to D-34, D-45 to D-49, D-55 to D-58, D-88 |
@@ -85,7 +85,7 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-68 | Compose services, no published port; two URLs per system | Proposed |
 | D-69 | Flower for Celery | Proposed |
 | D-70 | Every secret in one `.env` | Accepted |
-| D-71 | `/coworker` slash command and form | Proposed; amended by D-78 |
+| D-71 | `/coworker` slash command and form | Proposed; amended by D-78, D-95 |
 | D-72 | Links in a thread's scheduled report count as given | Superseded by D-83 |
 | D-73 | One Langfuse trace per turn | Proposed; amended by D-92 |
 | D-74 | Evals as Langfuse experiments | Proposed |
@@ -98,15 +98,18 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 | D-81 | Redmine `update_ticket` | Proposed |
 | D-82 | BookStack page edits: rights checked by us, admin token | Proposed |
 | D-83 | No scheduled coworkers | Proposed |
-| D-84 | Owner pause | Proposed |
+| D-84 | Owner pause | Proposed; amended by D-93 |
 | D-85 | Starter agents and form-only base templates | Proposed |
 | D-86 | LLM model in settings; a template may override it | Proposed |
 | D-87 | Render links in replies; the citation check is the safety net | Proposed |
 | D-88 | Chunks carry where an item lives; the search tool tells the model how to query | Proposed |
 | D-89 | The rubric judge is Jev, not the coworkers' model family | Accepted |
-| D-90 | The front door hands an action to the team coworker, in the same thread | Accepted |
+| D-90 | The front door hands an action to the team coworker, in the same thread | Accepted; amended by D-94 |
 | D-91 | In channels the requester decides what is shared (replaces the audience rule) | Accepted |
 | D-92 | Plugin spans carry input and output | Proposed |
+| D-93 | A paused coworker says it is paused | Accepted |
+| D-94 | A thread reply right after a coworker's answer to you continues with it | Accepted |
+| D-95 | `/coworker` from Blank with your own instructions, or a template plus yours | Accepted |
 
 ---
 
@@ -262,13 +265,19 @@ IDs are stable (skills, notes and `DESIGN.md` refer to them). Each decision's tr
 
 **D-83 No scheduled coworkers.** The user's call: nothing acts on its own; stale content is something people ask `@assistant` about (search results carry the staleness flag). The scheduler, its Celery task, `schedule:` and `CallContext.scheduled` are gone. *Production:* Glean-style independent agents (their own scoped identity, an allowlist of background writes, an inbox for blocked runs).
 
-**D-84 Owner pause.** `/coworker pause|resume <name>` (owner or admin) sets `paused` on the registry row; the guard refuses every call from a paused coworker. Glean's emergency stop.
+**D-84 Owner pause.** `/coworker pause|resume <name>` (owner or admin) sets `paused` on the registry row; the guard refuses every call from a paused coworker. Glean's emergency stop. *Amended by D-93:* it also says it is paused.
 
 **D-85 Starter agents.** Files: `assistant`, `devops`, `it-helpdesk`, `incident-coordinator`, `support-escalation`, `pr-helper`; plus `service-desk` and `team-assistant` with `base_only: true` (not provisioned, only offered in `/coworker`). Department desks are made with the form, not shipped.
 
 **D-86 Model in settings, override per template.** `settings.coworkers.service` and `.model` (`gpt-5.6-terra` since 2026-12-01, the user's choice: close to gpt-5.5 on tool use at $2/$12 per 1M tokens against $5/$30; was `gpt-5.4-mini`) are every coworker's LLM; a template names its own `model` only when it has a reason (none does now; `@devops` had `gpt-5.4-mini` while the default was nano, for writing whole files into pull requests). One place to switch models (also per environment), and cost against quality is a per-coworker choice. Form coworkers take their template's model.
 
-**D-90 Hand-off from the front door (user, 2026-12-01).** `@assistant` no longer only names the right coworker: a built-in `HandOff(coworker, request)` tool in our plugin patch (`conversations/hand_off.go`), offered only to the plugin's default bot, runs the target's turn in the same thread. The turn runs on an in-memory copy of the requester's own post (the plugin's "loop in" trick), so the requester stays the author and the requester of every tool call: Accept/Share, per-user permissions and our guard (requester + the target's scope) are unchanged, and nothing is posted as them. It hands off only where the target is allowed: the requester must pass the target's user list and the target its channel list (`CheckUsageRestrictions`); in a DM or group message, or anywhere else, `@assistant` says why and where to ask. Straight away, no confirmation (the hand-off writes nothing). Follow-ups go back to `@assistant`: in a channel you @mention the coworker to continue. The target's turn is its own trace. Every allow-listed coworker also serves our `#coworker-demo` (`provision`), so the agent evals and the demo reach them there; `#coworker-demo-closed` is served only by the front door (the refusal case). Known limit: a `HandOff` call in the follow-up after an Accept is not offered (that context is rebuilt without it).
+**D-93 A paused coworker says it is paused (user, 2026-12-01).** Pausing (D-84) only refused tool calls, so a paused bot still answered from the model's general knowledge and said nothing about the pause until it tried a tool. Now `pause` and `resume` re-provision the agent: paused, it gets `disableTools: true` (not even the plugin's own tools) and instructions that are only the Langfuse prompt `coworkers/paused` ("@devops is paused by its owner @marco.jansen, so it can't help right now. Ask @marco.jansen or another coworker in the meantime."); resume restores the template. `provision` reads the pause from the registry, so `setup coworkers` keeps it. The guard still refuses every call and `find_coworker` still skips it. Over a plugin patch with a `paused` flag and a fixed reply (no LLM call, deterministic, but more Go, an API field and tests to carry): this needs no plugin change. Gave up: one small LLM call per message to a paused bot, and the wording comes from the model (with no tools it can't reach any data).
+
+**D-94 Follow-ups without an @mention (user, 2026-12-01).** In a channel thread, a reply that mentions no agent used to get the plugin's ephemeral "To respond to an agent you must @mention them". Our patch (`conversations/thread_follow_up.go`, plugin `2.9.0+foo.4`) now continues with the agent when the post just before the reply is that agent's answer **to the same person** (its `llm_requester_user_id`) and the person still passes the agent's user and channel lists; it runs `handleMentions` on a copy of the post with the mention added (the plugin's own loop-in trick, as auto-reply and HandOff use). Anyone else, or a reply after someone else's post, still needs the @mention and still gets the reminder. After a hand-off, the follow-up goes to the coworker that posted last, normally the team coworker (lifts D-90's "@mention it to continue"). Over "anyone replying after the bot" (the user's call): a "thanks" from a colleague doesn't wake the bot. Over the plugin's channel auto-reply: that needs an Enterprise Advanced licence and answers every post in the channel. Test: `TestFollowUpAgentID` (table-driven).
+
+**D-95 `/coworker` from Blank or a template, with your own instructions (user, 2026-12-01).** "Start from" lists **Blank: write your own instructions** first, then the file templates. A new **Instructions** box (up to 3000 characters) is required for Blank and optional for a template. The owner's text is added *after* the base's instructions under the Langfuse prompt `coworkers/team-instructions` ("follow them unless they conflict with the rules above"), so the shared sources-and-writes rules (D-79) stay first and win. Blank is a `base_only` template (`templates/blank.yaml`, prompt `coworkers/blank`): every read tool and every write tool, so every capability can be ticked (all off until ticked, D-78). A Blank coworker's `routing` line (what `find_coworker` shows the front door) is the first sentence of the owner's instructions; a template keeps its own. Stored in `coworkers.form_templates.instructions`. Over listing other teams' form-made coworkers as starting points: not now (copying another team's coworker would copy its instructions but not its picks). Gave up: instructions nobody reviews; the guard, scope, Accept and the rules still bind them. *Production:* review or admin approval for owner-written instructions, edit and delete.
+
+**D-90 Hand-off from the front door (user, 2026-12-01).** `@assistant` no longer only names the right coworker: a built-in `HandOff(coworker, request)` tool in our plugin patch (`conversations/hand_off.go`), offered only to the plugin's default bot, runs the target's turn in the same thread. The turn runs on an in-memory copy of the requester's own post (the plugin's "loop in" trick), so the requester stays the author and the requester of every tool call: Accept/Share, per-user permissions and our guard (requester + the target's scope) are unchanged, and nothing is posted as them. It hands off only where the target is allowed: the requester must pass the target's user list and the target its channel list (`CheckUsageRestrictions`); in a DM or group message, or anywhere else, `@assistant` says why and where to ask. Straight away, no confirmation (the hand-off writes nothing). Follow-ups: the requester's next reply goes to the coworker that answered last (D-94); anyone else @mentions it. The target's turn is its own trace. Every allow-listed coworker also serves our `#coworker-demo` (`provision`), so the agent evals and the demo reach them there; `#coworker-demo-closed` is served only by the front door (the refusal case). Known limit: a `HandOff` call in the follow-up after an Accept is not offered (that context is rebuilt without it).
 
 ## Observability and evals
 

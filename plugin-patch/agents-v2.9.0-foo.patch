@@ -413,10 +413,22 @@ index 0000000..f6daf9e
 +	}
 +}
 diff --git a/conversations/handle_messages.go b/conversations/handle_messages.go
-index 882a163..bebd8c6 100644
+index 882a163..c15c93b 100644
 --- a/conversations/handle_messages.go
 +++ b/conversations/handle_messages.go
-@@ -328,6 +328,7 @@ func (c *Conversations) handleMentionViaConversation(
+@@ -227,6 +227,11 @@ func (c *Conversations) handleMessages(ctx context.Context, post *model.Post) er
+ 		return c.handleDMs(ctx, bot, channel, postingUser, post)
+ 	}
+ 
++	// A thread reply right after an agent's reply to this person continues with that agent.
++	if continued, err := c.continueThread(ctx, post, postingUser, channel); continued || err != nil {
++		return err
++	}
++
+ 	// Per-channel auto-reply handles the no-mention fall-through, and the two
+ 	// features work in tandem. When auto-reply declines for a normal reason
+ 	// (root_posts mode skipping a thread reply, missing license, stale bot),
+@@ -328,6 +333,7 @@ func (c *Conversations) handleMentionViaConversation(
  		extraOpts...,
  	)
  	progress.Advance(responseProgressLoadingConversation)
@@ -424,7 +436,7 @@ index 882a163..bebd8c6 100644
  
  	toolsDisabled := applyToolAvailability(llmContext, false, allowToolsInChannel)
  	if channelToolsAutoRunEverywhereOnly {
-@@ -363,7 +364,7 @@ func (c *Conversations) handleMentionViaConversation(
+@@ -363,7 +369,7 @@ func (c *Conversations) handleMentionViaConversation(
  		c.applyBotChannelAutoEverywhereToolFilter(llmContext)
  	}
  
@@ -433,7 +445,7 @@ index 882a163..bebd8c6 100644
  	defer runSpan.End()
  
  	threadData, threadErr := mmapi.GetThreadData(c.mmClient, responsePost.RootId)
-@@ -415,8 +416,10 @@ func (c *Conversations) handleMentionViaConversation(
+@@ -415,8 +421,10 @@ func (c *Conversations) handleMentionViaConversation(
  	}
  
  	if convResult.IsNew {
@@ -444,7 +456,7 @@ index 882a163..bebd8c6 100644
  				convResult.Conversation.ID,
  				bot.LLM(),
  				post.Message,
-@@ -474,6 +477,7 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
+@@ -474,6 +482,7 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
  		extraOpts...,
  	)
  	progress.Advance(responseProgressLoadingConversation)
@@ -452,7 +464,7 @@ index 882a163..bebd8c6 100644
  	ensureDMWebSearchTracking(llmContext)
  
  	convResult, err := c.createOrGetDMConversation(auth.SessionIDFromContext(ctx), bot.GetMMBot().UserId, postingUser, channel, post, llmContext)
-@@ -485,7 +489,7 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
+@@ -485,7 +494,7 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
  		return fmt.Errorf("failed to attach conversation to response placeholder: %w", updateErr)
  	}
  
@@ -461,7 +473,7 @@ index 882a163..bebd8c6 100644
  	defer runSpan.End()
  
  	progress.Advance(responseProgressPreparingRequest)
-@@ -503,8 +507,9 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
+@@ -503,8 +512,9 @@ func (c *Conversations) handleDMViaConversation(ctx context.Context, bot *bots.B
  	}
  
  	if convResult.IsNew {
@@ -472,7 +484,7 @@ index 882a163..bebd8c6 100644
  				c.mmClient.LogError("Failed to generate title", "error", titleErr.Error())
  			}
  		}()
-@@ -531,8 +536,9 @@ func ensureDMWebSearchTracking(llmContext *llm.Context) {
+@@ -531,8 +541,9 @@ func ensureDMWebSearchTracking(llmContext *llm.Context) {
  // startAgentRunSpan anchors this run's trace to the initiating user turn ID so
  // cross-node resumes can reproduce the same TraceID, and links to the previous
  // user turn (if any) so Tempo renders a clickable jump from this trace back to
@@ -484,7 +496,7 @@ index 882a163..bebd8c6 100644
  	ctx = telemetry.WithTurnID(ctx, userTurnID)
  	runOpts := []trace.SpanStartOption{trace.WithNewRoot()}
  	if prev, prevErr := c.convService.GetPreviousUserTurn(convID, userTurnID); prevErr == nil && prev != nil {
-@@ -540,7 +546,9 @@ func (c *Conversations) startAgentRunSpan(ctx context.Context, convID, userTurnI
+@@ -540,7 +551,9 @@ func (c *Conversations) startAgentRunSpan(ctx context.Context, convID, userTurnI
  			SpanContext: telemetry.SpanContextForTurn(prev.ID),
  		}))
  	}
@@ -495,6 +507,99 @@ index 882a163..bebd8c6 100644
  }
  
  // cloneWithAgentMention clones post and rewrites its message to lead with the
+diff --git a/conversations/thread_follow_up.go b/conversations/thread_follow_up.go
+new file mode 100644
+index 0000000..56af014
+--- /dev/null
++++ b/conversations/thread_follow_up.go
+@@ -0,0 +1,46 @@
++// Copyright (c) 2023-present Mattermost, Inc. All Rights Reserved.
++// See LICENSE.txt for license information.
++
++package conversations
++
++import (
++	"context"
++	"fmt"
++
++	"github.com/mattermost/mattermost-plugin-agents/v2/streaming"
++	"github.com/mattermost/mattermost/server/public/model"
++)
++
++// continueThread answers a thread reply that mentions no agent when the post just before it
++// is an agent's reply to the same person: that agent continues, as if it had been mentioned.
++// Anyone else in the thread still has to @mention it. Reports whether it took the post.
++func (c *Conversations) continueThread(ctx context.Context, post *model.Post, postingUser *model.User, channel *model.Channel) (bool, error) {
++	if post.RootId == "" || channel.Type == model.ChannelTypeDirect || channel.Type == model.ChannelTypeGroup {
++		return false, nil
++	}
++	prev, err := c.findPreviousThreadPost(post)
++	if err != nil {
++		return false, fmt.Errorf("unable to load thread for a follow-up: %w", err)
++	}
++	bot := c.bots.GetBotByID(followUpAgentID(post, prev))
++	if bot == nil {
++		return false, nil
++	}
++	if c.bots.CheckUsageRestrictions(ctx, postingUser.Id, bot, channel) != nil {
++		return false, nil
++	}
++	return true, c.handleMentions(ctx, bot, cloneWithAgentMention(post, bot.GetMMBot().Username), postingUser, channel)
++}
++
++// followUpAgentID is the author of prev when prev is an agent's reply to the author of post,
++// otherwise "".
++func followUpAgentID(post, prev *model.Post) string {
++	if prev == nil {
++		return ""
++	}
++	requester, _ := prev.GetProp(streaming.LLMRequesterUserIDProp).(string)
++	if requester == "" || requester != post.UserId {
++		return ""
++	}
++	return prev.UserId
++}
+diff --git a/conversations/thread_follow_up_internal_test.go b/conversations/thread_follow_up_internal_test.go
+new file mode 100644
+index 0000000..dd10ac6
+--- /dev/null
++++ b/conversations/thread_follow_up_internal_test.go
+@@ -0,0 +1,35 @@
++// Copyright (c) 2023-present Mattermost, Inc. All Rights Reserved.
++// See LICENSE.txt for license information.
++
++package conversations
++
++import (
++	"testing"
++
++	"github.com/mattermost/mattermost-plugin-agents/v2/streaming"
++	"github.com/mattermost/mattermost/server/public/model"
++	"github.com/stretchr/testify/assert"
++)
++
++func TestFollowUpAgentID(t *testing.T) {
++	agentReply := func(requester string) *model.Post {
++		reply := &model.Post{UserId: "bot"}
++		reply.AddProp(streaming.LLMRequesterUserIDProp, requester)
++		return reply
++	}
++	tests := []struct {
++		name string
++		prev *model.Post
++		want string
++	}{
++		{"the agent's reply to this person", agentReply("lee"), "bot"},
++		{"the agent's reply to someone else", agentReply("casey"), ""},
++		{"a person's post", &model.Post{UserId: "casey"}, ""},
++		{"first reply in the thread", nil, ""},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			assert.Equal(t, tt.want, followUpAgentID(&model.Post{UserId: "lee", RootId: "root"}, tt.prev))
++		})
++	}
++}
 diff --git a/llm/tools.go b/llm/tools.go
 index e43b8c9..f1d011e 100644
 --- a/llm/tools.go

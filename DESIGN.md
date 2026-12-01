@@ -22,7 +22,7 @@ A **front door** and **team coworkers** (D-77, D-85), modelled on Glean's Assist
 
 - `@assistant`, in every channel except restricted ones: answers anything (policies, ownership, where things are, with conflicts and stale sources shown), files and updates tickets, fixes wiki pages, and names the team coworker that fits better;
 - starter agents: `@devops` (repositories, draft pull requests, eng tickets, runbooks), `@pr-helper` (the review queue), `@incident-coordinator` (incident ticket and postmortem draft), `@support-escalation` (customer problem → eng bug, as the support agent) and `@it-helpdesk` (the IT desk in `#help-it`);
-- **`/coworker`**: any team makes its own from a starting template (Service desk, Team assistant, ...) and **ticks what it may do** (tickets, wiki edits, pull requests; each off until ticked, D-78); the owner can pause it at once (D-84).
+- **`/coworker`**: any team makes its own **from Blank with its own instructions** or from a starting template (Service desk, Team assistant, ...) and **ticks what it may do** (tickets, wiki edits, pull requests; each off until ticked, D-78); the owner can pause it at once (D-84).
 
 Behind them:
 
@@ -114,7 +114,7 @@ sequenceDiagram
 
 **An item is used only if the coworker's scope and the requester both allow it; in a channel the requester decides what is shared (D-04, D-17, D-91, T-91).** This stops the "confused deputy" (asking a bot for what you can't see). We first also required everyone in the channel to be able to read an item (the audience rule, D-18); that made repo work impossible in team channels, so the plugin's Share / Keep private step now leaves that choice to the requester.
 
-**The front door hands actions to team coworkers (D-90, T-90).** `@assistant` answers questions itself and, for an action a team coworker does (a pull request, an incident, a service-desk request), calls `HandOff`: a tool our plugin patch adds. The coworker answers in the same thread as the person who asked, with its own tools and scope, only where that person may use it and it is allowed.
+**The front door hands actions to team coworkers (D-90, T-90).** `@assistant` answers questions itself and, for an action a team coworker does (a pull request, an incident, a service-desk request), calls `HandOff`: a tool our plugin patch adds. The coworker answers in the same thread as the person who asked, with its own tools and scope, only where that person may use it and it is allowed. That person then keeps talking to it without an @mention: a thread reply straight after a coworker's answer to you goes to that coworker; anyone else still @mentions it (D-94, T-94).
 
 **An admin-owned denylist on top of source permissions (D-05, D-37, T-14, T-37).** The draft policy's channels are on by default; we recommend extras (the confidential People Ops book, Redmine `security` and `people` projects). It's applied at indexing, in every tool result, and calls from a denylisted channel are refused outright. It's one list (`DENYLIST` in [settings.py](src/foo_coworkers/settings.py)) because the policy has no owner yet: whoever ends up owning it gets a switch, not a code change.
 
@@ -132,7 +132,7 @@ sequenceDiagram
 
 **No scheduled coworkers (D-83, T-83).** Nothing acts on its own: no unattended writes, and less code (an earlier weekly stale-runbook report and its scheduler are gone). Stale content is something you ask `@assistant` about; search results carry the staleness flag. Glean-style independent agents (their own scoped identity, an allowlist of background writes) are a production item.
 
-**Owners can stop a coworker at once (D-84, T-84).** `/coworker pause <name>` (owner or admin) sets a flag the guard checks on every call; `resume` lifts it.
+**Owners can stop a coworker at once (D-84, T-84).** `/coworker pause <name>` (owner or admin) sets a flag the guard checks on every call, and re-provisions the agent with no tools and instructions that only say it's paused and who owns it (D-93); `resume` lifts both.
 
 **One async app plus Celery, on standard frameworks (D-63, D-64, T-63, T-64).** Our services first ran as seven hand-started processes with plain synchronous code and a Postgres event queue. They now run as one FastAPI app (fastmcp servers mounted, webhooks as routes, listeners in its lifespan; dependencies through `Depends`) and a Celery worker on Redis with beat for the sync schedules, over SQLAlchemy 2 models that are also the schema. Gained: one thing to deploy, familiar building blocks, retries and scheduling from Celery. Gave up: more dependencies and a Redis container, harder-to-read async code, and the queue is no longer a table we can query and replay with SQL.
 
@@ -166,7 +166,7 @@ The full list, with "revisit when" for each, is [docs/TRADEOFFS.md](docs/TRADEOF
 | Chose | Gained | Gave up |
 |---|---|---|
 | The Agents plugin over our own bot (T-01) | most of layers 1–2 for free | control of the loop; approval per tool, not per coworker; no schedules |
-| Carrying a plugin patch (T-26, T-90) | scope enforced in code; the hand-off | a fork to rebuild on every plugin release |
+| Carrying a plugin patch (T-26, T-90, T-94) | scope enforced in code; the hand-off; follow-ups without an @mention | a fork to rebuild on every plugin release |
 | Our own index over live search (T-05) | recall, conflicts and staleness, our ranking | a copy of everyone's data; freshness and ACLs can drift between syncs (live check covers citations) |
 | Admin impersonation to act as the user (T-12) | real per-user permissions today, no OAuth setup in four systems | the admin keys are the most valuable secret in the system |
 | Trusting the plugin's unsigned user header plus a shared secret (T-25) | works now, zero setup | anyone with the secret and network access can claim any user |
