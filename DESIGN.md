@@ -155,7 +155,7 @@ sequenceDiagram
 | Citation check after posting (pre-post hook) | no second patch; catches made-up links | a reader may see the bad link before the flag | upstream the patch with a hook |
 | Classify only pre-filter hits | ~10% of content needs a model call | injections without the trigger words go unclassified; a call fails if the classifier is down | a red-team set to measure recall |
 | One FastAPI app + Celery on Redis (several processes) | one thing to deploy; retries and schedules from Celery | Redis to run; a crash takes all tools down; the queue isn't SQL-queryable | a part needs its own scaling |
-| Prompts and eval datasets in Langfuse (git) | edit without a deploy; runs compared side by side | Langfuse is a hard dependency; prompts skip code review; datasets aren't in git | evals gate CI: export to git |
+| Prompts and eval cases edited in Langfuse, seeded from git | edit without a deploy; runs compared side by side | Langfuse is a hard dependency; edits there skip code review until copied back | several environments: promote by label, export in CI |
 | No scheduled coworkers | no unattended writes; less code | proactive work (reports, triage, nudges) | independent agents with their own identity |
 
 ## 7. What I'd do differently in production
@@ -178,7 +178,7 @@ sequenceDiagram
 - Opt-in channel indexing once the AI policy has an owner.
 
 **Quality and safety**
-- Eval datasets exported to git and gating CI; a human-labelled set to calibrate the LLM judge, then run it on sampled production traces.
+- Evals gating CI; a human-labelled set to calibrate the LLM judge, then run it on sampled production traces.
 - A red-team set for injection through chat, wiki and tickets; an outage path for the classifier.
 - Retention rules for indexed chat and traces, agreed with Legal.
 

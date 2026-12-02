@@ -20,6 +20,6 @@ Mattermost 12.1.0 + Agents 2.9.0 (patched, `plugin-patch/`) · Gitea 1.27.3 · R
 - **Reuse over build:** check whether the tools or their ecosystem already do it before writing code.
 - **Checks only at the end:** ruff, mypy and pytest once, when the work is done.
 - Every secret goes in the one gitignored `.env` (names in `.env.example`); caches and builds in `.local/` (gitignored). Never commit either.
-- The seeded services are the customer's systems: don't modify their data unless the task needs it. `docker compose -p takehome down -v` + `scripts/bootstrap.sh` is fine without asking. Ask before wiping Langfuse's volumes: the eval datasets live only there.
+- The seeded services are the customer's systems: don't modify their data unless the task needs it. `docker compose -p takehome down -v` + `scripts/bootstrap.sh` is fine without asking. Langfuse can be wiped too: bootstrap re-seeds prompts, eval datasets and the judge from git (copy edits made in Langfuse back first).
 - Record a design decision and its trade-off in `DESIGN.md` (§4 and §6) when it's made; agree it with the user first.
 - When you learn a reusable procedure or gotcha, add it to the relevant skill.

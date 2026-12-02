@@ -58,7 +58,7 @@ uv run python -m foo_coworkers.knowledge search "vpn after macos update" --as le
 ```sh
 uv run ruff format . && uv run ruff check . && uv run mypy
 uv run pytest -q              # needs the stack and Langfuse up; the knowledge tests run a real crawl
-uv run python -m evals run    # eval datasets in Langfuse; --live chats with the real agents
+uv run python -m evals run    # one Langfuse experiment per dataset; --live chats with the real agents
 ```
 
 | Path | What |
@@ -72,4 +72,4 @@ uv run python -m evals run    # eval datasets in Langfuse; --live chats with the
 | [settings.py](src/foo_coworkers/settings.py), [models.py](src/foo_coworkers/models.py) | every setting (and the restricted-resources `DENYLIST`); every table |
 | [templates/](templates/) · [plugin-patch/](plugin-patch/) · [evals/](evals/) | coworker templates · the Agents plugin patch · eval runner and demo |
 
-The eval datasets and the judge live in our Langfuse instance and aren't exported to git, so `evals run` needs them recreated on a fresh Langfuse (see DESIGN §7).
+Bootstrap loads the eval cases ([evals/datasets.json](evals/datasets.json)) and the rubric judge ([evals/judge.json](evals/judge.json)) into Langfuse; the judge needs `JEV_API_KEY` in `.env` and is left out without it.

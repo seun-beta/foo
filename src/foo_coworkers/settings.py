@@ -126,6 +126,8 @@ class PromptsSettings(Section):
 
 
 class EvalsSettings(Section):
+    datasets_file: Path = ROOT / "evals" / "datasets.json"  # loaded into Langfuse by `setup evals`
+    judge_file: Path = ROOT / "evals" / "judge.json"
     chat_poll_seconds: int = 3
     chat_timeout_seconds: int = 180
     chat_stable_polls: int = 3  # a thread has settled when no reply changed for this many polls
@@ -231,6 +233,12 @@ class Settings(BaseSettings):
     langfuse_url: str = "http://localhost:3001"
     langfuse_public_key: str
     langfuse_secret_key: str
+    # Langfuse's first-start admin and project: `setup evals` logs in as it to add the judge's
+    # TypeSafe connection, which the public API can't create.
+    langfuse_admin_email: str = Field(validation_alias="LANGFUSE_INIT_USER_EMAIL")
+    langfuse_admin_password: str = Field(validation_alias="LANGFUSE_INIT_USER_PASSWORD")
+    langfuse_project_id: str = Field(validation_alias="LANGFUSE_INIT_PROJECT_ID")
+    jev_api_key: str = Field(default="", validation_alias="JEV_API_KEY")  # the eval judge; optional
 
     app: AppSettings = AppSettings()
     knowledge: KnowledgeSettings = KnowledgeSettings()

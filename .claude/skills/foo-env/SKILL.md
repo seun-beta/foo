@@ -19,7 +19,7 @@ Admins' password: `Foo-Admin-2026!` (`FOO_ADMIN_PASSWORD` in `.env`). Every empl
 ## Commands
 ```sh
 docker compose -p takehome up -d --wait      # start (first start restores ./seed)
-docker compose -p takehome down -v && scripts/bootstrap.sh   # FULL RESET to ./seed; fine without asking. Ask before wiping Langfuse's volumes.
+docker compose -p takehome down -v && scripts/bootstrap.sh   # FULL RESET to ./seed; fine without asking
 for u in 8065/api/v4/system/ping 3000/api/healthz 6875/login 3080/; do
   echo "$u $(curl -s -o /dev/null -w '%{http_code}' http://localhost:$u)"; done   # health
 ```
@@ -31,7 +31,7 @@ Helpers in `.claude/skills/foo-env/scripts/` (stdlib Python, run from the projec
 `scripts/bootstrap.sh` does everything, idempotently: secrets from `.env.example`, Langfuse and the company systems, a BookStack admin token (`scripts/bookstack_token.sh`, through the web UI: BookStack has no token API), the Redmine admin API key (the seed has none: it's inserted into Redmine's `tokens` table), the patched plugin, `setup command`, our services (`setup plugin` sets the LLM service and `AllowedUntrustedInternalConnections`), and the first full crawl.
 
 ## Gotchas
-- Start Langfuse (`docker compose -f docker-compose.langfuse.yml up -d --wait`) **before** the stack: `setup` reads and seeds prompts there and exits with `ConnectError` otherwise. If Langfuse's volumes are lost, so are the eval datasets and judge: recreate them (see `dev-workflow`).
+- Start Langfuse (`docker compose -f docker-compose.langfuse.yml up -d --wait`) **before** the stack: `setup` reads and seeds prompts there and exits with `ConnectError` otherwise. A wiped Langfuse is rebuilt by bootstrap (prompts, eval datasets, judge).
 - Mattermost bot accounts and personal access tokens are **disabled**; the Agents plugin doesn't need them.
 - The Mattermost image has no shell or curl; `docker exec takehome-mattermost-1 mmctl --local ...` works (full admin) and `docker cp` works. It's `linux/amd64` only (Rosetta), healthy ~30 s after start.
 - Pagination: Mattermost `?page=&per_page=200` (0-based); Gitea `?page=&limit=50` (1-based); BookStack `?count=&offset=`; Redmine `?limit=100&offset=`. Redmine hides closed issues unless `status_id=*`.

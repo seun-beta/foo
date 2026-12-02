@@ -1,6 +1,7 @@
 """Set the stack up, idempotently: ``python -m foo_coworkers.setup <step> ...`` runs the steps in order.
 
 prompts           seed the LLM prompts a fresh Langfuse lacks
+evals             load the eval datasets and the judge into Langfuse (run on the host)
 db                create foo-db's schemas and tables
 plugin            the Agents plugin's LLM service, MCP and telemetry; Mattermost may call the app
 reset-db          drop and re-create them (full dev mode)
@@ -20,10 +21,11 @@ from typing import Any
 
 from foo_coworkers import db
 from foo_coworkers.settings import get_settings
-from foo_coworkers.setup import command, coworkers, mcp, plugin, prompts, webhooks
+from foo_coworkers.setup import command, coworkers, evals, mcp, plugin, prompts, webhooks
 
 STEPS: dict[str, Callable[[], Coroutine[Any, Any, None]]] = {
     "prompts": prompts.seed,
+    "evals": evals.load,
     "db": lambda: db.run("create"),
     "reset-db": lambda: db.run("reset"),
     "plugin": plugin.configure,

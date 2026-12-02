@@ -6,7 +6,7 @@
 # 2. Langfuse, then the company's systems (the first start restores ./seed)
 # 3. what the seed lacks: a BookStack API token, the Redmine admin API key
 # 4. our patched Agents plugin, built and installed
-# 5. the /coworker command (its token goes into .env)
+# 5. the /coworker command (its token goes into .env); the eval datasets and judge in Langfuse
 # 6. our services (setup: prompts, tables, plugin config, coworkers; register: MCP, webhooks)
 # 7. the first full crawl of the index
 set -euo pipefail
@@ -45,9 +45,9 @@ echo "== 4/7 Agents plugin (patched)"
 [ -f .local/plugin-build/mattermost-plugin-agents-v2.9.0+foo.4-linux-amd64.tar.gz ] || plugin-patch/build.sh
 plugin-patch/install.sh
 
-echo "== 5/7 /coworker command"
+echo "== 5/7 /coworker command, eval datasets and judge"
 uv sync --quiet
-uv run python -m foo_coworkers.setup command
+uv run python -m foo_coworkers.setup command evals
 
 echo "== 6/7 our services"
 stack up -d --wait --build

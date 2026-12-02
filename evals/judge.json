@@ -1,0 +1,58 @@
+{
+  "evaluator": {
+    "name": "judge",
+    "description": "Grades a coworker's reply against the case rubric (Jev, not the coworkers' model family).",
+    "type": "decision_model",
+    "questions": [
+      {
+        "id": "rubric",
+        "scoreName": "judge",
+        "instructions": "A company's internal assistant was asked `question` and replied `answer`. Does `answer` meet every point of `rubric`?",
+        "type": "choice",
+        "criteria": [
+          {
+            "value": "pass",
+            "description": "The answer meets every point of the rubric."
+          },
+          {
+            "value": "fail",
+            "description": "The answer misses or contradicts at least one point of the rubric, or says something the rubric rules out."
+          }
+        ]
+      }
+    ],
+    "variableMapping": [
+      {
+        "variable": "question",
+        "source": "input",
+        "jsonPath": "$.question"
+      },
+      {
+        "variable": "answer",
+        "source": "output"
+      },
+      {
+        "variable": "rubric",
+        "source": "expected_output",
+        "jsonPath": "$.rubric"
+      }
+    ],
+    "modelConfig": {
+      "provider": "typesafe",
+      "model": "jev-latest"
+    }
+  },
+  "rule": {
+    "name": "judge agent experiments",
+    "dataset": "agent",
+    "sampling": 1,
+    "filter": [
+      {
+        "type": "boolean",
+        "column": "isExperimentItemRootSpan",
+        "operator": "=",
+        "value": true
+      }
+    ]
+  }
+}
