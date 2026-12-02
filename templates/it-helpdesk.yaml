@@ -1,5 +1,5 @@
-# IT Helpdesk (D-22, D-85): the IT service desk in #help-it. Answers in the channel with what
-# the person asking may see; they choose what is shared (D-91).
+# IT Helpdesk: the IT service desk in #help-it. Answers in the channel with what
+# the person asking may see; they choose what is shared.
 name: it-helpdesk
 display_name: IT Helpdesk
 owner: luca.petrov # IT Helpdesk EMEA

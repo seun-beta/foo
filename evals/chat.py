@@ -14,7 +14,7 @@ from foo_coworkers.settings import get_settings
 
 async def ask(user: str, question: str, channel: str) -> dict[str, Any]:
     """Ask the front door in one of our channels, as ``user``, and wait for the thread to
-    settle: its reply and any coworker it handed the request to (D-90). Every write a bot
+    settle: its reply and any coworker it handed the request to. Every write a bot
     proposes is rejected, so no customer data changes; the thread is deleted afterwards."""
     settings = get_settings()
     admin = await Mattermost.login_admin(settings)

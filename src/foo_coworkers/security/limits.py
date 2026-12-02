@@ -1,4 +1,4 @@
-"""Rate limits and budgets on tool calls (D-59): per requesting user and per coworker, per
+"""Rate limits and budgets on tool calls: per requesting user and per coworker, per
 clock minute and per UTC day. Counters live in foo-db's ``security.call_counts``, so every
 process shares them."""
 

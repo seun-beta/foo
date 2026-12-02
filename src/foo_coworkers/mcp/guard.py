@@ -1,18 +1,18 @@
 """The checks every tool call on our MCP servers goes through.
 
-1. Trusted context (D-17, D-27): shared secret, ``X-Mattermost-UserID`` and the
+1. Trusted context: shared secret, ``X-Mattermost-UserID`` and the
    ``com.mattermost/*`` keys in ``_meta``. Missing or inconsistent → refuse.
-2. The coworker, from ``bot_user_id`` through the registry (D-04). Unknown or paused (D-84) → refuse.
-3. Rate limits and budgets for the requester and the coworker (D-59).
-4. The conversation's own channel must not be on the denylist (D-05).
-5. Results: what the requester may read (the index and the live checks apply their rights,
-   D-17), inside the coworker's scope and not on the denylist; then screened for prompt
-   injection and sensitive data (D-61, D-62), and their links recorded for the citation check
-   (D-60). In a channel the requester decides what the channel sees: the plugin holds every
-   result for their Share / Keep private before the bot replies (D-91, replacing D-18).
-6. One audit row per call (D-15): ok, refused or error.
+2. The coworker, from ``bot_user_id`` through the registry. Unknown or paused → refuse.
+3. Rate limits and budgets for the requester and the coworker.
+4. The conversation's own channel must not be on the denylist.
+5. Results: what the requester may read (the index and the live checks apply their rights),
+   inside the coworker's scope and not on the denylist; then screened for prompt
+   injection and sensitive data, and their links recorded for the citation check. In a
+   channel the requester decides what the channel sees: the plugin holds every result
+   for their Share / Keep private before the bot replies.
+6. One audit row per call: ok, refused or error.
 
-Each call with a trusted context is one ``tool`` span in the turn's Langfuse trace (D-73):
+Each call with a trusted context is one ``tool`` span in the turn's Langfuse trace:
 the arguments, the exact text the model got back, and refusals as warnings. Arguments are
 added only after the channel check, so nothing asked in a restricted channel is traced.
 """
@@ -82,7 +82,7 @@ class SecurityChecks:
 @dataclass
 class Call:
     """One tool call in progress. Tools set ``detail`` and ``doc_ids`` for the audit row.
-    ``links`` are the links returned to the requester, for the citation check (D-60): the
+    ``links`` are the links returned to the requester, for the citation check: the
     guard adds every result it lets through; a tool adds links it makes itself.
     ``output`` is what the tool returns to the model, set with ``reply``."""
 
@@ -172,7 +172,7 @@ class Guard:
 
         Hits outside the coworker's scope or on the denylist should never come back from
         the index; they are dropped here too and logged. A hit the screen flags keeps its
-        citation, with its title and text replaced by a note (D-61, D-62)."""
+        citation, with its title and text replaced by a note."""
         shown: list[SearchHit] = []
         dropped: list[str] = []
         with tracing.span("filter-scope", as_type="guardrail", input=[hit.doc_id for hit in hits]) as span:
@@ -192,7 +192,7 @@ class Guard:
         return screened
 
     async def visible_claims(self, call: Call, claims: list[OwnerClaim]) -> list[OwnerClaim]:
-        """Each claim with its evidence screened like search results (D-61, D-62). The graph
+        """Each claim with its evidence screened like search results. The graph
         already left out evidence the requester can't read."""
         everything = tuple(item for claim in claims for item in claim.evidence)
         screened = iter(await self._security.screen.evidence(everything))

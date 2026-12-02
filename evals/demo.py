@@ -49,8 +49,8 @@ class Question:
 
 @dataclass(frozen=True)
 class HandOff:
-    """The front door hands an action to the team coworker that does it, in the same thread
-    (D-90). Writes the coworker proposes are rejected, and the thread is deleted after."""
+    """The front door hands an action to the team coworker that does it, in the same thread.
+    Writes the coworker proposes are rejected, and the thread is deleted after."""
 
     title: str
     user: str

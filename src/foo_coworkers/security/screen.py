@@ -1,5 +1,5 @@
-"""Screening of retrieved text before it goes back to the model: prompt injection (D-61) and
-sensitive data that no ACL marks (D-62).
+"""Screening of retrieved text before it goes back to the model: prompt injection and
+sensitive data that no ACL marks.
 
 Three steps, cheapest first:
 
@@ -9,7 +9,7 @@ Three steps, cheapest first:
 2. **Pre-filter** (``needs_review``): words that hint at either problem (AI, instructions,
    passwords, salary, health, ...). Only texts that match go to the classifier.
 3. **Classifier** (``Classifier``): a small OpenAI model with the Langfuse chat prompt
-   ``security/classifier`` (D-75), one call per distinct text and classifier version, cached
+   ``security/classifier``, one call per distinct text and classifier version, cached
    in ``security.classifications``.
 
 A flagged result keeps its ``doc_id`` and citation link; its title and text are replaced by

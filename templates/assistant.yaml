@@ -1,19 +1,19 @@
-# The front door (D-77): in every channel and DM, answers anything, files and updates
+# The front door: in every channel and DM, answers anything, files and updates
 # tickets, edits wiki pages, and points to a team's coworker when one fits better.
 # Fields: see src/foo_coworkers/coworkers/templates.py.
 name: assistant
 display_name: Assistant
-owner: alex.haddad # Eng Developer Experience: the platform team owns the front door (D-15)
+owner: alex.haddad # Eng Developer Experience: the platform team owns the front door
 max_tool_turns: 8
 routing: Anything else, anywhere. Questions about policies, ownership and where things are, plus filing tickets and fixing wiki pages.
 
 channels:
   access: block
-  names: [payroll, hr-cases, security-private, exec-private, team-exec-*] # the denylist (D-05)
+  names: [payroll, hr-cases, security-private, exec-private, team-exec-*] # the denylist
 users:
   access: all
 
-# MCP tool grants: server URL -> tools. Writes ask the requester to Accept (D-06, D-79).
+# MCP tool grants: server URL -> tools. Writes ask the requester to Accept.
 tools:
   http://app:8790/knowledge/mcp: [search_knowledge, find_conflicts, get_document, who_owns, route_request, find_coworker]
   http://app:8790/redmine/mcp: [create_ticket, update_ticket]
@@ -23,5 +23,5 @@ tools:
 scope:
   sources: [bookstack, redmine, gitea, mattermost]
 
-# The agent's instructions (customInstructions): this Langfuse prompt (D-75).
+# The agent's instructions (customInstructions): this Langfuse prompt.
 instructions_prompt: coworkers/assistant

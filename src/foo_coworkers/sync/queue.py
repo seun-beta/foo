@@ -1,4 +1,4 @@
-"""Hand work to Celery (D-64) by task name: one ``sync_item`` task per changed item, or a
+"""Hand work to Celery by task name: one ``sync_item`` task per changed item, or a
 Mattermost catch-up."""
 
 from __future__ import annotations

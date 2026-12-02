@@ -1,7 +1,7 @@
-"""The foo-bookstack MCP server (D-82): edit and create wiki pages. BookStack's API can't act as
+"""The foo-bookstack MCP server: edit and create wiki pages. BookStack's API can't act as
 a user, so the requester's right is checked here with the rule the connector mirrors for
 reads (``BookStack.can``) and the write is made with the admin token; who asked is in the
-audit row and the reply. Both tools are ``ask`` (D-06) and run once per write key (D-35, D-79).
+audit row and the reply. Both tools are ``ask`` and run once per write key.
 ``update_page`` is a find and replace that must match exactly once, so the Accept card shows
 exactly what changes. Mounted in the app at ``/bookstack/mcp``.
 """
@@ -39,7 +39,7 @@ class Wiki:
     """BookStack's API with the admin token."""
 
     def __init__(self, client: httpx.AsyncClient, url: str, settings: McpSettings) -> None:
-        self.url = url  # what people open: links are built from it (D-68)
+        self.url = url  # what people open: links are built from it
         self._client = client
         self._settings = settings
 

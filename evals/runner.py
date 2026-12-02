@@ -1,8 +1,8 @@
-"""Eval runner (D-24, D-74): one Langfuse experiment per dataset (``knowledge``, ``ownership``,
+"""Eval runner: one Langfuse experiment per dataset (``knowledge``, ``ownership``,
 ``agent``). The cases live only in Langfuse. Each task runs the system on an item's ``input``; the
 check compares the result with ``expected_output`` as a boolean ``pass`` score. Langfuse's ``judge``
-evaluator (Jev, D-89) grades agent threads against their rubric (its score arrives after the run).
-Agent cases ask the front door in one of our channels, so they also check its hand-offs (D-90).
+evaluator (Jev) grades agent threads against their rubric (its score arrives after the run).
+Agent cases ask the front door in one of our channels, so they also check its hand-offs.
 
 The SDK runs the experiment on its own loop in a worker thread, while our database session belongs
 to the CLI's loop, so each task sends its coroutine back to that loop (``Experiments.on_loop``).

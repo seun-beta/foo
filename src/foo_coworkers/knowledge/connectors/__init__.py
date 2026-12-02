@@ -1,4 +1,4 @@
-"""One connector per source system (D-11)."""
+"""One connector per source system."""
 
 from __future__ import annotations
 

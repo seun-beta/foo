@@ -1,4 +1,4 @@
-"""Hybrid search with ranking signals, conflicts and live access checks (D-07, D-14).
+"""Hybrid search with ranking signals, conflicts and live access checks.
 
 Search: the top chunks by Postgres full-text rank and by vector distance, both
 already filtered by scope and the requester's principals, are fused with reciprocal
@@ -9,14 +9,14 @@ rank fusion (RRF), then reweighted per document:
 Relevance dominates: each signal moves the score by at most about 10%, enough to
 order similarly relevant items but never to bury the one that answers the question.
 A stale or disputed item stays visible with its flags, so the coworker can show the
-conflict instead of silently picking (D-14). Near-duplicates (seven "SaaS review: new
+conflict instead of silently picking. Near-duplicates (seven "SaaS review: new
 tool for <region> team" tickets) take at most two places, so the canonical page can
-surface (D-46). The remaining candidates are checked live in their source,
-concurrently and best first, until ``limit`` pass (D-07); an item the source no longer has, or that is now
+surface. The remaining candidates are checked live in their source,
+concurrently and best first, until ``limit`` pass; an item the source no longer has, or that is now
 restricted, leaves the index.
 
 Conflicts: chat threads disputing an item, wiki runbooks that disagree with their
-repo's docs (D-47), and evidence naming more than one owning team.
+repo's docs, and evidence naming more than one owning team.
 """
 
 from __future__ import annotations
@@ -325,7 +325,7 @@ class PgKnowledgeIndex:
         self, topic: str, service: str, ctx: CallContext, scope: Scope
     ) -> Conflict | None:
         """The wiki ``Runbook: <service>`` against the service repo's runbook and
-        credentials docs, using only what the requester can read (D-47)."""
+        credentials docs, using only what the requester can read."""
         docs = await self._runbook_docs(service, await self._filter(ctx, scope))
         page = next((doc for doc in docs if doc.source == "bookstack"), None)
         if page is None:

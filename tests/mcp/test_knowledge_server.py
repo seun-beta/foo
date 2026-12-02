@@ -119,7 +119,7 @@ async def test_refuses_in_a_denylisted_channel(env: Env) -> None:
     assert env.audit.entries[0].outcome == "refused"
 
 
-# --- Scope (D-04) and denylist (D-05) --------------------------------------------------
+# --- Scope and denylist --------------------------------------------------
 
 
 async def test_passes_the_coworkers_scope_and_drops_hits_outside_it(env: Env) -> None:
@@ -141,7 +141,7 @@ async def test_drops_denylisted_hits_even_inside_scope(env: Env) -> None:
     assert ids(await search(env, index, meta())) == ["public-doc"]
 
 
-# --- Channels: the requester's rights, they choose what is shared (D-91) --------------
+# --- Channels: the requester's rights, they choose what is shared --------------
 
 
 async def test_a_channel_gets_what_the_requester_may_read(env: Env) -> None:
@@ -261,7 +261,7 @@ async def test_route_request_never_routes_to_a_stale_team(env: Env) -> None:
     assert env.audit.entries[-1].detail == "ownership unclear"
 
 
-# --- Audit (D-15) ----------------------------------------------------------------------
+# --- Audit ----------------------------------------------------------------------
 
 
 async def test_audits_each_successful_call(env: Env) -> None:
@@ -281,7 +281,7 @@ async def test_audits_errors(env: Env) -> None:
     assert env.audit.entries[0].outcome == "error"
 
 
-# --- Routing (D-77) and pause (D-84) ---------------------------------------------------
+# --- Routing and pause ---------------------------------------------------
 
 DESK = replace(
     COWORKER,

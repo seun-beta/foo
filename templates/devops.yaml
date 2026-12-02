@@ -1,4 +1,4 @@
-# DevOps (D-85): engineering coworker; reads repos, opens draft PRs, files and updates
+# DevOps: engineering coworker; reads repos, opens draft PRs, files and updates
 # eng tickets, fixes wiki runbooks. Every write runs as the requester and asks to Accept.
 name: devops
 display_name: DevOps

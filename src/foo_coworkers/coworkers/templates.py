@@ -1,9 +1,9 @@
-"""Coworker templates: one YAML file per coworker in ``templates/`` (D-15, D-85).
+"""Coworker templates: one YAML file per coworker in ``templates/``.
 
 A template holds everything needed to create the agent in the Agents plugin (name,
 model, tool grants, channel and user access, and ``instructions_prompt``: the
-Langfuse prompt holding its instructions, D-75) plus what only our code uses: the accountable
-owner, the scope (contracts.Scope) and the ``routing`` line ``find_coworker`` shows (D-77).
+Langfuse prompt holding its instructions) plus what only our code uses: the accountable
+owner, the scope (contracts.Scope) and the ``routing`` line ``find_coworker`` shows.
 A ``base_only`` template is not provisioned: it is only a starting point in ``/coworker``.
 """
 
@@ -39,15 +39,15 @@ class Template:
     display_name: str
     owner: str
     service: str  # LLM service name in the Agents plugin: settings.coworkers.service
-    model: str  # the template's own ``model``, else settings.coworkers.model (D-86)
+    model: str  # the template's own ``model``, else settings.coworkers.model
     max_tool_turns: int
     instructions: str
     channels: AccessRule
     users: AccessRule
     tools: dict[str, tuple[str, ...]]  # plugin MCP server base URL -> tool names
     scope: Scope
-    routing: str  # when to send someone to this coworker (D-77)
-    base_only: bool = False  # only a starting point in /coworker, no bot of its own (D-85)
+    routing: str  # when to send someone to this coworker
+    base_only: bool = False  # only a starting point in /coworker, no bot of its own
 
 
 def load_all(directory: Path) -> list[Template]:

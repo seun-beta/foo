@@ -1,4 +1,4 @@
-"""Everything a process opens once and shares (D-64): settings, the database engine and
+"""Everything a process opens once and shares: settings, the database engine and
 sessions, the admin clients, the embedding model, the Mattermost directory and the
 content classifier. The app opens one in its lifespan; each Celery worker process opens
 one on its first task. Per-call objects (the guard, the knowledge index over a session)

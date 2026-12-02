@@ -55,7 +55,7 @@ extend-immutable-calls = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# Prompt text: a line break inside a paragraph would change what the model reads (D-75).
+# Prompt text: a line break inside a paragraph would change what the model reads.
 "src/foo_coworkers/llm_prompts/*" = ["E501"]
 
 [tool.ruff.lint.mccabe]

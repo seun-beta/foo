@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
-# --- Principals and visibility (D-12) -------------------------------------------------
+# --- Principals and visibility -------------------------------------------------
 
 Principal = str
 """Who an item is visible to. One of:
@@ -35,7 +35,7 @@ ChannelType = Literal["D", "G", "P", "O"]
 EvidenceKind = Literal["codeowners", "catalog", "readme", "assignee", "chat"]
 
 
-# --- Who is asking, and where (D-17, D-27) ---------------------------------------------
+# --- Who is asking, and where ---------------------------------------------
 
 MCP_SECRET_HEADER = "x-foo-mcp-key"
 USER_ID_HEADER = "x-mattermost-userid"
@@ -82,7 +82,7 @@ def _meta_values(meta: Mapping[str, Any] | None) -> dict[str, str]:
 class CallContext:
     """The requester and the conversation for one tool call.
 
-    Built with ``from_request`` from what the patched Agents plugin sends (D-17).
+    Built with ``from_request`` from what the patched Agents plugin sends.
     """
 
     user_id: str
@@ -122,7 +122,7 @@ class CallContext:
         )
 
 
-# --- What a coworker may use (D-04) ----------------------------------------------------
+# --- What a coworker may use ----------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -154,15 +154,15 @@ class Scope:
 class CoworkerConfig:
     name: str  # also the agent's bot username, e.g. "it-helpdesk"
     bot_user_id: str
-    owner: str  # username of the accountable human (D-15)
+    owner: str  # username of the accountable human
     scope: Scope
     display_name: str
-    routing: str  # when to send someone to it (D-77)
+    routing: str  # when to send someone to it
     where: str  # where it can be used, for people: "anywhere", "~help-it", ...
-    paused: bool = False  # set by its owner or an admin; the guard refuses every call (D-84)
+    paused: bool = False  # set by its owner or an admin; the guard refuses every call
 
 
-# --- What the knowledge layer returns (D-07, D-13, D-14) -------------------------------
+# --- What the knowledge layer returns -------------------------------
 
 
 @dataclass(frozen=True)
@@ -194,7 +194,7 @@ class Evidence:
     kind: EvidenceKind
     url: str
     detail: str
-    visibility: Visibility  # who may read this evidence (D-12)
+    visibility: Visibility  # who may read this evidence
     stale: bool = False
 
 

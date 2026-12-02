@@ -1,5 +1,5 @@
 """Patterns for credentials written out in text: the screen withholds results that contain
-one (D-62) and the trace mask redacts them before anything reaches Langfuse (D-73).
+one and the trace mask redacts them before anything reaches Langfuse.
 No imports from the rest of the package, so both can use it."""
 
 from __future__ import annotations

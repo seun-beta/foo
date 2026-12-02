@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Create a BookStack API token for the admin user via the web UI (BookStack has no
 # API/CLI to mint tokens) and write it into the project's .env as FOO_BOOKSTACK_TOKEN_ID /
-# FOO_BOOKSTACK_TOKEN_SECRET (replacing old values; the file stays chmod 600, D-70).
-# STATE-CHANGING: adds a token row. Needed after a `docker compose down -v` reset.
+# FOO_BOOKSTACK_TOKEN_SECRET (replacing old values; the file stays chmod 600).
+# Adds a token row; scripts/bootstrap.sh runs it when .env has no working token.
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
-NAME="${1:-claude-dev}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+NAME="${1:-foo-coworkers}"
 J="$(mktemp)"; trap 'rm -f "$J"' EXIT
 B=http://localhost:6875
 csrf() { grep -o 'name="_token" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"//'; }

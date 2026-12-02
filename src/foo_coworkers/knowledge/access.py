@@ -1,4 +1,4 @@
-"""Who can read what (D-12): a user holds ``public``, ``user:<username>`` and every
+"""Who can read what: a user holds ``public``, ``user:<username>`` and every
 principal the identity crawl recorded for them (the memberships table)."""
 
 from __future__ import annotations

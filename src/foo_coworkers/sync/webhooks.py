@@ -1,4 +1,4 @@
-"""What each source's webhook says, turned into events (D-08, D-09): verify the
+"""What each source's webhook says, turned into events: verify the
 signature or shared secret, then name the changed item. Events never carry content:
 the worker fetches the item's current state.
 

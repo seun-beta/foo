@@ -1,7 +1,7 @@
 """Create our eval channels, create or update every coworker's agent (the file templates and
 the ones made with /coworker), then make the front door the plugin's default bot
-(``settings.coworkers.default_bot``: the one with HandOff, D-90) and let the plugin render the
-links in replies (D-87)."""
+(``settings.coworkers.default_bot``: the one with HandOff) and let the plugin render the
+links in replies."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ async def provision() -> None:
         await engine.dispose()
     default = settings.coworkers.default_bot
     # allowUnsafeLinks is "Render AI-generated links": off, every link in a reply is plain text.
-    # The citation listener flags links the tools didn't return (D-60, D-87).
+    # The citation listener flags links the tools didn't return.
     plugin = {"defaultBotName": default, "allowUnsafeLinks": True}
     async with await plugin_client() as client:
         await update_config(client, lambda config: {**config, **plugin})

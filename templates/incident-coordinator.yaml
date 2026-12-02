@@ -1,4 +1,4 @@
-# Incident Coordinator (D-85): in #incidents; opens and updates the incident ticket,
+# Incident Coordinator: in #incidents; opens and updates the incident ticket,
 # names the owning team, drafts the postmortem page.
 name: incident-coordinator
 display_name: Incident Coordinator

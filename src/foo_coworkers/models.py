@@ -1,5 +1,5 @@
-"""Every table in foo-db (D-29), as SQLAlchemy models. The models are the schema
-(D-64): ``python -m foo_coworkers.setup db`` makes them.
+"""Every table in foo-db, as SQLAlchemy models. The models are the schema
+: ``python -m foo_coworkers.setup db`` makes them.
 
 Schemas: ``knowledge`` (the index, ACLs, ownership, crawl runs), ``audit`` (tool calls,
 write keys), ``coworkers`` (the registry, form-made coworkers), ``sync`` (the Mattermost
@@ -57,7 +57,7 @@ def now_default() -> Any:
 
 class Document(Base):
     """One indexed item: a BookStack page, a Redmine issue, a Gitea file or pull request,
-    a Mattermost thread. ``visibility`` holds principals (D-12), never users."""
+    a Mattermost thread. ``visibility`` holds principals, never users."""
 
     __tablename__ = "documents"
     __table_args__ = (
@@ -212,17 +212,17 @@ class Coworker(Base):
     name: Mapped[str] = mapped_column(primary_key=True)  # also the agent's bot username
     agent_id: Mapped[str] = mapped_column(unique=True)  # Agents plugin agent id
     bot_user_id: Mapped[str] = mapped_column(unique=True)  # Mattermost user id of the bot
-    owner: Mapped[str]  # username of the accountable human (D-15)
+    owner: Mapped[str]  # username of the accountable human
     scope: Mapped[dict[str, Any]]  # contracts.Scope as lists
     display_name: Mapped[str]
-    routing: Mapped[str]  # when to send someone to it (D-77)
+    routing: Mapped[str]  # when to send someone to it
     where: Mapped[str]  # where it can be used, for people
-    paused: Mapped[bool] = mapped_column(default=False)  # kept when provision runs again (D-84)
+    paused: Mapped[bool] = mapped_column(default=False)  # kept when provision runs again
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
 class FormTemplate(Base):
-    """A coworker a team made with the ``/coworker`` form (D-71, D-78, D-95): a base file template
+    """A coworker a team made with the ``/coworker`` form: a base file template
     (``blank`` to start from scratch) plus the picks, the ticked capabilities and the owner's
     instructions. ``provision`` turns it into a template like the files
     in ``templates/``."""
@@ -233,14 +233,14 @@ class FormTemplate(Base):
     name: Mapped[str] = mapped_column(primary_key=True)  # also the agent's bot username
     base: Mapped[str]  # the file template it starts from (instructions, model, tools, sources)
     display_name: Mapped[str]
-    owner: Mapped[str]  # the person who filled in the form (D-15)
+    owner: Mapped[str]  # the person who filled in the form
     channels: Mapped[list[str]]  # where it can be used; empty: anywhere but restricted channels
     spaces: Mapped[list[str]]  # BookStack book slugs it may search; empty: the whole source
     projects: Mapped[list[str]]  # Redmine project identifiers
     scope_channels: Mapped[list[str]]  # Mattermost channels it may search
     repos: Mapped[list[str]]  # Gitea repos ("<owner>/<name>")
-    capabilities: Mapped[list[str]]  # the writes ticked in the form (D-78), e.g. ["tickets"]
-    instructions: Mapped[str]  # the owner's own, added after the base's; "" for none (D-95)
+    capabilities: Mapped[list[str]]  # the writes ticked in the form, e.g. ["tickets"]
+    instructions: Mapped[str]  # the owner's own, added after the base's; "" for none
     created_at: Mapped[datetime] = now_default()
 
 
@@ -259,7 +259,7 @@ class Cursor(Base):
 
 
 class CallCount(Base):
-    """Tool calls per subject in one period (D-59). ``subject``: "user:<id>" or
+    """Tool calls per subject in one period. ``subject``: "user:<id>" or
     "coworker:<bot id>"; ``period``: "minute" or "day"."""
 
     __tablename__ = "call_counts"

@@ -1,6 +1,6 @@
 """The coworker registry in foo-db (schema ``coworkers``). Implements
 ``contracts.CoworkerRegistry``: the MCP servers look up a coworker's scope by the bot
-user id the plugin sends in ``_meta`` (D-04). Each method uses its own short session."""
+user id the plugin sends in ``_meta``. Each method uses its own short session."""
 
 from __future__ import annotations
 

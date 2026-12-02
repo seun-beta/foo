@@ -80,14 +80,14 @@ async def test_ownership_evidence_follows_acls(crawled: Knowledge) -> None:
     assert "codeowners" not in {item.kind for item in evidence}  # ada has no Gitea account
     principals = await principals_of(crawled.index.session, ADA)
     assert all(item.visibility & principals for item in evidence)
-    # Ada's only evidence for the real team is its public channel (D-48), never the repo.
+    # Ada's only evidence for the real team is its public channel, never the repo.
     current = next(claim for claim in ada_claims if claim.who == "team-eng-billing")
     assert {item.kind for item in current.evidence} == {"chat"}
     assert not any("localhost:3000" in item.url for item in evidence)
 
 
 async def test_index_acls_agree_with_the_sources(crawled: Knowledge) -> None:
-    """The live check (D-07) and the mirrored ACLs give the same answer."""
+    """The live check and the mirrored ACLs give the same answer."""
     member, private_thread = await _member_of_private_channel(crawled)
     samples = [
         doc_id

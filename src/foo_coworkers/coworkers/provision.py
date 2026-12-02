@@ -1,17 +1,17 @@
-"""Create or update one Agents-plugin agent per template (D-03) and record its bot in
+"""Create or update one Agents-plugin agent per template and record its bot in
 the registry. Idempotent: an agent is matched by its username (the template name), so a
 second run updates it in place (``PUT /agents/:id`` is a full replace).
 
 A coworker allowed only in named channels (``channels.access: allow``) also joins those
 channels (and their teams), so the citation listener, which watches as the bot, sees its
-channel replies (D-60, D-66). Coworkers usable everywhere don't join every channel.
+channel replies. Coworkers usable everywhere don't join every channel.
 
 Every coworker allowed only in named channels also serves our eval channel
 (``settings.evals.test_channel``), so the agent evals reach each of them, and the front
-door's hand-off to them, in one channel of ours (D-90).
+door's hand-off to them, in one channel of ours.
 
-A paused coworker (D-84) is provisioned with no tools and instructions that only say it is
-paused, so it tells people instead of answering (D-93). Pause and resume re-provision it."""
+A paused coworker is provisioned with no tools and instructions that only say it is
+paused, so it tells people instead of answering. Pause and resume re-provision it."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def channels_to_join(rule: AccessRule, channels: list[dict[str, Any]]) -> list[d
 
 
 def where(rule: AccessRule) -> str:
-    """Where a coworker can be used, as people read it (``find_coworker``, D-77)."""
+    """Where a coworker can be used, as people read it (``find_coworker``)."""
     if rule.access == "allow":
         return ", ".join(f"~{name}" for name in rule.names)
     return {"all": "anywhere", "block": "anywhere except restricted channels", "none": "nowhere"}[rule.access]
@@ -97,7 +97,7 @@ def agent_body(
         "userAccessLevel": ACCESS_LEVEL[template.users.access],
         "userIDs": user_ids,
         "teamIDs": [],
-        "adminUserIDs": [owner_id],  # the owner can manage the agent (D-15)
+        "adminUserIDs": [owner_id],  # the owner can manage the agent
         "enabledMCPTools": [
             {"server_origin": url, "tool_name": tool}
             for url, tools in template.tools.items()
@@ -105,7 +105,7 @@ def agent_body(
         ],
         "autoEnableNewMCPTools": False,
         "mcpDynamicToolLoading": False,
-        "useServiceAccountAuth": False,  # tools run as the requesting user (D-17)
+        "useServiceAccountAuth": False,  # tools run as the requesting user
         "disableTools": paused,  # no tools at all, not even the plugin's own
         "enableVision": False,
         "maxToolTurns": template.max_tool_turns,

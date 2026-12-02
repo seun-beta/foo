@@ -1,4 +1,4 @@
-"""The security layer (D-25): rate limits and budgets, the citation check, prompt
+"""The security layer: rate limits and budgets, the citation check, prompt
 injection and sensitive-data screening. ``checks`` wires it for the MCP servers' guard."""
 
 from __future__ import annotations

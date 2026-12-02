@@ -1,4 +1,4 @@
-"""Dependencies for the MCP tools (fastmcp ``Depends``, D-64). Each tool call gets one
+"""Dependencies for the MCP tools (fastmcp ``Depends``). Each tool call gets one
 database session (committed when the tool returns, rolled back if it raises), a guard and
 the tools over that session. ``Services`` comes from the app's lifespan state."""
 

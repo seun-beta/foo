@@ -1,4 +1,4 @@
-"""Tracing into the self-hosted Langfuse (D-23, D-73): one trace per coworker turn, only the
+"""Tracing into the self-hosted Langfuse: one trace per coworker turn, only the
 agent's path (no spans for sync, crawls or the citation check).
 
 The Agents plugin starts the trace (its LLM calls reach Langfuse through the OTel collector) and

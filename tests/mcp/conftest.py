@@ -16,7 +16,7 @@ SECRET = "test-secret"
 LEE, ADA, BOT, OTHER_BOT = "u" * 26, "a" * 26, "b" * 26, "o" * 26
 USERNAMES = {LEE: "lee.kowalski", ADA: "ada.ali"}
 CHANNELS = {"c" * 26: "team-eng-checkout", "m" * 26: "launch-crew", "p" * 26: "payroll", "h" * 26: "help-it"}
-PRIVATE_ENG, PRIVATE_MIXED, PAYROLL, HELP_IT, DM = "c" * 26, "m" * 26, "p" * 26, "h" * 26, "d" * 26
+PRIVATE_MIXED, PAYROLL, HELP_IT, DM = "m" * 26, "p" * 26, "h" * 26, "d" * 26
 
 COWORKER = CoworkerConfig(
     name="probe",

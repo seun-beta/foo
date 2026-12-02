@@ -1,4 +1,4 @@
-# Blank starting point for /coworker (D-95): no bot of its own. The team writes what it is
+# Blank starting point for /coworker: no bot of its own. The team writes what it is
 # for in the form; every tool is here so every capability can be ticked (all off by default).
 name: blank
 display_name: Blank
@@ -9,7 +9,7 @@ base_only: true
 
 channels:
   access: block
-  names: [payroll, hr-cases, security-private, exec-private, team-exec-*] # the denylist (D-05)
+  names: [payroll, hr-cases, security-private, exec-private, team-exec-*] # the denylist
 users:
   access: all
 

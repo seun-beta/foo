@@ -1,4 +1,4 @@
-"""Restricted resources, never indexed, returned or acted on (D-05). The list is ``DENYLIST`` in
+"""Restricted resources, never indexed, returned or acted on. The list is ``DENYLIST`` in
 settings.py; names may use shell-style wildcards (``team-exec-*``)."""
 
 from __future__ import annotations

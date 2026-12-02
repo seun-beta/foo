@@ -1,4 +1,4 @@
-"""Ranking and trust signals derived from the indexed documents (D-14), recomputed
+"""Ranking and trust signals derived from the indexed documents, recomputed
 after every crawl:
 
 - links: chat threads that link an indexed item, and whether the thread disputes it

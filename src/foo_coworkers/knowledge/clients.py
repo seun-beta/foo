@@ -1,6 +1,6 @@
 """Admin HTTP clients for the four systems, with each one's pagination style.
 
-Acting as a user (D-17): Gitea takes ``Sudo: <login>``, Redmine takes
+Acting as a user: Gitea takes ``Sudo: <login>``, Redmine takes
 ``X-Redmine-Switch-User: <login>``. Mattermost and BookStack have no equivalent, so
 the live check reads memberships and roles through their admin APIs instead.
 """

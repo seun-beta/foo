@@ -1,4 +1,4 @@
-"""Register our sync webhooks (D-08) in Gitea (API), BookStack and Redmine (web UI: neither has a
+"""Register our sync webhooks in Gitea (API), BookStack and Redmine (web UI: neither has a
 webhook API), idempotently, or remove them. Mattermost needs none: the listener reads its websocket."""
 
 from __future__ import annotations

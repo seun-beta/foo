@@ -1,4 +1,4 @@
-"""The Mattermost listener (D-08, D-09): reads the admin's websocket inside the app
+"""The Mattermost listener: reads the admin's websocket inside the app
 (``app.py`` lifespan) and queues a Celery task for each thread, channel membership and
 team membership that changed.
 

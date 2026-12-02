@@ -1,4 +1,4 @@
-"""The screen classifier's chat prompt ``security/classifier`` (D-61). ``USER`` has the
+"""The screen classifier's chat prompt ``security/classifier``. ``USER`` has the
 Langfuse variables ``{{title}}`` and ``{{text}}``, filled by ``ChatPromptClient.compile``."""
 
 from __future__ import annotations

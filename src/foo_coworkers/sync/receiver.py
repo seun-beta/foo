@@ -1,4 +1,4 @@
-"""The webhook routes (D-09): ``POST /hooks/<gitea|redmine|bookstack>`` on the app. Each
+"""The webhook routes: ``POST /hooks/<gitea|redmine|bookstack>`` on the app. Each
 verifies the signature or secret, queues one Celery task per changed item and answers 200.
 No processing happens in the request, so a slow index can never fail BookStack's or
 Redmine's single delivery attempt."""

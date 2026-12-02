@@ -3,7 +3,7 @@ name: takehome
 x-foo-coworkers: &foo-coworkers
   build: .
   image: foo-coworkers
-  env_file: .env # every secret (D-70)
+  env_file: .env # every secret
   environment:
     FOO_DB_URL: postgresql+psycopg://foo:foopass@postgres:5432/foo
     FOO_REDIS_URL: redis://redis:6379/0
@@ -16,7 +16,7 @@ x-foo-coworkers: &foo-coworkers
   volumes:
     - ./.local/fastembed:/app/.local/fastembed
 services:
-  # The customer's databases (Mattermost, Gitea, Redmine) and ours (foo, D-29) in one Postgres.
+  # The customer's databases (Mattermost, Gitea, Redmine) and ours (foo) in one Postgres.
   postgres:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
@@ -180,7 +180,7 @@ services:
       retries: 30
       start_period: 60s
 
-  # Celery's broker (D-64).
+  # Celery's broker.
   redis:
     image: redis:8-alpine
     restart: unless-stopped
@@ -194,7 +194,7 @@ services:
 
   setup:
     <<: *foo-coworkers
-    command: python -m foo_coworkers.setup prompts db coworkers
+    command: python -m foo_coworkers.setup prompts db plugin coworkers
     depends_on:
       postgres: {condition: service_healthy}
       mattermost: {condition: service_healthy}
@@ -233,8 +233,8 @@ services:
       retries: 10
       start_period: 30s
 
-  # Flower (D-69): Celery's tasks, including failed and retried ones (there is no queue
-  # table, D-64). Loopback only, basic auth from FLOWER_BASIC_AUTH in .env.
+  # Flower: Celery's tasks, including failed and retried ones (there is no queue
+  # table). Loopback only, basic auth from FLOWER_BASIC_AUTH in .env.
   flower:
     <<: *foo-coworkers
     restart: unless-stopped

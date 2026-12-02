@@ -1,4 +1,4 @@
-"""What every connector provides (D-11): identity, documents, and the live check."""
+"""What every connector provides: identity, documents, and the live check."""
 
 from __future__ import annotations
 

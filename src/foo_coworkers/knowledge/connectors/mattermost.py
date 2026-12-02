@@ -141,7 +141,7 @@ class Mattermost:
         usernames = await self.usernames()
         lines = [f"{usernames.get(post['user_id'], post['user_id'])}: {post['message']}" for post in posts]
         # update_at: a reply added, edited or deleted bumps the root's, so this only grows
-        # (sync never lets older data overwrite newer, D-09).
+        # (sync never lets older data overwrite newer).
         updated = max(post["update_at"] for post in posts)
         team = (await self.teams())[channel["team_id"]]
         first_line = posts[0]["message"].splitlines()[0]

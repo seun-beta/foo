@@ -1,4 +1,4 @@
-"""Operational claims in runbooks, for comparing a wiki runbook with its repo (D-47).
+"""Operational claims in runbooks, for comparing a wiki runbook with its repo.
 
 A wiki page ``Runbook: <svc>`` and the repo ``foo/<svc>`` files ``docs/runbook.md``
 and ``docs/credentials.md`` can each state how to restart the service and where its

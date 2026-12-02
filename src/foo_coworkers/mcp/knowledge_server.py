@@ -1,6 +1,6 @@
-"""The foo-knowledge MCP server (D-16): search, conflicts, ownership and routing over the
+"""The foo-knowledge MCP server: search, conflicts, ownership and routing over the
 knowledge layer, with every result checked by the guard (scope, denylist, screening), and
-``find_coworker``: which other coworker fits a request (D-77).
+``find_coworker``: which other coworker fits a request.
 Mounted in the app at ``/knowledge/mcp`` (``app.py``).
 """
 
@@ -106,7 +106,7 @@ class KnowledgeTools:
                         {"entity": entity, "route_to": None, "note": messages.NO_OWNER.format(entity=entity)}
                     )
                 )
-            if claims[0].stale:  # current claims come first (D-49), so no team claim is current
+            if claims[0].stale:  # current claims come first, so no team claim is current
                 call.detail = "ownership unclear"
                 return call.reply(_dumps(_unclear_route(entity, claims, self._ask_when_unclear)))
             best = claims[0]

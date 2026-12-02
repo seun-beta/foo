@@ -1,4 +1,4 @@
-"""Bring one changed item up to date (D-09), as the ``sync_item`` Celery task (D-64): fetch
+"""Bring one changed item up to date, as the ``sync_item`` Celery task: fetch
 the item's current state from its source and re-index it, delete it, or update the
 memberships of a permission or membership change; then recompute the derived signals and
 the ownership evidence, as a crawl does.

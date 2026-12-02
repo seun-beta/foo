@@ -1,4 +1,4 @@
-"""Register the ``/coworker`` slash command (D-71), idempotently. Mattermost makes its token, which
+"""Register the ``/coworker`` slash command, idempotently. Mattermost makes its token, which
 the app checks on every request: it goes into ``.env``, then recreate our containers."""
 
 from __future__ import annotations

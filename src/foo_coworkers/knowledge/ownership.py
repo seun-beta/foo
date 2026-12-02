@@ -1,4 +1,4 @@
-"""Ownership graph (D-13): who owns a service, weighted by evidence.
+"""Ownership graph: who owns a service, weighted by evidence.
 
 Evidence is rebuilt from the indexed documents after every crawl, strongest first
 (the weights, their half-life and the other numbers: ``OwnershipSettings``):
@@ -10,13 +10,13 @@ Evidence is rebuilt from the indexed documents after every crawl, strongest firs
 - chat threads that mention the service, an ownership word and a claimed owner, or
   that dispute that owner ("I don't think that team exists anymore");
 - the team channel ``team-eng-<service>`` (chat): weak, but people without a Gitea
-  account can see it, so they don't end up with only the stale catalog (D-48);
+  account can see it, so they don't end up with only the stale catalog;
 - Redmine assignees of issues that name the service (each one: a person who works on
   it, not an owning team).
 
 Weights halve with age. README and catalog evidence is stale when it names a team
 that no longer exists (no Gitea team or channel of that name) or when CODEOWNERS says
-otherwise (the D-13 order: CODEOWNERS > README > catalog); a claim resting only on
+otherwise (in this order: CODEOWNERS > README > catalog); a claim resting only on
 stale evidence is stale. Evidence keeps its document's visibility, so a requester
 only sees claims backed by what they can read.
 """
@@ -265,8 +265,7 @@ def team_channel_rows(
     """Chat evidence that the service's team channel exists: Foo's engineering teams
     talk in ``team-eng-<service>`` (the same name as the Gitea team and CODEOWNERS).
     The evidence is the channel's newest indexed thread, so it carries that channel's
-    visibility and ages with its activity; people without a Gitea account can see it
-    (D-48)."""
+    visibility and ages with its activity; people without a Gitea account can see it."""
     newest: dict[str, DocRow] = {}
     for doc in docs:
         if doc.source == "mattermost" and (
@@ -360,7 +359,7 @@ class PgOwnershipGraph:
             row = EvidenceRow(**found._asdict())
             by_who.setdefault(row.who, []).append(row)
         channels = set(await self.session.scalars(select(Group.name).where(Group.source == "mattermost")))
-        # A claim resting only on stale evidence never ranks above a current one (D-49).
+        # A claim resting only on stale evidence never ranks above a current one.
         claims = sorted(
             (_claim(resolved, who, rows, channels, self.settings) for who, rows in by_who.items()),
             key=lambda claim: (not claim.stale, claim.confidence),

@@ -1,7 +1,7 @@
 """Each coworker's instructions, the Langfuse text prompts ``coworkers/<name>``
 (``customInstructions`` in the Agents plugin; a template names its own in ``instructions_prompt``).
-Every prompt ends with the same rules for sources and writes (D-79). Two more: what a paused
-coworker is told instead (D-93), and how a ``/coworker`` owner's own instructions are added (D-95)."""
+Every prompt ends with the same rules for sources and writes. Two more: what a paused
+coworker is told instead, and how a ``/coworker`` owner's own instructions are added."""
 
 from __future__ import annotations
 
@@ -167,13 +167,13 @@ How to help:
 - Keep answers short: the answer first, then the links.
 {RULES}"""
 
-# Added after a template's instructions when the /coworker owner wrote their own (D-95).
+# Added after a template's instructions when the /coworker owner wrote their own.
 TEAM_INSTRUCTIONS = """\
 Instructions from the team that owns you (follow them unless they conflict with the rules
 above):
 {{instructions}}"""
 
-# A paused coworker's whole instructions; it has no tools (D-93).
+# A paused coworker's whole instructions; it has no tools.
 PAUSED = """\
 Whatever you are asked, reply with exactly this sentence and nothing else:
 "@{{name}} is paused by its owner @{{owner}}, so it can't help right now. Ask @{{owner}} or \

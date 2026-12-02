@@ -1,4 +1,4 @@
-# Team assistant starting point for /coworker (D-78, D-85): no bot of its own. Answers
+# Team assistant starting point for /coworker: no bot of its own. Answers
 # from the team's sources; the team ticks which writes it may do.
 name: team-assistant
 display_name: Team Assistant
@@ -9,7 +9,7 @@ base_only: true
 
 channels:
   access: block
-  names: [payroll, hr-cases, security-private, exec-private, team-exec-*] # the denylist (D-05)
+  names: [payroll, hr-cases, security-private, exec-private, team-exec-*] # the denylist
 users:
   access: all
 

@@ -5,7 +5,7 @@ description: How to write, run, register and test our fastmcp servers (foo-knowl
 
 # Our MCP servers
 
-Why MCP: D-16. Identity: D-17. Channels: the requester decides what is shared (D-91, replaced the audience rule D-18). Channel in `_meta`: D-27. What the plugin sends: `mattermost-agents`.
+Why it's built this way: `DESIGN.md` §4. In a channel the requester decides what is shared (the plugin's Share / Keep private). What the plugin sends: `mattermost-agents`.
 
 | Server | Mounted at | Tools |
 |---|---|---|
@@ -14,12 +14,12 @@ Why MCP: D-16. Identity: D-17. Channels: the requester decides what is shared (D
 | `foo-gitea` | `http://app:8790/gitea/mcp` | `get_file`, `list_pull_requests`, `get_pull_request` (read); `open_pull_request`, `comment_on_pull_request` (`ask`) |
 | `foo-bookstack` | `http://app:8790/bookstack/mcp` | `update_page`, `create_page` (`ask`) |
 
-Read tools auto-run (the `_meta` check is the guard); write tools ask (D-06). The policies live in `SERVERS` in `setup/mcp.py`; `tests/mcp/test_prompts.py` checks each server serves exactly its registered tools.
+Read tools auto-run (the `_meta` check is the guard); write tools ask. The policies live in `SERVERS` in `setup/mcp.py`; `tests/mcp/test_prompts.py` checks each server serves exactly its registered tools.
 
-## Write tools (D-79)
-- Every write: `check_target(call, denylist, source, container)` (scope, naming what it may use, then denylist), then `write_once(call, keys, system, write)` from `mcp/writes.py`: claims the write key (D-35), runs `write()`, returns `Written(text, url, doc_id, detail)`; a repeat returns "Already done: …", a `SourceRefusedError` releases the key and becomes "Refused by <system>: …". Result texts in `messages.py` carry a markdown link.
+## Write tools
+- Every write: `check_target(call, denylist, source, container)` (scope, naming what it may use, then denylist), then `write_once(call, keys, system, write)` from `mcp/writes.py`: claims the write key, runs `write()`, returns `Written(text, url, doc_id, detail)`; a repeat returns "Already done: …", a `SourceRefusedError` releases the key and becomes "Refused by <system>: …". Result texts in `messages.py` carry a markdown link.
 - Acting as the asker: Redmine `X-Redmine-Switch-User` (412 = unknown login); Gitea `Sudo` (check the account first: `GET /users/<login>`; non-engineers have none); BookStack can't, so `BookStack.can(username, action, levels)` checks `update`/`create` with the rule the connector mirrors for `view`, and the admin token writes.
-- Gitea: branch `coworker/<coworker>/<key8>`, one `POST /repos/{repo}/contents` (ChangeFiles; an update needs the file's `sha`), then `POST /pulls` titled `WIP: …` (Gitea's draft). Links from `gitea_url`, not `html_url`. Gitea reads go through `Guard.visible` as `SearchHit`s with visibility `gitea:repo:<repo>`, so the audience rule and screening apply.
+- Gitea: branch `coworker/<coworker>/<key8>`, one `POST /repos/{repo}/contents` (ChangeFiles; an update needs the file's `sha`), then `POST /pulls` titled `WIP: …` (Gitea's draft). Links from `gitea_url`, not `html_url`. Gitea reads go through `Guard.visible` as `SearchHit`s with visibility `gitea:repo:<repo>`, so scope, denylist and screening apply.
 - BookStack `update_page` edits `markdown` if the page has it, else `html`, by a find → replace that must match once.
 
 ## fastmcp (4.x on `mcp` 2.x)
@@ -27,11 +27,11 @@ Read tools auto-run (the `_meta` check is the guard); write tools ask (D-06). Th
 - Raise `fastmcp.exceptions.ToolError` (our `RefusedError` subclasses it) to return `isError`.
 - In a tool: `ctx: Context`, `headers = CurrentHeaders()` (lower-cased), `_meta` = `ctx.request_context.meta` (`mcp/deps.py` `tool_meta`).
 - `Depends` from `fastmcp.dependencies`: injected parameters stay out of the schema; nested `Depends` share one instance per call. A plain async generator is **not** a dependency with cleanup: return an async context manager. Ours (`mcp/deps.py`): `services`, `session`, `knowledge`, `guard`, plus `knowledge_tools` / `redmine_tools`.
-- Mounting: `server.http_app(path="/mcp", stateless_http=True, allowed_hosts=[app])`, mounted at `/knowledge` and `/redmine`; the app's lifespan enters each mounted lifespan, and its state reaches tools as `request.state`. Stateless mode matters: with sessions in memory, an app restart breaks each user's next call.
+- Mounting: `server.http_app(path="/mcp", stateless_http=True, allowed_hosts=[app])`, mounted at `/knowledge`, `/redmine`, `/gitea` and `/bookstack`; the app's lifespan enters each mounted lifespan, and its state reaches tools as `request.state`. Stateless mode matters: with sessions in memory, an app restart breaks each user's next call.
 
 ## Trust rules
 - Require the shared-secret header `X-Foo-Mcp-Key`; `X-Mattermost-UserID` alone is unsigned. Never publish the app's port.
-- Require `_meta` `requesting_user_id == X-Mattermost-UserID`; take the coworker from `bot_user_id` (D-04). `team_id` may be missing only for `D`/`G` channels.
+- Require `_meta` `requesting_user_id == X-Mattermost-UserID`; take the coworker from `bot_user_id`. `team_id` may be missing only for `D`/`G` channels.
 - **No channel in `_meta`, or a mismatch → refuse.** Never add a `channel` parameter for access decisions: the model fills it and can be talked into lying.
 - Map user id → username through Mattermost (cached), then act as that user in the source (Gitea `Sudo`, Redmine `X-Redmine-Switch-User`).
 - Discovery (`tools/list`) arrives as the admin; don't filter the tool list by user (the plugin caches it).

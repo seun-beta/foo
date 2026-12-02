@@ -1,4 +1,4 @@
-# Support Escalation (D-85): in #support-escalations; turns a customer problem into an
+# Support Escalation: in #support-escalations; turns a customer problem into an
 # eng bug ticket, as the support agent asking (Redmine decides whether they may).
 name: support-escalation
 display_name: Support Escalation

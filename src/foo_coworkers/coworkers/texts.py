@@ -1,6 +1,6 @@
-"""What people read in the ``/coworker`` form and its replies (D-71, D-78, D-84, D-95). Mattermost
-refuses a dialog whose labels are longer than ``LABEL_MAX`` characters or whose help texts are
-longer than ``HELP_MAX``."""
+"""What people read in the ``/coworker`` form and its replies. Mattermost refuses a dialog
+whose labels are longer than ``LABEL_MAX`` characters or whose help texts are longer than
+``HELP_MAX``."""
 
 LABEL_MAX = 24
 HELP_MAX = 150
@@ -8,8 +8,8 @@ HELP_MAX = 150
 TITLE = "New coworker"
 INTRODUCTION = (
     "Create a coworker for your team: start from Blank and say what it's for, or from one of our "
-    "templates. It answers with what the person "
-    "asking can see, and in a channel only with what the whole channel can see. Restricted channels, "
+    "templates. It answers with what the person asking can see; in a channel they choose whether "
+    "the answer is shared. Restricted channels, "
     "books and projects can't be picked. Tick what it may do beyond answering: every change runs "
     "with the rights of the person asking, after they click Accept. You become its owner."
 )

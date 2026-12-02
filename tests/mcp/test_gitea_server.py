@@ -80,7 +80,7 @@ async def test_get_file_reads_live_as_the_requester_with_a_link(env: Env) -> Non
 
 
 async def test_reads_in_a_channel_follow_the_requesters_rights(env: Env) -> None:
-    tools, _ = make(env)  # ada, in the same channel, can't read foo/billing; lee asks, lee can (D-91)
+    tools, _ = make(env)  # ada, in the same channel, can't read foo/billing; lee asks, lee can
     assert "README" in await tools.get_file(headers(), meta(PRIVATE_MIXED, "P"), REPO, "README.md")
 
 

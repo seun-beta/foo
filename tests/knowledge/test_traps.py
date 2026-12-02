@@ -40,7 +40,7 @@ async def test_conflicts_show_the_runbook_against_chat(crawled: Knowledge) -> No
         for conflict in conflicts
         if any(hit.title == "Runbook: observability" for hit in conflict.hits)
     )
-    # The newest chat thread and its date come first, then the stale page and why (D-52).
+    # The newest chat thread and its date come first, then the stale page and why.
     assert conflict.summary.startswith('Chat, 2026-08-17: "nico.patel: dc1 is gone"')
     assert conflict.summary.endswith(
         'Disputed item: "Runbook: observability" (bookstack, updated 2024-10-06); stale: last reviewed 2024.'

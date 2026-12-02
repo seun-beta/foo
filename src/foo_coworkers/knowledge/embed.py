@@ -1,4 +1,4 @@
-"""Chunking and local embeddings (fastembed, D-07). No data leaves the machine.
+"""Chunking and local embeddings (fastembed). No data leaves the machine.
 The model runs on the CPU, so the async methods run it in a thread."""
 
 from __future__ import annotations

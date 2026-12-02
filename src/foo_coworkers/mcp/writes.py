@@ -1,7 +1,7 @@
-"""What every write tool does the same way (D-79): check the target is in the coworker's scope
-and not restricted, then run the write once per write key (D-35) and reply with a markdown
+"""What every write tool does the same way: check the target is in the coworker's scope
+and not restricted, then run the write once per write key and reply with a markdown
 link to what changed. The tools themselves are registered with the ``ask`` policy, so the
-requester has clicked Accept before any of this runs (D-06)."""
+requester has clicked Accept before any of this runs."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ class Written:
 
 def write_key(call: Call) -> str:
     """The same coworker, requester, conversation, tool and arguments give the same key,
-    so a retried or repeated call doesn't write twice (D-35)."""
+    so a retried or repeated call doesn't write twice."""
     ctx = call.ctx
     parts = [ctx.bot_user_id, ctx.user_id, ctx.channel_id, call.tool, dict(call.arguments)]
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()

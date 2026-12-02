@@ -1,9 +1,9 @@
-"""The ``/coworker`` slash command and form (D-71, D-78, D-95): a team creates a coworker from
+"""The ``/coworker`` slash command and form: a team creates a coworker from
 scratch (the ``blank`` template, with its own instructions) or from a file template (optionally
 with extra instructions) without editing files, and picks what it reads and which writes it may
 do (each off until ticked, and only those its template allows). Creation only: no edit, delete or admin
 approval yet. ``/coworker pause <name>`` and ``resume <name>`` (its owner or a system admin)
-stop and restart a coworker: paused, it only says it is paused (D-84, D-93).
+stop and restart a coworker: paused, it only says it is paused.
 
 1. ``POST /coworker/command`` (checked by the command's token) opens a dialog whose pickers list
    only what the person can see in our index, minus restricted containers.
@@ -48,14 +48,14 @@ PICKERS: dict[str, Source] = {  # form field -> the source its values are contai
     "scope_channels": "mattermost",
     "repos": "gitea",
 }
-# What a coworker can do beyond answering (D-78): form checkbox -> the write tools it grants.
+# What a coworker can do beyond answering: form checkbox -> the write tools it grants.
 CAPABILITIES: dict[str, tuple[str, ...]] = {
     "tickets": ("create_ticket", "update_ticket"),
     "wiki_edits": ("update_page", "create_page"),
     "pull_requests": ("open_pull_request", "comment_on_pull_request"),
 }
 ADMIN_ROLE = "system_admin"
-BLANK = "blank"  # the template to start from scratch: the owner writes what it is for (D-95)
+BLANK = "blank"  # the template to start from scratch: the owner writes what it is for
 FIRST_SENTENCE = re.compile(r"(?<=[.!?])\s")
 DIALOG_PATH = "/coworker/dialog"
 
@@ -331,7 +331,7 @@ async def command(
 
 
 async def pause(services: Services, admin: Mattermost, user_id: str, username: str, words: list[str]) -> str:
-    """``pause <name>`` or ``resume <name>``, by the coworker's owner or a system admin (D-84)."""
+    """``pause <name>`` or ``resume <name>``, by the coworker's owner or a system admin."""
     if len(words) != 2 or words[0] not in ("pause", "resume"):
         return texts.USAGE
     name = words[1].removeprefix("@")
@@ -348,7 +348,7 @@ async def pause(services: Services, admin: Mattermost, user_id: str, username: s
         found for found in await all_templates(services.settings, services.sessions) if found.name == name
     )
     provisioner = await Provisioner.open(admin, registry, services.settings.evals.test_channel)
-    await provisioner.provision(template)  # swaps its instructions and tools (D-93)
+    await provisioner.provision(template)  # swaps its instructions and tools
     return (texts.PAUSED if words[0] == "pause" else texts.RESUMED).format(name=name)
 
 

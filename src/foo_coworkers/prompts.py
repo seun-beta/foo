@@ -1,4 +1,4 @@
-"""LLM prompts from Langfuse prompt management (D-75), by the ``settings.prompts.label`` label:
+"""LLM prompts from Langfuse prompt management, by the ``settings.prompts.label`` label:
 ``coworkers/<name>``, ``mcp/<server>/instructions``, ``mcp/<server>/<tool>`` and the chat prompt
 ``security/classifier``. A missing prompt is an error; ``setup prompts`` seeds a fresh Langfuse."""
 

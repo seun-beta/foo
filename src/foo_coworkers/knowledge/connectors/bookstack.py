@@ -4,8 +4,8 @@ Visibility mirrors BookStack's content permissions: for each role, the nearest
 page/chapter/book entry for that role wins, then the nearest non-inheriting
 "everyone else" setting, then the role's own ``page-view-all`` permission. Readers
 are ``bookstack:role:<id>`` principals; users map by the local part of their email.
-The same rule with ``update`` or ``create`` decides whether someone may edit (``can``,
-D-82): BookStack's API has no way to act as a user, so the wiki tools check it here.
+The same rule with ``update`` or ``create`` decides whether someone may edit (``can``):
+BookStack's API has no way to act as a user, so the wiki tools check it here.
 """
 
 from __future__ import annotations

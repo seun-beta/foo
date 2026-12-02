@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the patched Agents plugin built by build.sh into the local Mattermost (D-27).
+# Install the patched Agents plugin built by build.sh into the local Mattermost.
 #
 # PluginSettings.EnableUploads is a protected setting (the REST API returns 403), so this
 # uses mmctl local mode inside the container: turn uploads on, add the plugin, turn them off.

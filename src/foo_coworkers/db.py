@@ -1,4 +1,4 @@
-"""foo-db (D-29) through async SQLAlchemy (D-64): the engine, sessions and the schema."""
+"""foo-db through async SQLAlchemy: the engine, sessions and the schema."""
 
 from __future__ import annotations
 

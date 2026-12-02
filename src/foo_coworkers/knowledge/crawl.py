@@ -1,4 +1,4 @@
-"""Crawls (D-11): per source an identity crawl, then a full crawl (every item; what the source no
+"""Crawls: per source an identity crawl, then a full crawl (every item; what the source no
 longer returns is deleted) or an incremental one (items changed since the last successful crawl
 started). Then the denylist purge, signals and ownership graph run over everything. Each source
 runs in its own transaction and records its run in another, so a failed crawl is on record."""

@@ -19,22 +19,19 @@ Admins' password: `Foo-Admin-2026!` (`FOO_ADMIN_PASSWORD` in `.env`). Every empl
 ## Commands
 ```sh
 docker compose -p takehome up -d --wait      # start (first start restores ./seed)
-docker compose -p takehome down -v           # FULL RESET to ./seed; fine without asking. Ask before wiping Langfuse's volumes.
+docker compose -p takehome down -v && scripts/bootstrap.sh   # FULL RESET to ./seed; fine without asking. Ask before wiping Langfuse's volumes.
 for u in 8065/api/v4/system/ping 3000/api/healthz 6875/login 3080/; do
   echo "$u $(curl -s -o /dev/null -w '%{http_code}' http://localhost:$u)"; done   # health
 ```
 Helpers in `.claude/skills/foo-env/scripts/` (stdlib Python, run from the project root):
 - `foo_api.py <mm|gitea|bookstack|redmine> <METHOD> <path> [json] [--as user]`: authenticated call; `--as lee.kowalski` acts as an employee (not BookStack). Importable: `sys.path.insert(0, ".claude/skills/foo-env/scripts"); from foo_api import call` (each CLI run logs in to Mattermost again, so import it for bulk work).
 - `snapshot.py`: read-only dump to `.local/snapshot/{posts,pages,issues,repos}.jsonl` (~20 s). Grep these before hitting the APIs.
-- `bookstack_token.sh [name]`: mints a BookStack admin API token through the web UI and writes it into `.env`. State-changing; only after a reset.
 
 ## After a re-seed or `down -v`
-1. `bookstack_token.sh`; insert the `.env` Redmine admin API key into Redmine's `tokens` table (`insert into tokens (user_id, action, value, created_on, updated_on) select id, 'api', '<key>', now(), now() from users where login = 'admin'`).
-2. Mattermost `ServiceSettings.AllowedUntrustedInternalConnections = "app"`: `foo_api.py mm PUT /config/patch '{"ServiceSettings":{"AllowedUntrustedInternalConnections":"app"}}'` (a security setting: the permission check asks the user).
-3. Reinstall and reconfigure the Agents plugin: see `mattermost-agents`. Then `up -d`, `setup command`, `crawl --full` (see `dev-workflow`).
+`scripts/bootstrap.sh` does everything, idempotently: secrets from `.env.example`, Langfuse and the company systems, a BookStack admin token (`scripts/bookstack_token.sh`, through the web UI: BookStack has no token API), the Redmine admin API key (the seed has none: it's inserted into Redmine's `tokens` table), the patched plugin, `setup command`, our services (`setup plugin` sets the LLM service and `AllowedUntrustedInternalConnections`), and the first full crawl.
 
 ## Gotchas
-- Start Langfuse (`docker compose -f docker-compose.langfuse.yml up -d --wait`) **before** the stack: `setup` reads and seeds prompts there and exits with `ConnectError` otherwise. If every Docker volume is gone (seen 2026-12-01: images kept, volumes empty), Langfuse's datasets and judge are gone too: recreate them (see `dev-workflow`), then follow "After a re-seed".
+- Start Langfuse (`docker compose -f docker-compose.langfuse.yml up -d --wait`) **before** the stack: `setup` reads and seeds prompts there and exits with `ConnectError` otherwise. If Langfuse's volumes are lost, so are the eval datasets and judge: recreate them (see `dev-workflow`).
 - Mattermost bot accounts and personal access tokens are **disabled**; the Agents plugin doesn't need them.
 - The Mattermost image has no shell or curl; `docker exec takehome-mattermost-1 mmctl --local ...` works (full admin) and `docker cp` works. It's `linux/amd64` only (Rosetta), healthy ~30 s after start.
 - Pagination: Mattermost `?page=&per_page=200` (0-based); Gitea `?page=&limit=50` (1-based); BookStack `?count=&offset=`; Redmine `?limit=100&offset=`. Redmine hides closed issues unless `status_id=*`.
@@ -44,6 +41,9 @@ Helpers in `.claude/skills/foo-env/scripts/` (stdlib Python, run from the projec
 - Mattermost websocket: an admin's socket only gets `posted` for channels the admin is a member of. A thread root's `update_at` bumps on reply add/edit/delete; a deleted post is 404 unless `?include_deleted=true`.
 - Crawler APIs: Mattermost sysadmin `GET /channels` lists every public and private channel (no DMs); `GET /users?in_team=<id>&active=true`. BookStack `GET /content-permissions/{book|chapter|page}/{id}` and `GET /roles/{id}` (includes users). Gitea `GET /repos/{o}/{r}/commits?path=<file>&limit=1`; `/raw/{path}` returns text. Redmine `updated_on=>=<ISO>` with `status_id=*`.
 - Debug DB access, read-only: `docker exec takehome-postgres-1 psql -U mmuser -d <mattermost|gitea|redmine>`; BookStack `docker exec takehome-wiki-db-1 mariadb -ubookstack -pbookstackpass bookstack`.
+
+- Langfuse v4 runs events-only: `/api/public/scores` is 404 (read ClickHouse `scores`), and `langfuse.trace.*` attributes do nothing.
+- Every seeded employee is a BookStack Editor: outside the confidential book there's no one to test an edit refusal on.
 
 ## Webhooks (registered by `setup webhooks`, to `http://app:8790/hooks/<source>`)
 - **Gitea:** org hook on `foo`; `X-Gitea-Event`, `X-Gitea-Signature` (hex HMAC-SHA256); deliveries logged in `hook_task`.

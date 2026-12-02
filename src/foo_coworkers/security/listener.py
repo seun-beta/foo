@@ -1,4 +1,4 @@
-"""The citation listener (D-60): watches every coworker bot's posts over the Mattermost
+"""The citation listener: watches every coworker bot's posts over the Mattermost
 websocket and checks the links in each reply (``citations.py``). It runs in the app's
 lifespan (``app.py``).
 
@@ -6,7 +6,7 @@ An admin's websocket only gets events from channels the admin is in, and coworke
 are mostly in DMs, so the listener connects once per coworker bot, as that bot: the admin
 mints a token per bot at start and revokes it on exit. Coworkers
 provisioned after start are watched after the app restarts. A bot only gets events from
-channels it is a member of: DMs, and the channels ``provision`` adds it to (D-66).
+channels it is a member of: DMs, and the channels ``provision`` adds it to.
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 """Text the model reads in our tool results: refusals, write results
-(D-79) and routing (D-77). Placeholders in braces are filled with ``str.format``."""
+and routing. Placeholders in braces are filled with ``str.format``."""
 
 UNKNOWN_COWORKER = "Refused: this agent is not a registered coworker."
 NO_TRUSTED_CONTEXT = "Refused: this call has no trusted Mattermost context."
@@ -7,7 +7,7 @@ UNKNOWN_CHANNEL = "Refused: unknown channel."
 RESTRICTED_CHANNEL = "Refused: AI tools may not be used in this channel (restricted)."
 NO_DOCUMENT = "No document {doc_id!r} is available to you here."
 NO_OWNER = "No owner is known for {entity!r}."
-# Writes (D-79): every result names what changed with a markdown link.
+# Writes: every result names what changed with a markdown link.
 TARGET_OUT_OF_SCOPE = "Refused: this coworker may not act in {container!r}. It may act in: {allowed}."
 TARGET_RESTRICTED = "Refused: {container!r} is restricted."
 NOTHING = "nothing in this system"
@@ -50,7 +50,7 @@ PAGE_UNKNOWN_CHAPTER = "Refused: no chapter {chapter!r} in {book!r}."
 PAGE_UPDATED = "Updated [{name}]({url}): {reason}. Requested by {username}."
 PAGE_CREATED = "Created [{name}]({url}). Requested by {username}."
 
-# Routing (D-77)
+# Routing
 NO_COWORKERS = "No other coworker can be used here."
 COWORKER_ROW = "- @{name} ({display_name}): {routing} Can be used: {where}."
 PAUSED = "Refused: @{name} is paused by its owner."

@@ -1,4 +1,4 @@
-"""The Celery tasks (D-64): sync one item, catch up on Mattermost, crawl.
+"""The Celery tasks: sync one item, catch up on Mattermost, crawl.
 
 Each worker process keeps one event loop and one ``Services`` (opened on its first task),
 so database connections and admin logins are reused across tasks. Each task gets fresh

@@ -83,7 +83,7 @@ def test_display_name_and_base_are_required() -> None:
 def test_restricted_or_invisible_picks_are_refused() -> None:
     errors = check(
         submission(
-            spaces=["people-ops-confidential", "finance"],  # restricted (D-05)
+            spaces=["people-ops-confidential", "finance"],  # restricted
             projects=["eng"],  # not visible to this requester
             channels=["payroll"],  # restricted
             scope_channels=["help-it"],

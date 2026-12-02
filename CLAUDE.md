@@ -1,28 +1,25 @@
 # Agentic coworkers for Foo Corp
 
-Take-home: build a system that lets any of Foo Corp's ~300 teams set up "agentic coworkers" on Mattermost, and document trade-offs, design decisions and what would change in production. Task: `TASK.md`.
+Take-home: a system that lets any of Foo Corp's ~300 teams set up "agentic coworkers" on Mattermost, with the trade-offs, design decisions and production changes documented. Task: `TASK.md`. How to run: `README.md`. Why it's built this way: `DESIGN.md` (decisions §4, trade-offs §6, production §7); `ONE_PAGER.md` is the short version. Older decision history (D-NN/T-NN) is in git: `git show 9b2ddbe:docs/DECISIONS.md`.
 
-The user's interview will cover **a demo of the system, the architecture, the trade-offs and improvements**. `notes.md` and `need_to_remember.md` are the user's own files (interview prep and planned workstreams): **don't edit them**. Instead, end meaningful chunks of work with a short **"For your notes"** list of talking points.
-
-**Work happens across many short sessions. Start every session with the `session-handoff` skill.** State lives in `docs/PROGRESS.md` (where we are), `docs/DECISIONS.md` (why) and `docs/TRADEOFFS.md` (gained / gave up / revisit when). How to brief a sub-agent (template and rules to paste in): `docs/WORKSTREAMS.md`. Don't rely on chat history.
+The user's interview covers **a demo, the architecture, the trade-offs and improvements**. `notes.md` and `need_to_remember.md` are the user's own files: **don't edit them**. End meaningful work with a short **"For your notes"** list of talking points.
 
 ## Skills (`.claude/skills/`)
-- `session-handoff`: start and end routine; keep PROGRESS and DECISIONS current.
-- `foo-env`: start, reset and log into Mattermost, Gitea, BookStack and Redmine; `foo_api.py` client; snapshots.
-- `foo-data-map`: what's in the data, the cross-system mapping, restricted resources, planted traps.
-- `glean-reference`: Glean's patterns (sync, identity/ACLs, knowledge graph, ranking, agent governance, MCP) that we model on, and how we adapt each.
-- `mattermost-agents`: the installed Agents plugin (2.9.0): endpoints, config, MCP, approvals, gaps; `plugin_api.py` helper. Our chat and agent layer (D-19).
-- `dev-workflow`: uv, lint/types/tests, foo-db and migrations, settings and secrets, who owns which directory.
-- `mcp-servers`: writing, registering and testing our fastmcp servers; how user identity arrives and why channel context doesn't.
+- `foo-env`: start, reset and query Mattermost, Gitea, BookStack and Redmine; `foo_api.py`; snapshots.
+- `foo-data-map`: what's in the seeded data, how it connects, restricted resources, planted traps.
+- `dev-workflow`: layout, checks, foo-db, settings and secrets, Langfuse prompts and evals.
+- `mattermost-agents`: the Agents plugin (our patched `2.9.0+foo.4`): endpoints, config, approvals, gaps; `plugin_api.py`.
+- `mcp-servers`: writing and testing our fastmcp servers; how user and channel identity arrive.
+- `glean-reference`: Glean's patterns we model on, and how we adapt each.
 
-## Stack (after D-20 upgrade)
-Mattermost 12.1.0 + Agents 2.9.0 (our patched build `2.9.0+foo.4`, `plugin-patch/`, D-27) · Gitea 1.27.3 · Redmine 7.0.3 · BookStack v26.09. Compose project `takehome`. Ours (D-64): one async FastAPI app (fastmcp servers, webhooks, listeners) + a Celery worker on Redis, SQLAlchemy models in foo-db.
+## Stack
+Mattermost 12.1.0 + Agents 2.9.0 (patched, `plugin-patch/`) · Gitea 1.27.3 · Redmine 7.0.3 · BookStack v26.09. Compose project `takehome`; Langfuse in `docker-compose.langfuse.yml`. Ours: one async FastAPI app (fastmcp servers, webhooks, listeners, `/coworker`) + a Celery worker on Redis, SQLAlchemy models in foo-db. Fresh start: `scripts/bootstrap.sh`.
 
 ## Conventions
-- **Stack and code rule (user, 2026-11-28, D-64):** one async FastAPI app; MCP servers with `fastmcp`; async SQLAlchemy 2 ORM (models are the schema, no SQL migrations); FastAPI `Depends` for dependency injection; Celery on Redis for background work (sync, crawls). Within that stack, write clear, short code with no fallbacks or backward-compatibility paths. **Full dev mode:** there are no users, so change schemas, settings and data formats directly and rebuild foo-db from scratch; don't be over-careful. Only keep code you have run and believe is correct; if you think something is wrong or you're unsure, stop and say so instead of shipping it or working around it.
-- **Reuse over build (D-21):** check whether the tools or their ecosystem already do it (plugins, native webhooks, existing MCP servers) before writing code; another language is fine if it removes a lot of our code.
-- **Checks only at the end:** run ruff, mypy and pytest once, when the work is done, not after each change.
-- Python. Every secret goes in the one gitignored `.env` at the repo root (D-70); snapshots and caches in `.local/` (gitignored). Never commit either.
-- The seeded services are the customer's systems: don't modify their data unless the task needs it. Resetting our stack (`docker compose -p takehome down -v`, which restores the customer data from `seed/`, then re-running setup) is fine without asking (user, 2026-11-29). Ask before wiping Langfuse's volumes: the eval datasets live only there.
-- Record every design decision in `docs/DECISIONS.md` as it's made (status Proposed until the user agrees), and its trade-off in `docs/TRADEOFFS.md`.
+- **Stack and code rule (user):** one async FastAPI app; MCP servers with `fastmcp`; async SQLAlchemy 2 ORM (models are the schema, no migrations); FastAPI `Depends`; Celery on Redis for background work. Clear, short code with no fallbacks or backward-compatibility paths. **Full dev mode:** change schemas, settings and data formats directly and rebuild foo-db. Only keep code you have run and believe is correct; if unsure, stop and say so.
+- **Reuse over build:** check whether the tools or their ecosystem already do it before writing code.
+- **Checks only at the end:** ruff, mypy and pytest once, when the work is done.
+- Every secret goes in the one gitignored `.env` (names in `.env.example`); caches and builds in `.local/` (gitignored). Never commit either.
+- The seeded services are the customer's systems: don't modify their data unless the task needs it. `docker compose -p takehome down -v` + `scripts/bootstrap.sh` is fine without asking. Ask before wiping Langfuse's volumes: the eval datasets live only there.
+- Record a design decision and its trade-off in `DESIGN.md` (§4 and §6) when it's made; agree it with the user first.
 - When you learn a reusable procedure or gotcha, add it to the relevant skill.

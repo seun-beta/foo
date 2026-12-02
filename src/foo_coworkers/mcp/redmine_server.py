@@ -1,8 +1,8 @@
-"""The foo-redmine MCP server: ``create_ticket`` and ``update_ticket`` (D-81), run as the
-requesting user via ``X-Redmine-Switch-User`` (D-17), so Redmine's own roles decide, and
-registered with the ``ask`` approval policy (D-06). Mounted in the app at ``/redmine/mcp``.
+"""The foo-redmine MCP server: ``create_ticket`` and ``update_ticket``, run as the
+requesting user via ``X-Redmine-Switch-User``, so Redmine's own roles decide, and
+registered with the ``ask`` approval policy. Mounted in the app at ``/redmine/mcp``.
 
-Why ours and not ``jztan/redmine-mcp-server``: see D-36.
+Why ours and not ``jztan/redmine-mcp-server``: the same guard as every tool in ~100 lines (DESIGN.md).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ class Issue:
 
 class Redmine:
     def __init__(self, client: httpx.AsyncClient, url: str, timeout: float, error_chars: int) -> None:
-        self.url = url  # what people open: links are built from it (D-68)
+        self.url = url  # what people open: links are built from it
         self._client = client
         self._timeout = timeout
         self._error_chars = error_chars

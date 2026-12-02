@@ -1,4 +1,4 @@
-"""Create the LLM prompts a fresh Langfuse lacks (D-75); never overwrite one edited there."""
+"""Create the LLM prompts a fresh Langfuse lacks; never overwrite one edited there."""
 
 from __future__ import annotations
 

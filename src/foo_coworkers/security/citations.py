@@ -1,4 +1,4 @@
-"""The citation check (D-60): every link in a coworker's reply must be one our tools returned
+"""The citation check: every link in a coworker's reply must be one our tools returned
 to the requester in that conversation.
 
 Our MCP servers never see the final answer (the plugin's LLM writes it), so the check is

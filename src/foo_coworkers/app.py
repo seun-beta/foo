@@ -1,13 +1,13 @@
-"""The app (D-63, D-64): one FastAPI process serving our four MCP servers, the webhooks and the
+"""The app: one FastAPI process serving our four MCP servers, the webhooks and the
 /coworker form, with the two websocket listeners in its lifespan. Run one uvicorn worker: each
 would start its own listeners. Background work runs in Celery (``tasks.py``).
 
     /knowledge/mcp   foo-knowledge (search, conflicts, documents, ownership, routing, find_coworker)
-    /redmine/mcp     foo-redmine (create and update tickets, D-81)
-    /gitea/mcp       foo-gitea (files, pull requests, draft PRs, comments, D-80)
-    /bookstack/mcp   foo-bookstack (edit and create wiki pages, D-82)
+    /redmine/mcp     foo-redmine (create and update tickets)
+    /gitea/mcp       foo-gitea (files, pull requests, draft PRs, comments)
+    /bookstack/mcp   foo-bookstack (edit and create wiki pages)
     /hooks/{source}  Gitea, BookStack and Redmine webhooks
-    /coworker/...    the /coworker slash command: the form (D-71, D-78), pause and resume (D-84)
+    /coworker/...    the /coworker slash command: the form, pause and resume
     /health
 """
 
@@ -36,7 +36,7 @@ from foo_coworkers.sync.queue import enqueue_catch_up
 log = logging.getLogger(__name__)
 
 SETTINGS = get_settings()
-# Continue the plugin's trace from each tool call's _meta, with no fastmcp spans (D-73).
+# Continue the plugin's trace from each tool call's _meta, with no fastmcp spans.
 fastmcp.settings.telemetry_mode = SETTINGS.tracing.fastmcp_mode
 HOSTS = [SETTINGS.app.public_host]  # besides localhost (DNS-rebinding protection)
 KNOWLEDGE_MCP = knowledge_server.build_server().http_app(

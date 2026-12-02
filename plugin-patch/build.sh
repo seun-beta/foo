@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Build the Mattermost Agents plugin v2.9.0 with our patch: tool-call context (D-27), the
-# front door's HandOff tool (D-90), input/output on the plugin's trace spans (D-92) and
-# thread follow-ups without an @mention (D-94).
-#
-# The patch makes the plugin send the conversation's channel, team, bot and requester
-# to remote MCP servers in tool-call `_meta` (keys `com.mattermost/*`), so our servers
-# can enforce the channel-audience rule (D-18) in code.
+# Build the Mattermost Agents plugin v2.9.0 with our patch: the conversation's channel,
+# team, bot and requester in each tool call's `_meta` (keys `com.mattermost/*`, so our
+# servers enforce scope and the denylist in code), the front door's HandOff tool,
+# input/output on the plugin's trace spans, and thread follow-ups without an @mention.
 #
 # Output: .local/plugin-build/mattermost-plugin-agents-v2.9.0+foo.4-linux-amd64.tar.gz
 # The bundle is the official signed release (webapp, assets, manifest) with only the

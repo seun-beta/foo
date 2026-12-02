@@ -5,7 +5,7 @@
                                      Langfuse's `judge` evaluator grades each reply
 
 Needs a crawled index (python -m foo_coworkers.knowledge crawl --full) and the Langfuse
-datasets (D-74). Results: the printed table, and the experiments in Langfuse.
+datasets. Results: the printed table, and the experiments in Langfuse.
 """
 
 from __future__ import annotations

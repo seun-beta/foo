@@ -1,4 +1,4 @@
-"""The Celery app (D-64): Redis as the broker, and Celery beat's schedule. The tasks are in
+"""The Celery app: Redis as the broker, and Celery beat's schedule. The tasks are in
 ``tasks.py``; code that only queues work sends tasks by name, so it never imports them.
 
     uv run celery -A foo_coworkers.tasks worker --beat --concurrency 2 --loglevel info
@@ -20,7 +20,7 @@ celery_app.conf.update(
     task_acks_late=True,  # a task a worker dies on is delivered again
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
-    worker_send_task_events=True,  # Flower (D-69) sees each task's state from these events
+    worker_send_task_events=True,  # Flower sees each task's state from these events
     task_send_sent_event=True,
     beat_schedule={
         "mattermost-catch-up": {"task": CATCH_UP_TASK, "schedule": settings.sync.mm_catchup_seconds},

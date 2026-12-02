@@ -1,4 +1,4 @@
-# PR Helper (D-85): in the team-eng channels; lists PRs waiting for review, summarises
+# PR Helper: in the team-eng channels; lists PRs waiting for review, summarises
 # one, comments when asked. Read-mostly.
 name: pr-helper
 display_name: PR Helper

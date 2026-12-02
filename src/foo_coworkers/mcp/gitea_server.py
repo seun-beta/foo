@@ -1,11 +1,11 @@
-"""The foo-gitea MCP server (D-80): read files and pull requests live, open draft pull requests
-and comment on them, always as the requesting user (admin Basic auth + ``Sudo: <login>``,
-D-17), so Gitea's own permissions decide. Reads go through ``Guard.visible`` like search
-results (scope, denylist, screening, links); writes are ``ask`` (D-06) and run once per write
-key (D-35, D-79).
+"""The foo-gitea MCP server: read files and pull requests live, open draft pull requests
+and comment on them, always as the requesting user (admin Basic auth + ``Sudo: <login>``),
+so Gitea's own permissions decide. Reads go through ``Guard.visible`` like search
+results (scope, denylist, screening, links); writes are ``ask`` and run once per write
+key.
 Mounted in the app at ``/gitea/mcp``.
 
-Why ours and not ``gitea-mcp``: see D-36 and D-80.
+Why ours and not ``gitea-mcp``: the same guard, write key and audit as every tool (DESIGN.md).
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ class Gitea:
     """Gitea's API as one user: every call sends ``Sudo``."""
 
     def __init__(self, client: httpx.AsyncClient, url: str, settings: McpSettings) -> None:
-        self.url = url  # what people open: links are built from it, not html_url (D-68)
+        self.url = url  # what people open: links are built from it, not html_url
         self._client = client
         self._settings = settings
 

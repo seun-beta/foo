@@ -71,7 +71,7 @@ def _bookstack_auth() -> str:
                 env[key.strip()] = value.strip()
     tid, sec = env.get("FOO_BOOKSTACK_TOKEN_ID"), env.get("FOO_BOOKSTACK_TOKEN_SECRET")
     if not (tid and sec):
-        sys.exit("No BookStack token in .env. Run .claude/skills/foo-env/scripts/bookstack_token.sh")
+        sys.exit("No BookStack token in .env. Run scripts/bookstack_token.sh")
     return f"Token {tid}:{sec}"
 
 

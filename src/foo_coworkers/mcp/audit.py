@@ -1,4 +1,4 @@
-"""The audit log (D-15) and write keys (D-06, D-35) in foo-db's ``audit`` schema.
+"""The audit log and write keys in foo-db's ``audit`` schema.
 
 Each method uses its own short session, so an audit row is kept even when the tool call
 it records fails and its own session rolls back."""

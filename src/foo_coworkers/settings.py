@@ -1,4 +1,4 @@
-"""Every setting, with its value. Secrets come from ``.env`` (D-70). Environment variables
+"""Every setting, with its value. Secrets come from ``.env``. Environment variables
 override any value: ``FOO_<NAME>``, or ``FOO_<SECTION>__<NAME>`` inside a section."""
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ class KnowledgeSettings(Section):
     bookstack_email_domain: str = "@foo.example"  # BookStack users map to usernames by email
     chat_title_chars: int = 80  # a chat thread's title is its first line, cut to this length
     cli_sources: frozenset[Source] = ALL_SOURCES
-    # Ranking (D-31): score = rrf * authority * freshness * activity * trust
+    # Ranking: score = rrf * authority * freshness * activity * trust
     search_results: int = 8
     conflict_search_results: int = 10
     rrf_k: int = 60
@@ -40,13 +40,13 @@ class KnowledgeSettings(Section):
     freshness_drop: float = 0.05  # an item freshness_days old loses this share of its score
     freshness_days: int = 1460
     activity: float = 0.02  # score boost per log(1 + chat links to the item)
-    max_live_checks: int = 30  # live source checks per search (D-34)
+    max_live_checks: int = 30  # live source checks per search
     max_disputes_shown: int = 5
     snippet_chars: int = 400
-    max_similar: int = 2  # near-duplicates kept in one result list (D-46)
+    max_similar: int = 2  # near-duplicates kept in one result list
     similar_title: float = 0.7  # title word overlap (Jaccard) that makes two titles "mostly the same"
     similar_anywhere: frozenset[Source] = frozenset({"mattermost"})  # else only in the same container
-    stale_after_days: int = 365  # a wiki page without a review marker goes stale after this (D-32)
+    stale_after_days: int = 365  # a wiki page without a review marker goes stale after this
 
 
 class OwnershipSettings(Section):
@@ -63,7 +63,7 @@ class OwnershipSettings(Section):
     disputed_factor: float = 0.5
     confidence_digits: int = 3
     chat_detail_chars: int = 160
-    ask_when_unclear: str = "eng-all"  # route_request points here when every team claim is stale (D-52)
+    ask_when_unclear: str = "eng-all"  # route_request points here when every team claim is stale
 
 
 class AppSettings(Section):
@@ -90,11 +90,11 @@ class McpSettings(Section):
 
 class CoworkersSettings(Section):
     templates_dir: Path = ROOT / "templates"
-    # Every coworker's LLM unless its template names its own model (D-86).
+    # Every coworker's LLM unless its template names its own model.
     service: str = "OpenAI"  # the LLM service's name in the Agents plugin
     model: str = "gpt-5.6-terra"
     # The plugin authorises Accept/Reject against its default bot when the webapp names none, so
-    # it must be usable everywhere: the front door (D-77). Empty means "the first bot".
+    # it must be usable everywhere: the front door. Empty means "the first bot".
     default_bot: str = "assistant"
     mattermost_timeout: float = 30
     error_chars: int = 300
@@ -112,11 +112,12 @@ class FormSettings(Section):
 class TracingSettings(Section):
     enabled: bool = True  # the test suite turns it off
     environment: str = "development"
-    # Continue the plugin's trace from _meta and open no fastmcp spans (D-73).
+    # Continue the plugin's trace from _meta and open no fastmcp spans.
     fastmcp_mode: Literal["native", "propagation_only", "off"] = "propagation_only"
     # FastAPI's request spans have no parent and would stop fastmcp continuing the plugin's trace.
     fastapi_spans: bool = False
     redacted: str = "[credential redacted]"
+    plugin_otlp_endpoint: str = "host.docker.internal:4317"  # the OTel collector, from Mattermost
 
 
 class PromptsSettings(Section):
@@ -174,7 +175,7 @@ class SecuritySettings(Section):
     classifier_reasoning_effort: str = "low"
     classifier_timeout: float = 30
     classifier_workers: int = 8
-    # Tool calls carry no post id: links returned this long before a reply count for it (D-60).
+    # Tool calls carry no post id: links returned this long before a reply count for it.
     citation_window_minutes: int = 60
     listener_retry_seconds: float = 5
     scan_sample: int = 40  # `security scan`: documents classified besides the pre-filter's hits
@@ -182,7 +183,7 @@ class SecuritySettings(Section):
     secret_files: list[Path] = [ROOT / ".env"]  # the app refuses to start while one is group/world-readable
 
 
-# Never indexed, returned or acted on (D-05). The draft wiki policy "Acceptable Use of AI Tools"
+# Never indexed, returned or acted on. The draft wiki policy "Acceptable Use of AI Tools"
 # names payroll, HR cases, security and exec channels; the rest are our extras.
 DENYLIST = Denylist(
     channels=frozenset(
@@ -205,7 +206,7 @@ class Settings(BaseSettings):
     admin_password: str  # the seeded admin accounts', the same in all four systems
 
     # *_url is what people open (every stored link and citation); *_api_url is where our code
-    # calls it: the same on the host, the Compose service name in our containers (D-68).
+    # calls it: the same on the host, the Compose service name in our containers.
     mm_url: str = "http://localhost:8065"
     mm_api_url: str = "http://localhost:8065"
     mm_admin_user: str = "admin"
@@ -224,7 +225,7 @@ class Settings(BaseSettings):
     redmine_api_url: str = "http://localhost:3080"
     redmine_admin_api_key: str
 
-    mcp_shared_secret: str  # the Agents plugin sends it to our MCP servers (D-17)
+    mcp_shared_secret: str  # the Agents plugin sends it to our MCP servers
     openai_api_key: str = Field(validation_alias="OPENAI_API_KEY")
 
     langfuse_url: str = "http://localhost:3001"

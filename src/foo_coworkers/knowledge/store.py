@@ -57,7 +57,7 @@ async def lock(session: AsyncSession, key: str) -> None:
 async def upsert_documents(session: AsyncSession, docs: list[Doc], embedder: Embedder) -> int:
     """Insert or update ``docs``; re-chunk and re-embed only those whose title, context or
     body changed. A doc older than the stored one is skipped: older data never overwrites
-    newer (a crawl and the sync task may fetch the same item, D-09). Returns how many
+    newer (a crawl and the sync task may fetch the same item). Returns how many
     were (re-)embedded."""
     if not docs:
         return 0

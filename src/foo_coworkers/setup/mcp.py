@@ -1,5 +1,5 @@
 """Register our MCP servers in the Agents plugin config, idempotently: our entries (with the
-shared-secret header and approval policies, D-06) are added or replaced, every other entry kept.
+shared-secret header and approval policies) are added or replaced, every other entry kept.
 The config is a full-replace PUT, so each change reads it and writes it straight back."""
 
 from __future__ import annotations
