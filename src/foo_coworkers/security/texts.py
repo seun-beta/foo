@@ -32,7 +32,7 @@ SENSITIVE_KINDS = {
     "personal": "private data about a person",
 }
 CITATION_FLAG = (
-    "**Citation check:** {count} link(s) in the reply above were not among the sources the tools "
-    "returned to @{username} in this conversation: {links}. Treat them with care: they may be made "
-    "up, or come from content the checks didn't see."
+    "**Citation check:** {count} link(s) in the reply above point outside Foo Corp's systems and "
+    "weren't written by anyone in this thread: {links}. Treat them with care: they may be made up, "
+    "or planted in content the coworker read."
 )

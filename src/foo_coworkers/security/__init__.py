@@ -8,7 +8,6 @@ from pathlib import Path
 
 from foo_coworkers.db import Sessions
 from foo_coworkers.mcp.guard import SecurityChecks
-from foo_coworkers.security.citations import ReturnedLinks
 from foo_coworkers.security.limits import CallLimiter
 from foo_coworkers.security.screen import Classifications, Classifier, ContentScreen
 from foo_coworkers.settings import SecuritySettings
@@ -22,7 +21,6 @@ def checks(section: SecuritySettings, sessions: Sessions, classifier: Classifier
     return SecurityChecks(
         limiter=CallLimiter(sessions, section),
         screen=screen,
-        links=ReturnedLinks(sessions, section.citation_window_minutes),
     )
 
 

@@ -29,19 +29,22 @@ class DbCoworkerRegistry:
             rows = await session.scalars(select(Coworker).order_by(Coworker.name))
             return [_config(row) for row in rows]
 
-    async def set_paused(self, name: str, paused: bool) -> None:
-        """Raises KeyError for an unknown coworker."""
+    async def set_paused_by(self, name: str, username: str | None) -> None:
+        """Pause as ``username``, or resume with None. Raises KeyError for an unknown coworker."""
         async with self._sessions() as session, session.begin():
             found = await session.scalar(
-                update(Coworker).where(Coworker.name == name).values(paused=paused).returning(Coworker.name)
+                update(Coworker)
+                .where(Coworker.name == name)
+                .values(paused_by=username)
+                .returning(Coworker.name)
             )
         if found is None:
             raise KeyError(name)
 
-    async def paused(self, name: str) -> bool:
-        """False for a coworker not provisioned yet."""
+    async def paused_by(self, name: str) -> str | None:
+        """None for a running coworker or one not provisioned yet."""
         async with self._sessions() as session:
-            return bool(await session.scalar(select(Coworker.paused).where(Coworker.name == name)))
+            return await session.scalar(select(Coworker.paused_by).where(Coworker.name == name))
 
     async def bot_user_ids(self) -> list[str]:
         async with self._sessions() as session:
@@ -82,5 +85,5 @@ def _config(row: Coworker) -> CoworkerConfig:
         display_name=row.display_name,
         routing=row.routing,
         where=row.where,
-        paused=row.paused,
+        paused_by=row.paused_by,
     )

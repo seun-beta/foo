@@ -4,6 +4,7 @@ Any team at Foo Corp can set up **agentic coworkers**: Mattermost bots that answ
 
 - **[DESIGN.md](DESIGN.md)**: architecture, design decisions, trade-offs, what I'd change in production.
 - **[ONE_PAGER.md](ONE_PAGER.md)**: the same on one page.
+- **[DEMO.md](DEMO.md)**: a 15-minute walk through every part.
 - The task: [TASK.md](TASK.md).
 
 ## Run it
@@ -15,20 +16,22 @@ cp .env.example .env          # then set OPENAI_API_KEY in it
 scripts/bootstrap.sh          # ~15 min the first time
 ```
 
-[bootstrap.sh](scripts/bootstrap.sh) generates the other secrets and starts Langfuse and the company's systems (the first start restores [seed/](seed/)). It then adds what the seed lacks (a BookStack token, a Redmine API key), builds and installs our patched Agents plugin, registers `/coworker`, starts our services and runs the first crawl of the index. It's safe to run again.
+[bootstrap.sh](scripts/bootstrap.sh) generates the other secrets and starts Langfuse and the company's systems (the first start restores [seed/](seed/)). It sets the demo logins below, then adds what the seed lacks (a BookStack token, a Redmine API key), builds and installs our patched Agents plugin, registers `/coworker`, starts our services and runs the first crawl of the index. It's safe to run again.
 
 | System | URL | Login |
 |---|---|---|
-| Mattermost | http://localhost:8065 | admin `admin` · employees e.g. `lee.kowalski` / `Foo-User-2026!` |
-| Gitea | http://localhost:3000 | `foo-admin` |
-| BookStack | http://localhost:6875 | `admin@foo.example` · employees `lee.kowalski@foo.example` |
-| Redmine | http://localhost:3080 | `admin` |
-| Langfuse (prompts, traces) | http://localhost:3001 | `admin@foo.example`, password in `.env` |
-| Flower (Celery tasks) | http://127.0.0.1:5555 | `FLOWER_BASIC_AUTH` in `.env` |
+| System | URL | Admin | Employees |
+|---|---|---|---|
+| Mattermost | http://localhost:8065 | `admin` | `lee.kowalski` |
+| Gitea | http://localhost:3000 | `admin@example.com` (user `foo-admin`: Gitea reserves `admin`) | `riley.osei` (engineers only) |
+| BookStack | http://localhost:6875 | `admin@example.com` | `lee.kowalski@foo.example` |
+| Redmine | http://localhost:3080 | `admin` | `lee.kowalski` |
+| Langfuse (prompts, traces) | http://localhost:3001 | `admin@example.com` / `adminadmin` (Langfuse needs 8+) | |
+| Flower (Celery tasks) | http://127.0.0.1:5555 | `admin` | |
 
-Admin password everywhere: `Foo-Admin-2026!`.
+Every password is `admin` (Langfuse: `adminadmin`): a local demo shortcut that bootstrap writes over the seed's passwords. Employees log in as `firstname.lastname`.
 
-**Reset:** `docker compose -p takehome down -v && scripts/bootstrap.sh` (Langfuse is a separate project and keeps its data). **After a code change:** `docker compose -p takehome up -d --wait --build`.
+**Reset:** `docker compose -p takehome down -v && scripts/bootstrap.sh` (Langfuse is a separate project and keeps its data; `docker compose -f docker-compose.langfuse.yml down -v` wipes it too). **After a code change:** `docker compose -p takehome up -d --wait --build`.
 
 ## Try it
 

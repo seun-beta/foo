@@ -56,7 +56,7 @@ def test_where_says_where_a_coworker_can_be_used() -> None:
 def test_agent_body_maps_template_to_plugin_fields() -> None:
     template = templates.load(TEMPLATES / "it-helpdesk.yaml")
     body = agent_body(
-        template, service_id="svc", channel_ids=["c4"], user_ids=[], owner_id="u-owner", paused=False
+        template, service_id="svc", channel_ids=["c4"], user_ids=[], owner_id="u-owner", paused_by=None
     )
     assert body["username"] == "it-helpdesk"
     assert (body["customInstructions"], body["disableTools"]) == (template.instructions, False)
@@ -132,12 +132,13 @@ async def test_a_paused_coworker_only_says_it_is_paused(sessions: Sessions) -> N
     registry = DbCoworkerRegistry(sessions)
     template = templates.load(TEMPLATES / "it-helpdesk.yaml")
     await (await Provisioner.open(mm, registry, "coworker-demo")).provision(template)
-    await registry.set_paused("it-helpdesk", True)
+    await registry.set_paused_by("it-helpdesk", "admin")
     await (await Provisioner.open(mm, registry, "coworker-demo")).provision(template)
     body = mm.agents_put[-1]
     assert body["disableTools"] is True
     assert body["customInstructions"].endswith(
-        "\"@it-helpdesk is paused by its owner @luca.petrov, so it can't help right now. "
-        'Ask @luca.petrov or another coworker in the meantime."'
+        "\"@it-helpdesk is paused: it won't answer questions or use any tools until it's turned back "
+        "on. @admin paused it. Its owner @luca.petrov or a system admin can turn it back on with "
+        '`/coworker resume it-helpdesk`. Until then, ask another coworker for help."'
     )
-    assert (await registry.by_name("it-helpdesk")).paused  # provisioning again keeps the pause
+    assert (await registry.by_name("it-helpdesk")).paused_by == "admin"  # provisioning again keeps it

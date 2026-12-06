@@ -30,10 +30,10 @@ async def test_upsert_replaces_owner_and_scope(sessions: Sessions) -> None:
 async def test_pause_survives_provisioning_again(sessions: Sessions) -> None:
     registry = DbCoworkerRegistry(sessions)
     await registry.upsert(config(), agent_id="a1")
-    await registry.set_paused("it-helpdesk", True)
+    await registry.set_paused_by("it-helpdesk", "admin")
     await registry.upsert(config(), agent_id="a1")
-    assert (await registry.by_name("it-helpdesk")).paused
-    await registry.set_paused("it-helpdesk", False)
-    assert not (await registry.by_name("it-helpdesk")).paused
+    assert (await registry.by_name("it-helpdesk")).paused_by == "admin"
+    await registry.set_paused_by("it-helpdesk", None)
+    assert (await registry.by_name("it-helpdesk")).paused_by is None
     with pytest.raises(KeyError):
-        await registry.set_paused("nobody", True)
+        await registry.set_paused_by("nobody", "admin")

@@ -34,7 +34,7 @@ async def provision() -> None:
         await engine.dispose()
     default = settings.coworkers.default_bot
     # allowUnsafeLinks is "Render AI-generated links": off, every link in a reply is plain text.
-    # The citation listener flags links the tools didn't return.
+    # The citation listener flags links outside our systems that nobody in the thread wrote.
     plugin = {"defaultBotName": default, "allowUnsafeLinks": True}
     async with await plugin_client() as client:
         await update_config(client, lambda config: {**config, **plugin})

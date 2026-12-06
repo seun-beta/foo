@@ -70,6 +70,14 @@ async def test_restricted_content_is_never_indexed(crawled: Knowledge, scratch_s
     assert ("mattermost", "team-legal-ip") in containers and ("bookstack", "people-ops") in containers
 
 
+async def test_tickets_carry_their_status(crawled: Knowledge) -> None:
+    session = crawled.index.session
+    with_status = select(Document.source).where(Document.status.is_not(None)).distinct()
+    assert set(await session.scalars(with_status)) == {"redmine"}
+    status = select(Document.status).where(Document.doc_id == "redmine:issue:20")
+    assert await session.scalar(status) == "In Progress"  # as seeded
+
+
 async def test_restricted_principals_are_never_recorded(crawled: Knowledge) -> None:
     session = crawled.index.session
     principals = set(await session.scalars(select(Membership.principal).distinct()))

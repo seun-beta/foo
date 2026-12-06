@@ -1,6 +1,6 @@
 # Agentic coworkers for Foo Corp
 
-Take-home: a system that lets any of Foo Corp's ~300 teams set up "agentic coworkers" on Mattermost, with the trade-offs, design decisions and production changes documented. Task: `TASK.md`. How to run: `README.md`. Why it's built this way: `DESIGN.md` (decisions §4, trade-offs §6, production §7); `ONE_PAGER.md` is the short version. Older decision history (D-NN/T-NN) is in git: `git show 9b2ddbe:docs/DECISIONS.md`.
+Take-home: a system that lets any of Foo Corp's ~300 teams set up "agentic coworkers" on Mattermost, with the trade-offs, design decisions and production changes documented. Task: `TASK.md`. How to run: `README.md`. Why it's built this way: `DESIGN.md` (decisions §4, trade-offs §6, production §7); `ONE_PAGER.md` is the short version; `DEMO.md` is the interview demo. Older decision history (D-NN/T-NN) is in git: `git show 9b2ddbe:docs/DECISIONS.md`.
 
 The user's interview covers **a demo, the architecture, the trade-offs and improvements**. `notes.md` and `need_to_remember.md` are the user's own files: **don't edit them**. End meaningful work with a short **"For your notes"** list of talking points.
 

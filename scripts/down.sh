@@ -1,0 +1,1 @@
+docker compose -p takehome down -v && scripts/bootstrap.sh

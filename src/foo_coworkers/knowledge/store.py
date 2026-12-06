@@ -24,7 +24,18 @@ PRINCIPAL_PREFIX: dict[Source, str] = {
     "mattermost": "mm:",
 }
 DERIVED_LOCK = "knowledge-derived"  # one transaction at a time rewrites links and ownership evidence
-DOC_COLUMNS = ("source", "container", "url", "title", "context", "body", "updated_at", "owner", "visibility")
+DOC_COLUMNS = (
+    "source",
+    "container",
+    "url",
+    "title",
+    "context",
+    "body",
+    "updated_at",
+    "owner",
+    "visibility",
+    "status",
+)
 
 
 @dataclass(frozen=True)
@@ -46,6 +57,7 @@ def _doc_row(doc: Doc) -> dict[str, Any]:
         "updated_at": doc.updated_at,
         "owner": doc.owner,
         "visibility": sorted(doc.visibility),
+        "status": doc.status,
     }
 
 

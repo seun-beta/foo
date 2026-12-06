@@ -21,7 +21,7 @@ from websockets.asyncio.client import connect
 
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.security import texts
-from foo_coworkers.security.citations import Reply, ReturnedLinks, links_in, unreturned
+from foo_coworkers.security.citations import CheckLog, Reply, links_in, untrusted
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +32,6 @@ FLAG_PROP = "foo_citation_check"  # marks our own flag replies, so they aren't c
 
 class Reader(Protocol):
     async def given_messages(self, root_id: str) -> list[str]: ...
-    async def username(self, user_id: str) -> str: ...
 
 
 class FlagPoster(Protocol):
@@ -54,9 +53,6 @@ class AdminReader:
             if REQUESTER_PROP not in post["props"] and FLAG_PROP not in post["props"]
         ]
 
-    async def username(self, user_id: str) -> str:
-        return str((await self._admin.api("GET", f"/users/{user_id}"))["username"])
-
 
 class BotPoster:
     def __init__(self, clients: dict[str, Mattermost]) -> None:
@@ -76,19 +72,22 @@ class BotPoster:
 
 
 class CitationChecker:
-    """``instruction_links``: per bot, the links in the coworker's own instructions (a
+    """``trusted_hosts``: our own systems' hosts and the configured extras.
+    ``instruction_links``: per bot, the links in the coworker's own instructions (a
     helpdesk's ticket form, say); like links people wrote in the thread, they aren't flagged."""
 
     def __init__(
         self,
-        links: ReturnedLinks,
+        checks: CheckLog,
         reader: Reader,
         poster: FlagPoster,
+        trusted_hosts: frozenset[str],
         instruction_links: dict[str, list[str]],
     ) -> None:
-        self._links = links
+        self._checks = checks
         self._reader = reader
         self._poster = poster
+        self._trusted_hosts = trusted_hosts
         self._instruction_links = instruction_links
 
     async def handle(self, bot_user_id: str, event: dict[str, Any]) -> list[str] | None:
@@ -98,15 +97,11 @@ class CitationChecker:
         messages = await self._reader.given_messages(reply.root_id)
         given = [link for message in messages for link in links_in(message)]
         given += self._instruction_links.get(bot_user_id, [])
-        flagged = unreturned(reply, await self._links.returned_for(reply), given)
-        is_new = await self._links.save_check(reply, len(links_in(reply.message)), flagged)
+        flagged = untrusted(reply, self._trusted_hosts, given)
+        is_new = await self._checks.save(reply, len(links_in(reply.message)), flagged)
         if is_new and flagged:
             log.warning("citation check flagged %s in post %s", flagged, reply.post_id)
-            message = texts.CITATION_FLAG.format(
-                count=len(flagged),
-                username=await self._reader.username(reply.requester_id),
-                links=", ".join(flagged),
-            )
+            message = texts.CITATION_FLAG.format(count=len(flagged), links=", ".join(flagged))
             await self._poster.post_flag(reply, message)
         return flagged
 
@@ -156,7 +151,12 @@ async def instruction_links(admin: Mattermost, bot_user_ids: list[str]) -> dict[
 
 
 async def run(
-    admin: Mattermost, bot_user_ids: list[str], links: ReturnedLinks, socket_url: str, retry_seconds: float
+    admin: Mattermost,
+    bot_user_ids: list[str],
+    checks: CheckLog,
+    trusted_hosts: frozenset[str],
+    socket_url: str,
+    retry_seconds: float,
 ) -> None:
     """Mint a token per bot and watch every bot until cancelled (the app shutting down), then
     revoke the tokens."""
@@ -167,7 +167,7 @@ async def run(
     }
     clients = {bot: admin.with_token(token["token"]) for bot, token in tokens.items()}
     try:
-        checker = CitationChecker(links, AdminReader(admin), BotPoster(clients), instructions)
+        checker = CitationChecker(checks, AdminReader(admin), BotPoster(clients), trusted_hosts, instructions)
         async with asyncio.TaskGroup() as group:
             for bot, token in tokens.items():
                 group.create_task(watch(socket_url, bot, token["token"], checker, retry_seconds))

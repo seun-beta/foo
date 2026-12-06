@@ -83,7 +83,7 @@ class KnowledgeTools:
     async def who_owns(self, headers: Headers, meta: Meta, entity: str) -> str:
         async with self._guard.call("who_owns", headers, meta, {"entity": entity}) as call:
             owners = await self._graph.who_owns(entity, ctx=call.ctx)
-            claims = await self._guard.visible_claims(call, owners)
+            claims = await self._guard.visible_claims(owners)
             call.detail = f"claims={len(claims)}"
             return call.reply(
                 _dumps(
@@ -98,7 +98,7 @@ class KnowledgeTools:
     async def route_request(self, headers: Headers, meta: Meta, entity: str) -> str:
         async with self._guard.call("route_request", headers, meta, {"entity": entity}) as call:
             owners = await self._graph.who_owns(entity, ctx=call.ctx)
-            claims = await self._guard.visible_claims(call, owners)
+            claims = await self._guard.visible_claims(owners)
             if not claims:
                 call.detail = "no owner"
                 return call.reply(
@@ -130,7 +130,7 @@ class KnowledgeTools:
             others = [
                 coworker
                 for coworker in await self._registry.all()
-                if coworker.name != call.coworker.name and not coworker.paused
+                if coworker.name != call.coworker.name and not coworker.paused_by
             ]
             call.detail = f"{len(others)} coworkers"
             if not others:
@@ -178,6 +178,7 @@ def _hit(hit: SearchHit, text_key: str = "snippet") -> dict[str, Any]:
         "container": hit.container,
         "updated_at": hit.updated_at.isoformat(),
         "owner": hit.owner,
+        "status": hit.status,
         "visible_to": sorted(hit.visibility),
         "stale": hit.stale,
         "stale_reason": hit.stale_reason,

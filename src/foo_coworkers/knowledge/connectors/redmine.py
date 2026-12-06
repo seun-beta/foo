@@ -124,6 +124,7 @@ class Redmine:
             updated_at=datetime.fromisoformat(issue["updated_on"]),
             owner=assignee,
             visibility=frozenset(visibility),
+            status=issue["status"]["name"],
         )
 
     async def check(self, doc_id: str, username: str) -> Check:

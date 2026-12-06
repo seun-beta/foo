@@ -343,7 +343,7 @@ async def pause(services: Services, admin: Mattermost, user_id: str, username: s
     roles = str((await admin.api("GET", f"/users/{user_id}"))["roles"]).split()
     if coworker.owner != username and ADMIN_ROLE not in roles:
         return texts.NOT_OWNER.format(name=name, owner=coworker.owner)
-    await registry.set_paused(name, words[0] == "pause")
+    await registry.set_paused_by(name, username if words[0] == "pause" else None)
     template = next(
         found for found in await all_templates(services.settings, services.sessions) if found.name == name
     )

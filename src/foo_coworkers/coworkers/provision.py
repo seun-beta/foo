@@ -78,12 +78,14 @@ def agent_body(
     channel_ids: list[str],
     user_ids: list[str],
     owner_id: str,
-    paused: bool,
+    paused_by: str | None,
 ) -> dict[str, Any]:
     """The plugin's AgentRequestFields (api/api_agents.go) for a template."""
     instructions = (
-        prompts.text_prompt("coworkers/paused").compile(name=template.name, owner=template.owner).strip()
-        if paused
+        prompts.text_prompt("coworkers/paused")
+        .compile(name=template.name, owner=template.owner, paused_by=paused_by)
+        .strip()
+        if paused_by
         else template.instructions
     )
     return {
@@ -106,7 +108,7 @@ def agent_body(
         "autoEnableNewMCPTools": False,
         "mcpDynamicToolLoading": False,
         "useServiceAccountAuth": False,  # tools run as the requesting user
-        "disableTools": paused,  # no tools at all, not even the plugin's own
+        "disableTools": paused_by is not None,  # no tools at all, not even the plugin's own
         "enableVision": False,
         "maxToolTurns": template.max_tool_turns,
     }
@@ -142,7 +144,7 @@ class Provisioner:
             channel_ids=self._channel_ids(channels),
             user_ids=[await self.mm.user_id(username) for username in template.users.names],
             owner_id=await self.mm.user_id(template.owner),
-            paused=await self.registry.paused(template.name),
+            paused_by=await self.registry.paused_by(template.name),
         )
         agents = await self.mm.plugin("GET", "/agents")
         existing = [agent for agent in agents if agent["name"] == template.name]

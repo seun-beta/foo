@@ -53,4 +53,4 @@ PAGE_CREATED = "Created [{name}]({url}). Requested by {username}."
 # Routing
 NO_COWORKERS = "No other coworker can be used here."
 COWORKER_ROW = "- @{name} ({display_name}): {routing} Can be used: {where}."
-PAUSED = "Refused: @{name} is paused by its owner."
+PAUSED = "Refused: @{name} was paused by @{paused_by}."

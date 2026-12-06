@@ -20,6 +20,7 @@ class Doc:
     updated_at: datetime
     owner: str | None
     visibility: Visibility
+    status: str | None = None  # a ticket's workflow status ("New", "Closed"); a column, never embedded
 
 
 @dataclass

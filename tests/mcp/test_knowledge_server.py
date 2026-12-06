@@ -291,7 +291,7 @@ DESK = replace(
     routing="IT.",
     where="~help-it",
 )
-PAUSED = replace(COWORKER, name="old-desk", bot_user_id="z" * 26, paused=True)
+PAUSED = replace(COWORKER, name="old-desk", bot_user_id="z" * 26, paused_by="luca.petrov")
 
 
 async def test_find_coworker_lists_the_other_unpaused_coworkers(env: Env) -> None:
@@ -302,7 +302,7 @@ async def test_find_coworker_lists_the_other_unpaused_coworkers(env: Env) -> Non
 
 
 async def test_a_paused_coworker_is_refused_and_audited(env: Env) -> None:
-    env.guard = make_guard(env.audit, replace(COWORKER, paused=True))
+    env.guard = make_guard(env.audit, replace(COWORKER, paused_by="luca.petrov"))
     with pytest.raises(RefusedError, match="paused"):
         await search(env, FixedIndex([PUBLIC_DOC]), meta())
     [entry] = env.audit.entries
@@ -312,3 +312,9 @@ async def test_a_paused_coworker_is_refused_and_audited(env: Env) -> None:
 async def test_results_carry_a_markdown_link(env: Env) -> None:
     result = await search(env, FixedIndex([PUBLIC_DOC]), meta())
     assert result["results"][0]["link"] == "[public-doc](http://x/public-doc)"
+
+
+async def test_results_carry_a_tickets_status(env: Env) -> None:
+    ticket = replace(hit("redmine:issue:20", {PUBLIC}, "redmine", "eng"), status="In Progress")
+    result = await search(env, FixedIndex([ticket]), meta())
+    assert result["results"][0]["status"] == "In Progress"

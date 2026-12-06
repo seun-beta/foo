@@ -10,11 +10,11 @@ Compose project **`takehome`** (containers `takehome-<svc>-1`). Everything binds
 | Service | Web / API root | Admin | API auth |
 |---|---|---|---|
 | Mattermost 12.1 | http://localhost:8065 · `/api/v4` | `admin` | `POST /users/login` → `Token` header → `Bearer` |
-| Gitea 1.27.3 | http://localhost:3000 · `/api/v1` | `foo-admin` | HTTP Basic |
-| BookStack v26.09 | http://localhost:6875 · `/api` | `admin@foo.example` | `Token <id>:<secret>` (`FOO_BOOKSTACK_TOKEN_ID`/`_SECRET`) |
+| Gitea 1.27.3 | http://localhost:3000 · `/api/v1` | `foo-admin` (log in as `admin@example.com`; `admin` is reserved) | HTTP Basic |
+| BookStack v26.09 | http://localhost:6875 · `/api` | `admin@example.com` | `Token <id>:<secret>` (`FOO_BOOKSTACK_TOKEN_ID`/`_SECRET`) |
 | Redmine 7.0.3 | http://localhost:3080 (append `.json`) | `admin` | HTTP Basic, or `X-Redmine-API-Key` |
 
-Admins' password: `Foo-Admin-2026!` (`FOO_ADMIN_PASSWORD` in `.env`). Every employee: `<first>.<last>` / `Foo-User-2026!` (`FOO_MM_USER_PASSWORD`). BookStack logins are `<user>@foo.example`.
+Every password is `admin`: bootstrap step 3 writes it over the seed's (`FOO_ADMIN_PASSWORD`, `FOO_MM_USER_PASSWORD` in `.env`) before the apps start. Employees are `<first>.<last>`; BookStack logins are `<user>@foo.example`. Langfuse: `admin@example.com` / `adminadmin` (its login form needs 8+ characters).
 
 ## Commands
 ```sh
@@ -28,7 +28,7 @@ Helpers in `.claude/skills/foo-env/scripts/` (stdlib Python, run from the projec
 - `snapshot.py`: read-only dump to `.local/snapshot/{posts,pages,issues,repos}.jsonl` (~20 s). Grep these before hitting the APIs.
 
 ## After a re-seed or `down -v`
-`scripts/bootstrap.sh` does everything, idempotently: secrets from `.env.example`, Langfuse and the company systems, a BookStack admin token (`scripts/bookstack_token.sh`, through the web UI: BookStack has no token API), the Redmine admin API key (the seed has none: it's inserted into Redmine's `tokens` table), the patched plugin, `setup command`, our services (`setup plugin` sets the LLM service and `AllowedUntrustedInternalConnections`), and the first full crawl.
+`scripts/bootstrap.sh` does everything, idempotently: secrets from `.env.example`, Langfuse and the company systems, a BookStack admin token (`scripts/bookstack_token.sh`, through the web UI: BookStack has no token API), the demo logins (hashes straight into each app's tables: logins don't check password length; Mattermost must not be running, it caches users; BookStack only accepts bcrypt as `$2y$`), the Redmine admin API key (the seed has none: it's inserted into Redmine's `tokens` table), the patched plugin, `setup command`, our services (`setup plugin` sets the LLM service and `AllowedUntrustedInternalConnections`), and the first full crawl.
 
 ## Gotchas
 - Start Langfuse (`docker compose -f docker-compose.langfuse.yml up -d --wait`) **before** the stack: `setup` reads and seeds prompts there and exits with `ConnectError` otherwise. A wiped Langfuse is rebuilt by bootstrap (prompts, eval datasets, judge).

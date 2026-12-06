@@ -7,7 +7,7 @@
 4. The conversation's own channel must not be on the denylist.
 5. Results: what the requester may read (the index and the live checks apply their rights),
    inside the coworker's scope and not on the denylist; then screened for prompt
-   injection and sensitive data, and their links recorded for the citation check. In a
+   injection and sensitive data. In a
    channel the requester decides what the channel sees: the plugin holds every result
    for their Share / Keep private before the bot replies.
 6. One audit row per call: ok, refused or error.
@@ -66,24 +66,15 @@ class Screen(Protocol):
     async def evidence(self, items: tuple[Evidence, ...]) -> tuple[Evidence, ...]: ...
 
 
-class LinkLog(Protocol):
-    async def record(
-        self, *, tool: str, bot_user_id: str, user_id: str, channel_id: str, urls: list[str]
-    ) -> None: ...
-
-
 @dataclass(frozen=True)
 class SecurityChecks:
     limiter: Limiter
     screen: Screen
-    links: LinkLog
 
 
 @dataclass
 class Call:
     """One tool call in progress. Tools set ``detail`` and ``doc_ids`` for the audit row.
-    ``links`` are the links returned to the requester, for the citation check: the
-    guard adds every result it lets through; a tool adds links it makes itself.
     ``output`` is what the tool returns to the model, set with ``reply``."""
 
     tool: str
@@ -92,7 +83,6 @@ class Call:
     arguments: Mapping[str, Any]
     detail: str = ""
     doc_ids: list[str] = field(default_factory=list)
-    links: list[str] = field(default_factory=list)
     output: str = ""
 
     def reply(self, output: str) -> str:
@@ -134,9 +124,9 @@ class Guard:
         except KeyError:
             await self._record(tool, ctx, arguments, "refused", "unknown coworker bot")
             raise RefusedError(messages.UNKNOWN_COWORKER) from None
-        if coworker.paused:
+        if coworker.paused_by:
             await self._record(tool, ctx, arguments, "refused", "coworker paused")
-            raise RefusedError(messages.PAUSED.format(name=coworker.name))
+            raise RefusedError(messages.PAUSED.format(name=coworker.name, paused_by=coworker.paused_by))
         call = Call(tool, ctx, coworker, arguments)
         with tracing.span(
             tool,
@@ -159,13 +149,6 @@ class Guard:
                 raise
             span.update(output=call.output, metadata={"detail": call.detail, "doc_ids": call.doc_ids})
         await self._record(tool, ctx, arguments, "ok", call.detail, tuple(call.doc_ids))
-        await self._security.links.record(
-            tool=tool,
-            bot_user_id=ctx.bot_user_id,
-            user_id=ctx.user_id,
-            channel_id=ctx.channel_id,
-            urls=call.links,
-        )
 
     async def visible(self, call: Call, hits: list[SearchHit]) -> list[SearchHit]:
         """The hits this reply may use, screened.
@@ -187,18 +170,14 @@ class Guard:
                     )
                     dropped.append(hit.doc_id)
             span.update(output={"shown": [hit.doc_id for hit in shown], "dropped": dropped})
-        screened = await self._security.screen.hits(shown)
-        call.links += [hit.url for hit in screened]
-        return screened
+        return await self._security.screen.hits(shown)
 
-    async def visible_claims(self, call: Call, claims: list[OwnerClaim]) -> list[OwnerClaim]:
+    async def visible_claims(self, claims: list[OwnerClaim]) -> list[OwnerClaim]:
         """Each claim with its evidence screened like search results. The graph
         already left out evidence the requester can't read."""
         everything = tuple(item for claim in claims for item in claim.evidence)
         screened = iter(await self._security.screen.evidence(everything))
-        shown = [replace(claim, evidence=tuple(next(screened) for _ in claim.evidence)) for claim in claims]
-        call.links += [item.url for claim in claims for item in claim.evidence]
-        return shown
+        return [replace(claim, evidence=tuple(next(screened) for _ in claim.evidence)) for claim in claims]
 
     async def _context(
         self, tool: str, headers: Mapping[str, str] | None, meta: Mapping[str, Any] | None

@@ -436,6 +436,7 @@ def _hit(doc: Document, snippet: str, score: float, conflicts_with: tuple[str, .
         owner=doc.owner,
         visibility=frozenset(doc.visibility),
         score=score,
+        status=doc.status,
         stale=doc.stale,
         stale_reason=doc.stale_reason,
         conflicts_with=conflicts_with,

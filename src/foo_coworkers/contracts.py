@@ -159,7 +159,7 @@ class CoworkerConfig:
     display_name: str
     routing: str  # when to send someone to it
     where: str  # where it can be used, for people: "anywhere", "~help-it", ...
-    paused: bool = False  # set by its owner or an admin; the guard refuses every call
+    paused_by: str | None = None  # the owner or an admin who paused it; the guard refuses every call
 
 
 # --- What the knowledge layer returns -------------------------------
@@ -177,6 +177,7 @@ class SearchHit:
     owner: str | None  # username or team that owns the item, if known
     visibility: Visibility
     score: float
+    status: str | None = None  # a ticket's workflow status
     stale: bool = False
     stale_reason: str | None = None
     conflicts_with: tuple[str, ...] = ()  # doc_ids of hits that disagree with this one

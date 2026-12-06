@@ -21,3 +21,6 @@
 4. I'l functionality to handle even more plugins so beyond bookstack, redmine and gitea, user's can add Pagerduty, linear, sap integrations and also handle integrations there. 
 5. I'll make sure evals block bad changes so every change runs through evals and if evals are poor, then the code doesn't go to prod. 
 
+I'll skip threads (or rank them low) when the root post @mentions a coworker and no human has replied. Once a person answers in the thread, it becomes real knowledge again and should be indexed normally.
+
+I'll make some channels non indexable and knowldege docs non indexable setting by admin so not everythign can be seen by the bot. 

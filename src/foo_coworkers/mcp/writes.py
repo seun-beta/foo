@@ -81,5 +81,4 @@ async def write_once(
     await keys.finish_write(key, written.text)
     call.detail = written.detail
     call.doc_ids = [written.doc_id]
-    call.links = [written.url]
     return call.reply(written.text)

@@ -38,9 +38,9 @@ Read tools auto-run (the `_meta` check is the guard); write tools ask. The polic
 
 ## The guard (`mcp/guard.py`)
 - Every tool runs inside `Guard.call(...)`: trusted context → coworker → rate limits → denylisted channel → tool body → audit row (`audit.tool_calls`).
-- Results pass `Guard.visible()` / `visible_claims()`: coworker scope, denylist (the index already applied the requester's rights), then the security screen (injection or sensitive data → title and text replaced by a note, citation kept). Their URLs go into `call.links`, recorded for the citation check; a write sets its own (`Written.url`).
+- Results pass `Guard.visible()` / `visible_claims()`: coworker scope, denylist (the index already applied the requester's rights), then the security screen (injection or sensitive data → title and text replaced by a note, citation kept).
 - The screen's classifier needs `OPENAI_API_KEY`; if it fails, the tool call errors. Pre-scan the index: `uv run python -m foo_coworkers.security scan`.
-- **Citation listener** (app lifespan): one websocket per coworker bot; flags a reply whose links weren't returned to it (links in the agent's instructions or in non-LLM posts in the thread count as given). It sees only channels the bot is in, so `provision` adds bots to their named channels. Bot tokens are revoked on SIGTERM; leftovers have description "citation check" (`GET /users/<bot>/tokens`).
+- **Citation listener** (app lifespan): one websocket per coworker bot; flags a link in a reply unless it's on one of our four systems' `*_url` hosts or `security.citation_trusted_hosts` (docs.mattermost.com: the plugin's own system prompt cites it), or is given (in the agent's instructions or in a non-LLM post in the thread). Nothing is recorded per tool call. It sees only channels the bot is in, so `provision` adds bots to their named channels. Bot tokens are revoked on SIGTERM; leftovers have description "citation check" (`GET /users/<bot>/tokens`).
 
 ## Testing
 - Unit tests build `KnowledgeTools`/`RedmineTools` from `mcp/fakes.py` and `security.fakes.passing_checks()`; `fastmcp.Client(StreamableHttpTransport(url, headers=...))` with `call_tool(name, args, meta={...})` sends `_meta`; `await server.list_tools()` needs no HTTP.

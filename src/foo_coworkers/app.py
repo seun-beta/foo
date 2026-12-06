@@ -27,7 +27,7 @@ from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.mcp import bookstack_server, gitea_server, knowledge_server, redmine_server
 from foo_coworkers.observability import tracing
 from foo_coworkers.security import listener
-from foo_coworkers.security.citations import ReturnedLinks
+from foo_coworkers.security.citations import CheckLog, host_of
 from foo_coworkers.services import Services
 from foo_coworkers.settings import get_settings
 from foo_coworkers.sync import mattermost, receiver
@@ -51,10 +51,18 @@ BOOKSTACK_MCP = bookstack_server.build_server().http_app(
 
 async def citation_listener(services: Services, admin: Mattermost) -> None:
     settings = services.settings
-    links = ReturnedLinks(services.sessions, settings.security.citation_window_minutes)
+    ours = [settings.mm_url, settings.gitea_url, settings.bookstack_url, settings.redmine_url]
+    trusted = frozenset(host_of(url) for url in ours) | frozenset(settings.security.citation_trusted_hosts)
     socket_url = settings.mm_api_url.replace("http", "ws", 1) + "/api/v4/websocket"
     bots = await services.registry().bot_user_ids()
-    await listener.run(admin, bots, links, socket_url, settings.security.listener_retry_seconds)
+    await listener.run(
+        admin,
+        bots,
+        CheckLog(services.sessions),
+        trusted,
+        socket_url,
+        settings.security.listener_retry_seconds,
+    )
 
 
 @asynccontextmanager

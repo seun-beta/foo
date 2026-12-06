@@ -175,9 +175,10 @@ above):
 
 # A paused coworker's whole instructions; it has no tools.
 PAUSED = """\
-Whatever you are asked, reply with exactly this sentence and nothing else:
-"@{{name}} is paused by its owner @{{owner}}, so it can't help right now. Ask @{{owner}} or \
-another coworker in the meantime."
+Whatever you are asked, reply with exactly this message and nothing else:
+"@{{name}} is paused: it won't answer questions or use any tools until it's turned back on. \
+@{{paused_by}} paused it. Its owner @{{owner}} or a system admin can turn it back on with \
+`/coworker resume {{name}}`. Until then, ask another coworker for help."
 """
 
 

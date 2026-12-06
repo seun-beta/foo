@@ -1,6 +1,6 @@
 # Design: agentic coworkers for Foo Corp
 
-What was built, the decisions behind it, what each one gave up, and what I'd change in production. How to run it: [README.md](README.md). The short version: [ONE_PAGER.md](ONE_PAGER.md).
+What was built, the decisions behind it, what each one gave up, and what I'd change in production. How to run it: [README.md](README.md). The short version: [ONE_PAGER.md](ONE_PAGER.md). The demo: [DEMO.md](DEMO.md).
 
 ## 1. The problem
 
@@ -114,11 +114,11 @@ sequenceDiagram
 5. **Access = the coworker's scope ∩ the asker's rights**, re-checked live in the source before anything is returned. This stops the confused deputy (asking a bot for what you can't open). **In a channel, the asker decides what is shared** (the plugin's Share / Keep private). I first required everyone in the channel to be able to read each source, which made repo work impossible in team channels.
 6. **An admin-owned denylist on top.** Restricted channels, the confidential People Ops book, and the Redmine `security` and `people` projects are never indexed, returned or acted on, and calls from a restricted channel are refused. It's one list in `settings.py`, so a future policy owner gets a switch, not a code change.
 7. **Writes run as the asker where the source allows it.** Gitea uses `Sudo` and Redmine uses switch-user, so the source's own permissions decide. BookStack can't act as a user, so we check the edit right with the same rules we mirror for reads, then write with the admin token.
-8. **Our own index, on Glean's patterns.** BookStack and Redmine search is keyword-only, and spotting a stale runbook needs every source on a topic side by side. Postgres + pgvector, keyword and vector search fused with RRF, and local embeddings, so no data leaves the machine. Each item carries its source's permissions as group principals, so a team change is one row.
+8. **Our own index, on Glean's patterns.** BookStack and Redmine search is keyword-only, and spotting a stale runbook needs every source on a topic side by side. Postgres + pgvector, keyword and vector search fused with RRF, and local embeddings, so no data leaves the machine. Each item carries its source's permissions as group principals, so a team change is one row. Fast-changing fields (a ticket's status, dates, owner) are columns returned with each result, not embedded text, so "is it still open?" is answerable without re-embedding.
 9. **Ownership is evidence, not one source of truth.** CODEOWNERS > README > service catalog > chat, each weighted and decaying with age. A claim backed only by stale evidence (a dissolved team) ranks last; if every claim is stale, the answer is "ownership unclear, ask in X".
 10. **Show conflicts instead of picking a winner.** A chat thread that says a doc is wrong flags the doc, and wiki and repo runbooks are compared on concrete claims. Tool output leads with the newest source, so the model copies an order instead of choosing.
 11. **Event-driven sync, crawls as the safety net.** Webhooks and the Mattermost websocket queue one Celery task per item. The task fetches current state and never trusts the payload. Changes show in answers within seconds, and crawls catch what events miss (BookStack and Redmine never retry a webhook).
-12. **Code enforces, AI only detects.** Identity, permissions, the denylist, approvals, write keys, rate limits and the citation check are code. An LLM classifier for prompt injection and sensitive data is a second layer, never the only guard.
+12. **Code enforces, AI only detects.** Identity, permissions, the denylist, approvals, write keys, rate limits and the citation check are code. An LLM classifier for prompt injection and sensitive data is a second layer, never the only guard. The citation check guards against links that lead out of Foo Corp: links into our four systems pass (they check access when opened), and any other link is flagged unless a person wrote it in the thread or it's in the coworker's instructions. I first required every link to be one a tool had returned to that person, but it flagged the plugin's own docs.mattermost.com line and links the model built from real ones (a repo's `/pulls`) on almost every reply.
 13. **Templates in git, instructions in Langfuse.** Templates are reviewable and reproducible after a reset; instructions can be edited and rolled back without a deploy. Every LLM call, tool call and guard decision lands in one trace per question.
 14. **Nothing runs on a schedule.** There are no unattended writes, and that's less code. You ask about stale content; you don't get a weekly report.
 
@@ -130,7 +130,7 @@ sequenceDiagram
 | Scope ∩ asker; denylist; live access check per result | `mcp/guard.py`, `denylist.py`, `knowledge/access.py` |
 | Every write asks first, runs as the asker, and runs once | `mcp/writes.py`, the plugin's tool approval |
 | Rate limits per person (20/min, 500/day) and per coworker | `security/limits.py` |
-| Every link in a reply was returned by a tool to that person (checked after posting) | `security/citations.py` |
+| Every link in a reply points into our systems, or a person gave it (checked after posting) | `security/citations.py` |
 | Owner pause; one audit row per call | `coworkers/form.py`, `mcp/audit.py` |
 
 | Detection (AI, a second layer) | Where |
@@ -152,11 +152,13 @@ sequenceDiagram
 | BookStack writes via admin token after our check | wiki edits without per-user tokens | page history shows Admin; our code decides, not BookStack | per-user tokens |
 | Show conflicts (pick a winner) | honest answers that surface stale docs | longer answers | detection is reliable: "use X (Y is stale)" |
 | Index every non-restricted channel (opt-in) | the real problems are findable | no "this team agreed to AI reading its channel" | the AI policy has an owner |
-| Citation check after posting (pre-post hook) | no second patch; catches made-up links | a reader may see the bad link before the flag | upstream the patch with a hook |
+| Citation check after posting (pre-post hook) | no second patch; catches phishing and exfiltration links | a reader may see the bad link before the flag | upstream the patch with a hook |
+| Trust every link on our own hosts (only links a tool returned) | no false flags on the plugin's docs link or links the model builds from real ones | made-up internal links aren't flagged (a 404 at worst; evals catch wrong citations) | the pre-post hook exists: then verify internal links exist before sending |
 | Classify only pre-filter hits | ~10% of content needs a model call | injections without the trigger words go unclassified; a call fails if the classifier is down | a red-team set to measure recall |
 | One FastAPI app + Celery on Redis (several processes) | one thing to deploy; retries and schedules from Celery | Redis to run; a crash takes all tools down; the queue isn't SQL-queryable | a part needs its own scaling |
 | Prompts and eval cases edited in Langfuse, seeded from git | edit without a deploy; runs compared side by side | Langfuse is a hard dependency; edits there skip code review until copied back | several environments: promote by label, export in CI |
 | No scheduled coworkers | no unattended writes; less code | proactive work (reports, triage, nudges) | independent agents with their own identity |
+| Demo logins: every password `admin`, set by bootstrap (the seed's passwords) | log in as anyone in the demo without a cheat-sheet | anyone who reaches localhost can be anyone; admin emails become `admin@example.com` | anything beyond a laptop: SSO |
 
 ## 7. What I'd do differently in production
 
@@ -184,17 +186,8 @@ sequenceDiagram
 
 ## 8. How well it works
 
-- 217 tests (ruff and mypy strict clean). Evals are Langfuse experiments: **offline 32/33** against the real index, **live 46/48** chatting with the real agents (substring checks plus an LLM judge on a per-case rubric).
+- 218 tests (ruff and mypy strict clean). Evals are Langfuse experiments: **offline 32/33** against the real index, **live 47/48** chatting with the real agents on `gpt-5.4-mini` (substring checks plus an LLM judge on a per-case rubric).
 - **Model behaviour is the weak spot.** On small models, the data-residency answer sometimes still opens with the stale "us-east" page, even though the tools list the newer source first. A couple of live cases vary from run to run.
 - The LLM judge isn't calibrated against human labels, so its pass rate is indicative only.
 - The citation check only sees replies in channels the coworker's bot is a member of.
 - BookStack edits show Admin as the author.
-
-## 9. Demo
-
-1. **Permissions.** As `lee.kowalski` (engineer), DM `@assistant`: *"Where is customer data stored? Is it still us-east?"* Then ask as `ada.ali` (not an engineer). Each sees only sources they can open, and the stale page shows next to the newer one.
-2. **Ownership.** *"Who owns billing?"* as ada: `team-eng-billing`, with the dissolved `team-atlas` shown as stale.
-3. **Hand-off and a PR.** As `casey.lopez` in `#team-eng-checkout`, ask `@assistant` to open a PR: `@devops` takes the thread, the Accept card shows the files, and the result is a `WIP:` draft by casey. In `#town-square` it says where to ask instead.
-4. **Tickets and wiki.** In `#help-it`, `@it-helpdesk` files and then closes a ticket as the asker. `@assistant` replaces the stale dc1 step in a runbook (exact find → replace on the card).
-5. **A team makes its own.** `/coworker` → Service desk → Finance book and project → tick *File and update tickets*: `@finance-desk` works at once. Then `/coworker pause finance-desk`.
-6. **Behind the scenes.** Live sync (edit a page, ask again), an injected post withheld, a made-up link flagged (`uv run python -m evals.demo`), the audit table, and one Langfuse trace.

@@ -61,7 +61,7 @@ uv run python -m evals.demo                                    # from the host
 ## foo-db
 - The `foo` database in the stack's one Postgres (`pgvector/pgvector:pg16`, also Mattermost, Gitea, Redmine), `localhost:5433`, user/password `foo`/`foopass` (`CREATEDB`, not superuser). `vector` is installed in `template1` by `postgres-init/01-databases.sql`. `psql`: `docker exec -it takehome-postgres-1 psql -U foo -d foo`.
 - Schemas `knowledge`, `audit`, `coworkers`, `sync`, `security`. Change a model, then `setup reset-db` and `crawl --full`. No migrations.
-- Use the ORM or Core (`insert(Model)` with a list of dicts for bulk; such rows can't hold SQL expressions like `func.now()`). `db.session_scope(sessions)` commits or rolls back. Audit rows, rate counts, returned links, the registry and the classifier cache use their own short sessions so they survive a failed tool call.
+- Use the ORM or Core (`insert(Model)` with a list of dicts for bulk; such rows can't hold SQL expressions like `func.now()`). `db.session_scope(sessions)` commits or rolls back. Audit rows, rate counts, the registry and the classifier cache use their own short sessions so they survive a failed tool call.
 
 ## Sync and Celery
 - `/hooks/{source}` verifies and queues one `foo.sync_item` per item; the Mattermost listener (app lifespan) queues the same. Beat: `foo.mm_catch_up` (60 s), incremental crawl (3 h), full crawl (28 d).
@@ -72,7 +72,7 @@ uv run python -m evals.demo                                    # from the host
 ## Coworkers
 - `templates/<name>.yaml`, file name = agent username. Instructions are the Langfuse prompt `coworkers/<name>`. Tool grants are keyed by the server's base URL (`http://app:8790/knowledge/mcp`). Channel names (globs allowed) must exist. The LLM is `settings.coworkers.service`/`.model` unless the template sets `model:`. `routing:` is the line `find_coworker` shows; `base_only: true` makes it a `/coworker` starting point with no agent.
 - `/coworker`-made coworkers live in `coworkers.form_templates` (picks + ticked `capabilities`) and are provisioned with the file templates; their tools are the base's minus the writes not ticked (`form.CAPABILITIES`).
-- `/coworker pause|resume <name>` (owner or system admin) sets `coworkers.coworkers.paused` and re-provisions: paused = `disableTools` + the `coworkers/paused` prompt as its whole instructions; `provision` reads the flag, so it keeps it.
+- `/coworker pause|resume <name>` (owner or system admin) sets `coworkers.coworkers.paused_by` to the caller's username (resume clears it to NULL) and re-provisions: paused = `disableTools` + the `coworkers/paused` prompt (`name`, `owner`, `paused_by`) as its whole instructions; `provision` reads the column, so it keeps it.
 - `/coworker` from **Blank** (`templates/blank.yaml`, `base_only`, every tool) needs the owner's instructions; any form coworker's instructions are its base's + `coworkers/team-instructions` + the owner's text (`form_templates.instructions`), and a Blank one's routing is the owner's first sentence. Dialog limits: label 24, help text 150, textarea 3000 characters (`texts.LABEL_MAX`, `HELP_MAX`).
 - `provision` needs foo-db and the plugin's LLM service `OpenAI` (see `mattermost-agents`). Re-run it after changing instructions.
 

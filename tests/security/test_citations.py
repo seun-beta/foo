@@ -1,14 +1,13 @@
 import json
 from dataclasses import dataclass, field
-from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.db import Sessions
-from foo_coworkers.models import CitationCheck, ReturnedLink
-from foo_coworkers.security.citations import Reply, ReturnedLinks, links_in, unreturned
+from foo_coworkers.models import CitationCheck
+from foo_coworkers.security.citations import CheckLog, Reply, links_in, untrusted
 from foo_coworkers.security.listener import FLAG_PROP, REQUESTER_PROP, AdminReader, CitationChecker, reply_in
 
 BOT, LEE, CHANNEL = "bot", "lee", "dm"
@@ -25,41 +24,25 @@ def reply(message: str) -> Reply:
     return Reply("post", "root", CHANNEL, BOT, LEE, message)
 
 
-async def test_unreturned_links_are_flagged() -> None:
-    made_up = "http://localhost:6875/books/it/page/made-up"
-    found = unreturned(reply(f"[a]({WIKI}) [b]({made_up}) [c]({TICKET})"), [WIKI], [TICKET])
-    assert found == [made_up]  # the ticket link was written by a person in the thread
+TRUSTED = frozenset({"localhost:6875", "localhost:3080", "docs.mattermost.com"})
 
 
-def links(sessions: Sessions) -> ReturnedLinks:
-    return ReturnedLinks(sessions, window_minutes=60)
+async def test_links_off_trusted_hosts_are_flagged_unless_given() -> None:
+    phishing = "https://login.example/foo-sso"
+    given = "https://vendor.example/status"
+    message = f"[a]({WIKI}) [b](https://docs.mattermost.com) [c]({phishing}) [d]({given}) [e]({TICKET})"
+    assert untrusted(reply(message), TRUSTED, [given]) == [phishing]
 
 
-async def test_returned_links_are_per_conversation(sessions: Sessions) -> None:
-    store = links(sessions)
-    await store.record(tool="search_knowledge", bot_user_id=BOT, user_id=LEE, channel_id=CHANNEL, urls=[WIKI])
-    await store.record(
-        tool="search_knowledge", bot_user_id=BOT, user_id="ada", channel_id=CHANNEL, urls=[TICKET]
-    )
-    await store.record(
-        tool="search_knowledge", bot_user_id="other", user_id=LEE, channel_id=CHANNEL, urls=[TICKET]
-    )
-    assert await store.returned_for(reply("")) == [WIKI]
-
-
-async def test_old_links_fall_out_of_the_window(sessions: Sessions) -> None:
-    store = links(sessions)
-    await store.record(tool="search_knowledge", bot_user_id=BOT, user_id=LEE, channel_id=CHANNEL, urls=[WIKI])
-    async with sessions() as session, session.begin():
-        await session.execute(update(ReturnedLink).values(at=ReturnedLink.at - timedelta(hours=2)))
-    assert await store.returned_for(reply("")) == []
+async def test_a_made_up_path_on_our_hosts_is_not_flagged() -> None:
+    assert untrusted(reply("http://LOCALHOST:6875/books/it/page/made-up"), TRUSTED, []) == []
 
 
 async def test_each_post_version_is_checked_once(sessions: Sessions) -> None:
-    store = links(sessions)
-    assert await store.save_check(reply("v1"), 0, [])
-    assert not await store.save_check(reply("v1"), 0, [])
-    assert await store.save_check(reply("v2"), 0, [])
+    checks = CheckLog(sessions)
+    assert await checks.save(reply("v1"), 0, [])
+    assert not await checks.save(reply("v1"), 0, [])
+    assert await checks.save(reply("v2"), 0, [])
 
 
 def event(
@@ -93,9 +76,6 @@ class FakeReader:
     async def given_messages(self, root_id: str) -> list[str]:
         return self.messages
 
-    async def username(self, user_id: str) -> str:
-        return "lee.kowalski"
-
 
 @dataclass
 class FakePoster:
@@ -106,38 +86,37 @@ class FakePoster:
 
 
 async def test_checker_flags_once_in_the_thread(sessions: Sessions) -> None:
-    store = links(sessions)
-    await store.record(tool="search_knowledge", bot_user_id=BOT, user_id=LEE, channel_id=CHANNEL, urls=[WIKI])
     poster = FakePoster()
-    checker = CitationChecker(store, FakeReader(), poster, {})
-    made_up = "http://localhost:6875/books/hr/page/salaries"
-    message = f"See [VPN]({WIKI}) and [salaries]({made_up})"
-    assert await checker.handle(BOT, event(message)) == [made_up]
+    checker = CitationChecker(CheckLog(sessions), FakeReader(), poster, TRUSTED, {})
+    phishing = "https://login.example/foo-sso"
+    message = f"See [VPN]({WIKI}) and [sign in]({phishing})"
+    assert await checker.handle(BOT, event(message)) == [phishing]
     assert await checker.handle(BOT, event(message, name="post_edited")) == [
-        made_up
+        phishing
     ]  # same text: no second flag
     [(flagged_reply, text)] = poster.posted
     assert flagged_reply.root_id == "root"
-    assert made_up in text
-    assert "@lee.kowalski" in text
+    assert phishing in text
     async with sessions() as session:
         rows = (await session.execute(select(CitationCheck.links, CitationCheck.flagged))).all()
-    assert [tuple(row) for row in rows] == [(2, [made_up])]
+    assert [tuple(row) for row in rows] == [(2, [phishing])]
 
 
-async def test_checker_is_quiet_when_every_link_was_returned(sessions: Sessions) -> None:
-    store = links(sessions)
-    await store.record(tool="get_document", bot_user_id=BOT, user_id=LEE, channel_id=CHANNEL, urls=[WIKI])
+async def test_checker_is_quiet_when_every_link_is_ours(sessions: Sessions) -> None:
     poster = FakePoster()
-    assert await CitationChecker(store, FakeReader(), poster, {}).handle(BOT, event(f"see {WIKI}.")) == []
+    checker = CitationChecker(CheckLog(sessions), FakeReader(), poster, TRUSTED, {})
+    assert await checker.handle(BOT, event(f"see {WIKI} and https://docs.mattermost.com.")) == []
     assert poster.posted == []
 
 
-async def test_checker_accepts_links_from_the_coworkers_instructions(sessions: Sessions) -> None:
-    form = "http://localhost:3080/projects/it"
+async def test_checker_accepts_links_from_people_and_the_coworkers_instructions(sessions: Sessions) -> None:
+    form = "https://forms.example/it"
+    status = "https://status.example"
     poster = FakePoster()
-    checker = CitationChecker(links(sessions), FakeReader(), poster, {BOT: [form]})
-    assert await checker.handle(BOT, event(f"File a ticket: {form}")) == []
+    checker = CitationChecker(
+        CheckLog(sessions), FakeReader([f"is {status} down?"]), poster, TRUSTED, {BOT: [form]}
+    )
+    assert await checker.handle(BOT, event(f"File a ticket: {form}; status: {status}")) == []
     assert poster.posted == []
 
 

@@ -28,8 +28,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]  # project root (working/)
 LOCAL = ROOT / ".local"
 
-ADMIN_PW = "Foo-Admin-2026!"
-USER_PW = "Foo-User-2026!"
+ADMIN_PW = "admin"  # bootstrap sets every seeded account's password (.env)
+USER_PW = "admin"
 
 BASES = {
     "mm": "http://localhost:8065/api/v4",

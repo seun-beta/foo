@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
 from foo_coworkers.contracts import CallContext, Evidence, SearchHit
 from foo_coworkers.mcp.guard import SecurityChecks
 
@@ -21,15 +19,5 @@ class PassScreen:
         return items
 
 
-@dataclass
-class MemoryLinks:
-    recorded: list[tuple[str, str, list[str]]] = field(default_factory=list)  # (tool, user_id, urls)
-
-    async def record(
-        self, *, tool: str, bot_user_id: str, user_id: str, channel_id: str, urls: list[str]
-    ) -> None:
-        self.recorded.append((tool, user_id, urls))
-
-
 def passing_checks() -> SecurityChecks:
-    return SecurityChecks(limiter=NoLimits(), screen=PassScreen(), links=MemoryLinks())
+    return SecurityChecks(limiter=NoLimits(), screen=PassScreen())

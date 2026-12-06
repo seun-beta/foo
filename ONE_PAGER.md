@@ -38,4 +38,4 @@
 - Independent (scheduled) agents with their own scoped identity.
 - Evals in git and gating CI, a calibrated judge, and a red-team set for injection.
 
-**Weak spots:** small models sometimes lead with the stale source anyway; the judge is uncalibrated. Evals: offline 32/33, live 46/48.
+**Weak spots:** small models sometimes lead with the stale source anyway; the judge is uncalibrated. Evals: offline 32/33, live 47/48 (coworkers on `gpt-5.4-mini`).

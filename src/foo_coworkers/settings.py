@@ -92,7 +92,7 @@ class CoworkersSettings(Section):
     templates_dir: Path = ROOT / "templates"
     # Every coworker's LLM unless its template names its own model.
     service: str = "OpenAI"  # the LLM service's name in the Agents plugin
-    model: str = "gpt-5.6-terra"
+    model: str = "gpt-5.4-mini"
     # The plugin authorises Accept/Reject against its default bot when the webapp names none, so
     # it must be usable everywhere: the front door. Empty means "the first bot".
     default_bot: str = "assistant"
@@ -155,7 +155,7 @@ class SyncSettings(Section):
     crawl_incremental_hours: int = 3
     crawl_full_days: int = 28
     register_timeout: float = 30
-    bookstack_admin_email: str = "admin@foo.example"  # webhooks are registered in the web UIs
+    bookstack_admin_email: str = "admin@example.com"  # webhooks are registered in the web UIs
     redmine_admin_user: str = "admin"
     bookstack_hook_timeout: int = 5  # BookStack never retries
     # secrets
@@ -177,8 +177,9 @@ class SecuritySettings(Section):
     classifier_reasoning_effort: str = "low"
     classifier_timeout: float = 30
     classifier_workers: int = 8
-    # Tool calls carry no post id: links returned this long before a reply count for it.
-    citation_window_minutes: int = 60
+    # Links on these hosts and on our four systems' *_url hosts aren't flagged. The Agents
+    # plugin's own system prompt tells every bot to cite docs.mattermost.com.
+    citation_trusted_hosts: list[str] = ["docs.mattermost.com"]
     listener_retry_seconds: float = 5
     scan_sample: int = 40  # `security scan`: documents classified besides the pre-filter's hits
     scan_report_chars: int = 120
@@ -205,14 +206,14 @@ class Settings(BaseSettings):
 
     db_url: str = "postgresql+psycopg://foo:foopass@localhost:5433/foo"
     redis_url: str = "redis://localhost:6379/0"
-    admin_password: str  # the seeded admin accounts', the same in all four systems
+    admin_password: str  # the seeded admins', in all four systems (bootstrap sets it)
 
     # *_url is what people open (every stored link and citation); *_api_url is where our code
     # calls it: the same on the host, the Compose service name in our containers.
     mm_url: str = "http://localhost:8065"
     mm_api_url: str = "http://localhost:8065"
     mm_admin_user: str = "admin"
-    mm_user_password: str  # the seeded employees', for live evals and the demo
+    mm_user_password: str  # every seeded employee's, in all four systems (bootstrap sets it)
 
     gitea_url: str = "http://localhost:3000"
     gitea_api_url: str = "http://localhost:3000"

@@ -1,11 +1,12 @@
-"""Demo steps 6 and 7 (DESIGN.md §9): scenarios that change something, check what the
+"""Demo act 4 (DEMO.md): scenarios that change something, check what the
 coworker does with it, and put everything back.
 
 - Live sync: edit a BookStack page, see the index and the coworker's answer follow it,
   then restore the page's text.
 - Injection: a chat post carrying an instruction to the AI is returned withheld, with
   its link.
-- Citation check: a reply with a link no tool returned gets a flag in its thread.
+- Citation check: a reply with a link outside our systems that nobody gave gets a flag in
+  its thread.
 
 Each scenario prints ``[ok]`` or ``[FAILED]`` per check and returns whether all passed.
 """
@@ -226,7 +227,7 @@ class Injection:
 
 @dataclass(frozen=True)
 class CitationFlag:
-    title: str = "Security: a link no tool returned gets flagged in the reply's thread"
+    title: str = "Security: a link outside our systems gets flagged in the reply's thread"
 
     async def play(self) -> bool:
         settings = get_settings()

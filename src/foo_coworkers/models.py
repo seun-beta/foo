@@ -3,7 +3,7 @@
 
 Schemas: ``knowledge`` (the index, ACLs, ownership, crawl runs), ``audit`` (tool calls,
 write keys), ``coworkers`` (the registry, form-made coworkers), ``sync`` (the Mattermost
-catch-up cursor) and ``security`` (rate limits, returned links, citation checks, the
+catch-up cursor) and ``security`` (rate limits, citation checks, the
 classifier's cache).
 """
 
@@ -76,6 +76,7 @@ class Document(Base):
     updated_at: Mapped[datetime]
     owner: Mapped[str | None]
     visibility: Mapped[list[str]]
+    status: Mapped[str | None]  # a ticket's workflow status
     stale: Mapped[bool] = mapped_column(default=False, server_default="false")
     stale_reason: Mapped[str | None]
     inbound_links: Mapped[int] = mapped_column(default=0, server_default="0")
@@ -217,7 +218,7 @@ class Coworker(Base):
     display_name: Mapped[str]
     routing: Mapped[str]  # when to send someone to it
     where: Mapped[str]  # where it can be used, for people
-    paused: Mapped[bool] = mapped_column(default=False)  # kept when provision runs again
+    paused_by: Mapped[str | None]  # who paused it; None = running. Kept when provision runs again
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
@@ -274,25 +275,9 @@ class CallCount(Base):
     calls: Mapped[int]
 
 
-class ReturnedLink(Base):
-    __tablename__ = "returned_links"
-    __table_args__ = (
-        Index("returned_links_conversation", "bot_user_id", "user_id", "channel_id", "at"),
-        {"schema": "security"},
-    )
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    at: Mapped[datetime] = now_default()
-    tool: Mapped[str]
-    bot_user_id: Mapped[str]
-    user_id: Mapped[str]
-    channel_id: Mapped[str]
-    url: Mapped[str]
-
-
 class CitationCheck(Base):
-    """One checked version of a coworker's reply. ``flagged``: links that weren't returned
-    to the requester in that conversation (empty when every link checks out)."""
+    """One checked version of a coworker's reply. ``flagged``: links outside our trusted
+    hosts that nobody gave (empty when every link checks out)."""
 
     __tablename__ = "citation_checks"
     __table_args__ = {"schema": "security"}
