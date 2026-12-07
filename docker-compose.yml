@@ -200,11 +200,14 @@ services:
       mattermost: {condition: service_healthy}
 
   # Both MCP servers, the webhooks and the two websocket listeners. One uvicorn worker:
-  # each would start its own listeners. Reached by service name only (no published port).
+  # each would start its own listeners. Services reach it as app:8790; published for the demo
+  # (http://localhost:8790/docs lists every endpoint, the MCP servers included).
   app:
     <<: *foo-coworkers
     restart: unless-stopped
     command: uvicorn foo_coworkers.app:app --host 0.0.0.0 --port 8790
+    ports:
+      - "8790:8790"
     stop_grace_period: 30s # SIGTERM lets the citation listener revoke its bot tokens
     depends_on:
       setup: {condition: service_completed_successfully}

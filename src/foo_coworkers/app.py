@@ -9,6 +9,9 @@ would start its own listeners. Background work runs in Celery (``tasks.py``).
     /hooks/{source}  Gitea, BookStack and Redmine webhooks
     /coworker/...    the /coworker slash command: the form, pause and resume
     /health
+    /docs            all of the above, the MCP servers included (``openapi.py``)
+
+The MCP servers answer plain JSON (not SSE), so the docs page can call them too.
 """
 
 from __future__ import annotations
@@ -16,12 +19,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
 import fastmcp
 from fastapi import FastAPI
 
+from foo_coworkers import openapi
 from foo_coworkers.coworkers import form
 from foo_coworkers.coworkers.mattermost import Mattermost
 from foo_coworkers.mcp import bookstack_server, gitea_server, knowledge_server, redmine_server
@@ -39,14 +43,16 @@ SETTINGS = get_settings()
 # Continue the plugin's trace from each tool call's _meta, with no fastmcp spans.
 fastmcp.settings.telemetry_mode = SETTINGS.tracing.fastmcp_mode
 HOSTS = [SETTINGS.app.public_host]  # besides localhost (DNS-rebinding protection)
-KNOWLEDGE_MCP = knowledge_server.build_server().http_app(
-    path="/mcp", stateless_http=True, allowed_hosts=HOSTS
-)
-REDMINE_MCP = redmine_server.build_server().http_app(path="/mcp", stateless_http=True, allowed_hosts=HOSTS)
-GITEA_MCP = gitea_server.build_server().http_app(path="/mcp", stateless_http=True, allowed_hosts=HOSTS)
-BOOKSTACK_MCP = bookstack_server.build_server().http_app(
-    path="/mcp", stateless_http=True, allowed_hosts=HOSTS
-)
+MCP_SERVERS = {
+    "knowledge": knowledge_server.build_server(),
+    "redmine": redmine_server.build_server(),
+    "gitea": gitea_server.build_server(),
+    "bookstack": bookstack_server.build_server(),
+}
+MCP_APPS = {
+    name: server.http_app(path="/mcp", stateless_http=True, json_response=True, allowed_hosts=HOSTS)
+    for name, server in MCP_SERVERS.items()
+}
 
 
 async def citation_listener(services: Services, admin: Mattermost) -> None:
@@ -71,12 +77,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, Any]]:
     services = await Services.open(SETTINGS)
     admin = await Mattermost.login_admin(SETTINGS)
     authorization = services.knowledge.clients.mm.headers["Authorization"]
-    async with (
-        KNOWLEDGE_MCP.lifespan(app),
-        REDMINE_MCP.lifespan(app),
-        GITEA_MCP.lifespan(app),
-        BOOKSTACK_MCP.lifespan(app),
-    ):
+    await openapi.install(app, MCP_SERVERS)
+    async with AsyncExitStack() as stack:
+        for mcp_app in MCP_APPS.values():
+            await stack.enter_async_context(mcp_app.lifespan(app))
         listeners = [
             asyncio.create_task(mattermost.listen(SETTINGS, authorization, enqueue_catch_up)),
             asyncio.create_task(citation_listener(services, admin)),
@@ -98,10 +102,8 @@ logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per API call ot
 app = FastAPI(title="Foo coworkers", lifespan=lifespan, telemetry={"tracing": SETTINGS.tracing.fastapi_spans})
 app.include_router(receiver.router)
 app.include_router(form.router)
-app.mount("/knowledge", KNOWLEDGE_MCP)
-app.mount("/redmine", REDMINE_MCP)
-app.mount("/gitea", GITEA_MCP)
-app.mount("/bookstack", BOOKSTACK_MCP)
+for name, mcp_app in MCP_APPS.items():
+    app.mount(f"/{name}", mcp_app)
 
 
 @app.get("/health")

@@ -11,6 +11,7 @@ import logging
 from fastapi import APIRouter, Depends, Request, Response
 from starlette import status
 
+from foo_coworkers import openapi
 from foo_coworkers.settings import Settings
 from foo_coworkers.sync.queue import enqueue
 from foo_coworkers.sync.webhooks import HOOKS
@@ -34,7 +35,14 @@ def secret_of(source: str, settings: Settings) -> str:
     return secrets[source]
 
 
-@router.post("/hooks/{source}")
+@router.post(
+    "/hooks/{source}",
+    tags=[openapi.WEBHOOK_TAG],
+    summary=openapi.WEBHOOK_SUMMARY,
+    description=openapi.WEBHOOK_DESCRIPTION,
+    responses=openapi.WEBHOOK_RESPONSES,
+    openapi_extra=openapi.WEBHOOK_EXTRA,
+)
 async def receive(source: str, request: Request, settings: Settings = Depends(settings)) -> Response:
     hook = HOOKS.get(source)
     if hook is None:

@@ -45,7 +45,7 @@ uv run python -m evals.demo                                    # from the host
 ```
 - After a code, template or settings change: `docker compose -p takehome up -d --wait --build`. After provisioning a new coworker, `restart app` so the citation listener watches it. After a knowledge-layer change also run `crawl --incremental` in the worker (rebuilds ownership evidence and signals).
 - Logs: `docker compose -p takehome logs -f app worker`. Never also run a host app or worker (two listeners flag twice, two beats schedule twice).
-- `app` publishes no port; Mattermost reaches it as `http://app:8790`. Host CLIs and tests still work: Postgres and Redis are published on 127.0.0.1 and the `settings.py` defaults are localhost URLs.
+- Mattermost reaches `app` as `http://app:8790`; it's also published on port 8790 for the demo. `/docs` lists every endpoint, the MCP servers included (`openapi.py` adds them at startup). The MCP servers answer plain JSON (`json_response=True`), so curl and Swagger can call them. Host CLIs and tests still work: Postgres and Redis are published on 127.0.0.1 and the `settings.py` defaults are localhost URLs.
 - **Two URLs per system:** `*_url` (links people open, stored and cited) vs `*_api_url` (where code calls: `http://mattermost:8065`, `http://gitea:3000`, ...). Never store a link a system builds from the request (Gitea's `html_url` follows the Host header).
 - `setup command` (registers `/coworker`, writes `FOO_FORM__COMMAND_TOKEN` to `.env`) runs on the host once per Mattermost database (bootstrap does it), then `up -d`.
 - Redmine resolves a webhook's host when it is saved, so `setup webhooks` runs in `register`, after `app` exists.
@@ -85,7 +85,7 @@ uv run python -m evals.demo                                    # from the host
 - **Demo:** `uv run python -m evals.demo [N ...]`. Scenarios 7–9 change real data and undo it; 7 refuses to start unless BookStack page 6 says "20 weeks fully paid" (if a run dies mid-way, restore it by hand).
 
 ## Ports
-App `app:8790` (Compose network only) · Flower 127.0.0.1:5555 · Postgres 5433 · Redis 6379 · Langfuse 3001 · OTel collector 4317 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
+App `app:8790` (localhost:8790 from the host) · Flower 127.0.0.1:5555 · Postgres 5433 · Redis 6379 · Langfuse 3001 · OTel collector 4317 · Mattermost 8065 · Gitea 3000 · BookStack 6875 · Redmine 3080.
 
 ## Rules
 - Stack: async FastAPI, fastmcp, SQLAlchemy 2 ORM, `Depends`, Celery on Redis. No fallbacks, no backward compatibility; missing trusted context → refuse.

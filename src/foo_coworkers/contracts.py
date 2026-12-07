@@ -40,7 +40,7 @@ EvidenceKind = Literal["codeowners", "catalog", "readme", "assignee", "chat"]
 MCP_SECRET_HEADER = "x-foo-mcp-key"
 USER_ID_HEADER = "x-mattermost-userid"
 META_PREFIX = "com.mattermost/"
-_META_KEYS = ("channel_id", "channel_type", "team_id", "bot_user_id", "requesting_user_id")
+META_KEYS = ("channel_id", "channel_type", "team_id", "bot_user_id", "requesting_user_id")
 
 
 class ContextError(Exception):
@@ -63,7 +63,7 @@ def _meta_values(meta: Mapping[str, Any] | None) -> dict[str, str]:
     if not meta:
         raise ContextError("missing _meta conversation context")
     values: dict[str, str] = {}
-    for key in _META_KEYS:
+    for key in META_KEYS:
         value = meta.get(META_PREFIX + key, "")
         if not isinstance(value, str):
             raise ContextError(f"_meta key {META_PREFIX}{key} is not a string")
@@ -71,7 +71,7 @@ def _meta_values(meta: Mapping[str, Any] | None) -> dict[str, str]:
     channel_type = values["channel_type"]
     if channel_type not in ("D", "G", "P", "O"):
         raise ContextError(f"unknown channel type {channel_type!r}")
-    required = [key for key in _META_KEYS if not (key == "team_id" and channel_type in ("D", "G"))]
+    required = [key for key in META_KEYS if not (key == "team_id" and channel_type in ("D", "G"))]
     for key in required:
         if not values[key]:
             raise ContextError(f"missing _meta key {META_PREFIX}{key}")

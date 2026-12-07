@@ -27,10 +27,10 @@ Read tools auto-run (the `_meta` check is the guard); write tools ask. The polic
 - Raise `fastmcp.exceptions.ToolError` (our `RefusedError` subclasses it) to return `isError`.
 - In a tool: `ctx: Context`, `headers = CurrentHeaders()` (lower-cased), `_meta` = `ctx.request_context.meta` (`mcp/deps.py` `tool_meta`).
 - `Depends` from `fastmcp.dependencies`: injected parameters stay out of the schema; nested `Depends` share one instance per call. A plain async generator is **not** a dependency with cleanup: return an async context manager. Ours (`mcp/deps.py`): `services`, `session`, `knowledge`, `guard`, plus `knowledge_tools` / `redmine_tools`.
-- Mounting: `server.http_app(path="/mcp", stateless_http=True, allowed_hosts=[app])`, mounted at `/knowledge`, `/redmine`, `/gitea` and `/bookstack`; the app's lifespan enters each mounted lifespan, and its state reaches tools as `request.state`. Stateless mode matters: with sessions in memory, an app restart breaks each user's next call.
+- Mounting: `server.http_app(path="/mcp", stateless_http=True, json_response=True, allowed_hosts=[app])` (`MCP_SERVERS` in `app.py`; plain JSON so Swagger, which sends one `Accept` type, can call them), mounted at `/knowledge`, `/redmine`, `/gitea` and `/bookstack`; the app's lifespan enters each mounted lifespan, and its state reaches tools as `request.state`. Stateless mode matters: with sessions in memory, an app restart breaks each user's next call.
 
 ## Trust rules
-- Require the shared-secret header `X-Foo-Mcp-Key`; `X-Mattermost-UserID` alone is unsigned. Never publish the app's port.
+- Require the shared-secret header `X-Foo-Mcp-Key`; `X-Mattermost-UserID` alone is unsigned. The app's port is published (demo), so these checks are the only gate.
 - Require `_meta` `requesting_user_id == X-Mattermost-UserID`; take the coworker from `bot_user_id`. `team_id` may be missing only for `D`/`G` channels.
 - **No channel in `_meta`, or a mismatch → refuse.** Never add a `channel` parameter for access decisions: the model fills it and can be talked into lying.
 - Map user id → username through Mattermost (cached), then act as that user in the source (Gitea `Sudo`, Redmine `X-Redmine-Switch-User`).

@@ -18,8 +18,6 @@ scripts/bootstrap.sh          # ~15 min the first time
 
 [bootstrap.sh](scripts/bootstrap.sh) generates the other secrets and starts Langfuse and the company's systems (the first start restores [seed/](seed/)). It sets the demo logins below, then adds what the seed lacks (a BookStack token, a Redmine API key), builds and installs our patched Agents plugin, registers `/coworker`, starts our services and runs the first crawl of the index. It's safe to run again.
 
-| System | URL | Login |
-|---|---|---|
 | System | URL | Admin | Employees |
 |---|---|---|---|
 | Mattermost | http://localhost:8065 | `admin` | `lee.kowalski` |
@@ -28,6 +26,7 @@ scripts/bootstrap.sh          # ~15 min the first time
 | Redmine | http://localhost:3080 | `admin` | `lee.kowalski` |
 | Langfuse (prompts, traces) | http://localhost:3001 | `admin@example.com` / `adminadmin` (Langfuse needs 8+) | |
 | Flower (Celery tasks) | http://127.0.0.1:5555 | `admin` | |
+| Our app (`/health`, `/docs`) | http://localhost:8790 | | |
 
 Every password is `admin` (Langfuse: `adminadmin`): a local demo shortcut that bootstrap writes over the seed's passwords. Employees log in as `firstname.lastname`.
 

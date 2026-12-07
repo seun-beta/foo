@@ -301,7 +301,7 @@ def admin(request: Request) -> Mattermost:
     return found
 
 
-@router.post("/coworker/command")
+@router.post("/coworker/command", tags=["Slash command"])
 async def command(
     request: Request, services: Services = Depends(services), admin: Mattermost = Depends(admin)
 ) -> dict[str, str]:
@@ -352,7 +352,7 @@ async def pause(services: Services, admin: Mattermost, user_id: str, username: s
     return (texts.PAUSED if words[0] == "pause" else texts.RESUMED).format(name=name)
 
 
-@router.post(DIALOG_PATH)
+@router.post(DIALOG_PATH, tags=["Slash command"])
 async def submit(
     payload: Annotated[dict[str, Any], Body()],
     services: Services = Depends(services),

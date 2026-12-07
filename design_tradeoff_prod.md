@@ -24,3 +24,7 @@
 I'll skip threads (or rank them low) when the root post @mentions a coworker and no human has replied. Once a person answers in the thread, it becomes real knowledge again and should be indexed normally.
 
 I'll make some channels non indexable and knowldege docs non indexable setting by admin so not everythign can be seen by the bot. 
+
+I would add configuration to edit coworkers and expand their scope. I didn't do that here. 
+
+An edit: Gitea and Redmine lag for when you remove and restore access. 

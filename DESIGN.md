@@ -1,6 +1,30 @@
 # Design: agentic coworkers for Foo Corp
 
-What was built, the decisions behind it, what each one gave up, and what I'd change in production. How to run it: [README.md](README.md). The short version: [ONE_PAGER.md](ONE_PAGER.md). The demo: [DEMO.md](DEMO.md).
+
+**4 MCP servers, 15 tools.** Reads run automatically; writes need Accept.
+
+**foo-knowledge** (6 reads, from the index)
+- `search_knowledge`: search all four systems
+- `find_conflicts`: sources that disagree, with dates
+- `get_document`: one full document, live-checked
+- `who_owns`: ownership evidence
+- `route_request`: which team and channel to ask
+- `find_coworker`: which coworker can help here
+
+**foo-redmine** (2 writes)
+- `create_ticket`
+- `update_ticket`
+
+**foo-gitea** (3 reads, 2 writes)
+- `get_file`, `list_pull_requests`, `get_pull_request`
+- `open_pull_request` (draft), `comment_on_pull_request`
+
+**foo-bookstack** (2 writes)
+- `update_page` (find and replace, must match exactly once)
+- `create_page`
+
+**One line to say:** "One knowledge server for reading across everything, and one thin write server per system. Every tool runs as the asker and goes through the same guard."
+
 
 ## 1. The problem
 
@@ -137,57 +161,3 @@ sequenceDiagram
 |---|---|
 | Prompt injection and sensitive data in chat, wiki, ticket and code text; only items that hit a keyword pre-filter are classified (~10%), and a flagged item is withheld whole, with its link | `security/screen.py` |
 
-## 6. Trade-offs
-
-| Chose (over) | Gained | Gave up | Revisit when |
-|---|---|---|---|
-| Agents plugin (own bot) | most of the chat and agent layer for free | control of the loop; approval per tool server-wide, not per coworker; no schedules | need per-coworker approval or triggers |
-| A plugin patch (DB lookups or trusting the model) | channel rules, hand-off and follow-ups enforced in code | a fork to rebuild on every plugin release | upstream merges it |
-| Our own index (live search) | recall, conflicts, staleness, our ranking | a copy of everyone's data; drift between syncs (live checks cover what's returned) | scale beyond pgvector |
-| Admin impersonation (per-user OAuth) | real per-user permissions today, no OAuth setup in four systems | the admin keys are the most valuable secrets in the system | production |
-| Unsigned user header + shared secret (OAuth with Mattermost as IdP) | works with zero setup | anyone with the secret and network access can claim any user | production |
-| Asker decides what a channel sees (everyone-can-read rule) | repo work and hand-offs work in team channels | a careless Share can show content to people who can't read it | a team needs a hard guarantee: a per-channel switch |
-| Accept on every write (auto-approve low risk) | nothing changes without a person; Accept/Reject ratio as a quality signal | friction for high-volume desks | per-coworker approval policies |
-| `/coworker` with no approval (PR or admin approval) | a team is live in a minute, never beyond its template | no review of who gets which write; no edit or delete yet | more than a few teams |
-| BookStack writes via admin token after our check | wiki edits without per-user tokens | page history shows Admin; our code decides, not BookStack | per-user tokens |
-| Show conflicts (pick a winner) | honest answers that surface stale docs | longer answers | detection is reliable: "use X (Y is stale)" |
-| Index every non-restricted channel (opt-in) | the real problems are findable | no "this team agreed to AI reading its channel" | the AI policy has an owner |
-| Citation check after posting (pre-post hook) | no second patch; catches phishing and exfiltration links | a reader may see the bad link before the flag | upstream the patch with a hook |
-| Trust every link on our own hosts (only links a tool returned) | no false flags on the plugin's docs link or links the model builds from real ones | made-up internal links aren't flagged (a 404 at worst; evals catch wrong citations) | the pre-post hook exists: then verify internal links exist before sending |
-| Classify only pre-filter hits | ~10% of content needs a model call | injections without the trigger words go unclassified; a call fails if the classifier is down | a red-team set to measure recall |
-| One FastAPI app + Celery on Redis (several processes) | one thing to deploy; retries and schedules from Celery | Redis to run; a crash takes all tools down; the queue isn't SQL-queryable | a part needs its own scaling |
-| Prompts and eval cases edited in Langfuse, seeded from git | edit without a deploy; runs compared side by side | Langfuse is a hard dependency; edits there skip code review until copied back | several environments: promote by label, export in CI |
-| No scheduled coworkers | no unattended writes; less code | proactive work (reports, triage, nudges) | independent agents with their own identity |
-| Demo logins: every password `admin`, set by bootstrap (the seed's passwords) | log in as anyone in the demo without a cheat-sheet | anyone who reaches localhost can be anyone; admin emails become `admin@example.com` | anything beyond a laptop: SSO |
-
-## 7. What I'd do differently in production
-
-**Identity and trust**
-- Per-user OAuth to every system instead of admin impersonation. Our MCP servers become OAuth resource servers with Mattermost as the identity provider, so identity is a signed token, not a header.
-- People and groups from SSO/SCIM, not username and email matching (`ada.berg` vs `ada.berg2` breaks today).
-- Upstream the plugin patch. Add a pre-post hook so made-up links are blocked, not just flagged.
-
-**Platform**
-- An MCP gateway that applies the denylist, audit and limits to third-party MCP servers too.
-- A vault with per-service secrets instead of one `.env`; our own managed database (here it shares Postgres with the customer's systems).
-- Alerts on sync lag, failed tasks and crawl health; a Celery result backend; a Mattermost server plugin for full event coverage.
-- Change-managed upgrades with backups and rollback.
-
-**Self-service at 300 teams**
-- Admin approval for write capabilities; edit and delete in `/coworker`; a cap and a token budget per team.
-- Per-coworker approval policies, so a desk can auto-approve low-risk writes.
-- Independent agents for proactive work: their own scoped identity, an allowlist of background writes, an inbox for blocked runs.
-- Opt-in channel indexing once the AI policy has an owner.
-
-**Quality and safety**
-- Evals gating CI; a human-labelled set to calibrate the LLM judge, then run it on sampled production traces.
-- A red-team set for injection through chat, wiki and tickets; an outage path for the classifier.
-- Retention rules for indexed chat and traces, agreed with Legal.
-
-## 8. How well it works
-
-- 218 tests (ruff and mypy strict clean). Evals are Langfuse experiments: **offline 32/33** against the real index, **live 47/48** chatting with the real agents on `gpt-5.4-mini` (substring checks plus an LLM judge on a per-case rubric).
-- **Model behaviour is the weak spot.** On small models, the data-residency answer sometimes still opens with the stale "us-east" page, even though the tools list the newer source first. A couple of live cases vary from run to run.
-- The LLM judge isn't calibrated against human labels, so its pass rate is indicative only.
-- The citation check only sees replies in channels the coworker's bot is a member of.
-- BookStack edits show Admin as the author.
